@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { Database, Download, GraduationCap, RefreshCw, Search, UserCheck, UserX, Users } from 'lucide-react';
+import { Database, Download, GraduationCap, Pencil, RefreshCw, Search, Trash2, UserCheck, UserPlus, UserX, Users } from 'lucide-react';
 import { adminAuth } from '@/lib/firebaseAdminClient';
 import { cn } from '@/lib/utils';
 import { formatThai } from '@/lib/datetime';
@@ -12,6 +12,9 @@ import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import CountUp from '@/components/graphics/CountUp';
 import EmptyIllustration from '@/components/graphics/EmptyIllustration';
+import { useConfirm } from '@/components/providers/ConfirmDialogProvider';
+import { logAdminEvent } from '@/lib/adminFirebase';
+import RosterEditDialog, { type RosterRowLite } from './RosterEditDialog';
 
 type Row = {
   student_id: string;
@@ -43,6 +46,9 @@ export default function RosterPanel() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [updatedAt, setUpdatedAt] = useState<number | null>(null);
+  const [dialog, setDialog] = useState<{ kind: 'add' } | { kind: 'edit'; row: RosterRowLite } | null>(null);
+  const [deleting, setDeleting] = useState<string | null>(null);
+  const confirm = useConfirm();
 
   useEffect(() => {
     const t = window.setTimeout(() => setDebouncedQ(q), 300);
@@ -91,6 +97,37 @@ export default function RosterPanel() {
       document.removeEventListener('visibilitychange', tick);
     };
   }, [load]);
+
+  const removeRow = async (r: Row) => {
+    const ok = await confirm({
+      title: 'ลบออกจากรายชื่อ?',
+      description: `${r.title ?? ''}${r.first_name} ${r.last_name} (${r.student_id}) จะถูกลบออกจากรายชื่อนักศึกษา${
+        r.linked ? ' — บัญชีผู้ใช้ที่เข้าระบบแล้วยังอยู่ แต่จะไม่ถูกนับในรายชื่อนี้' : ''
+      } ใบสมัครที่ส่งไปแล้วไม่ถูกลบ`,
+      confirmText: 'ลบออก',
+      cancelText: 'ยกเลิก',
+      variant: 'destructive',
+    });
+    if (!ok) return;
+    setDeleting(r.student_id);
+    try {
+      const token = await adminAuth.currentUser?.getIdToken();
+      const res = await fetch(`/api/admin/roster/${r.student_id}`, {
+        method: 'DELETE',
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error || `HTTP ${res.status}`);
+      const u = adminAuth.currentUser;
+      if (u) void logAdminEvent('ROSTER_DELETE', { studentId: r.student_id }, { uid: u.uid, email: u.email || '' }).catch(() => {});
+      enqueueSnackbar(`ลบ ${r.first_name} ${r.last_name} ออกจากรายชื่อแล้ว`, { variant: 'success' });
+      await load(true);
+    } catch (e: any) {
+      enqueueSnackbar(e?.message || 'ลบไม่สำเร็จ', { variant: 'error' });
+    } finally {
+      setDeleting(null);
+    }
+  };
 
   const summary = data?.summary;
   const pct = summary && summary.total > 0 ? Math.round((summary.linked / summary.total) * 100) : 0;
@@ -216,6 +253,10 @@ export default function RosterPanel() {
             ))}
           </div>
           <div className="flex gap-2">
+            <Button onClick={() => setDialog({ kind: 'add' })} className="motion-trigger shine">
+              <UserPlus className="mi mi-pop h-4 w-4" />
+              เพิ่มรายชื่อ
+            </Button>
             <Button variant="outline" onClick={() => void load()} disabled={refreshing} className="motion-trigger">
               <RefreshCw className={cn('mi mi-spin h-4 w-4', refreshing && 'animate-spin')} />
               รีเฟรช
@@ -275,11 +316,36 @@ export default function RosterPanel() {
                     ? `เข้าล่าสุด ${formatThai(new Date(r.last_login_at), { dateStyle: 'short', timeStyle: 'short' })}`
                     : 'ยังไม่เคยเข้าระบบ'}
                 </span>
+                <div className="flex shrink-0 items-center gap-0.5">
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="motion-trigger h-8 w-8 rounded-lg"
+                    aria-label={`แก้ไข ${r.first_name}`}
+                    title="แก้ไข"
+                    onClick={() => setDialog({ kind: 'edit', row: r })}
+                  >
+                    <Pencil className="mi mi-wiggle h-4 w-4 text-amber-500" />
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="motion-trigger h-8 w-8 rounded-lg hover:bg-rose-500/10"
+                    aria-label={`ลบ ${r.first_name}`}
+                    title="ลบออกจากรายชื่อ"
+                    disabled={deleting === r.student_id}
+                    onClick={() => void removeRow(r)}
+                  >
+                    <Trash2 className="mi mi-shake h-4 w-4 text-rose-500" />
+                  </Button>
+                </div>
               </div>
             ))}
           </div>
         </div>
       )}
+
+      <RosterEditDialog mode={dialog} onClose={() => setDialog(null)} onSaved={() => void load(true)} />
     </div>
   );
 }
