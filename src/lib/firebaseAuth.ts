@@ -118,6 +118,44 @@ export interface UniversityUserProfile {
   updatedAt: any;
   lastLoginAt: any;
   loginCount: number;
+  /** จากรายชื่อนักศึกษาใน Neon (student_roster) — กลุ่มเรียน/รายวิชา/รุ่น */
+  rosterGroup?: number | null;
+  rosterCourseCode?: string | null;
+  rosterCohort?: number | null;
+}
+
+type RosterMatch = {
+  studentId: string;
+  title: string | null;
+  firstName: string;
+  lastName: string;
+  cohort: number | null;
+  courseCode: string | null;
+  courseName: string | null;
+  groupNo: number | null;
+};
+
+/**
+ * จับคู่กับรายชื่อนักศึกษา (Neon) หลังเข้าสู่ระบบ — ไม่บล็อกการเข้าสู่ระบบ:
+ * หมดเวลา 2.5 วินาที / ผิดพลาด / ยังไม่ได้ตั้งค่าฐานข้อมูล → คืน null แล้วทำงานต่อตามปกติ
+ */
+async function matchRoster(firebaseUser: User): Promise<RosterMatch | null> {
+  try {
+    const token = await firebaseUser.getIdToken();
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 2500);
+    const res = await fetch('/api/roster/match', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+      signal: ctrl.signal,
+    });
+    clearTimeout(timer);
+    if (!res.ok) return null;
+    const json = (await res.json()) as { matched?: boolean; roster?: RosterMatch };
+    return json.matched && json.roster ? json.roster : null;
+  } catch {
+    return null;
+  }
 }
 
 /** ระดับการศึกษาสำหรับบุคคลภายนอก */
@@ -415,7 +453,15 @@ async function upsertUserAfterSignIn(
   }
 
   const userDocRef = doc(db, 'universityUsers', firebaseUser.uid);
-  const existing = await getDoc(userDocRef);
+  // อ่านโปรไฟล์เดิม + จับคู่รายชื่อนักศึกษาพร้อมกัน (ไม่เพิ่มเวลาเข้าสู่ระบบ)
+  const [existing, roster] = await Promise.all([
+    getDoc(userDocRef),
+    userType === 'university' ? matchRoster(firebaseUser) : Promise.resolve(null),
+  ]);
+  const rosterTitle = roster?.title && validateNameTitle(roster.title) ? roster.title : undefined;
+  const rosterFields = roster
+    ? { rosterGroup: roster.groupNo, rosterCourseCode: roster.courseCode, rosterCohort: roster.cohort }
+    : {};
 
   let userData: UniversityUserProfile;
   if (existing.exists()) {
@@ -444,6 +490,12 @@ async function upsertUserAfterSignIn(
       faculty: healedFaculty,
       degreeLevel: healedDegree,
       department: healedDept,
+      // เติมชื่อจากรายชื่อนักศึกษาเฉพาะช่องที่ยังว่าง (ไม่ทับที่ผู้ใช้แก้เอง)
+      // (ชื่อจากบัญชี Microsoft มักเป็นภาษาอังกฤษ ซึ่งไม่ผ่านเงื่อนไขชื่อภาษาไทยของโปรไฟล์)
+      nameTitle: prev.nameTitle && validateNameTitle(prev.nameTitle) ? prev.nameTitle : rosterTitle || prev.nameTitle,
+      firstName: validateThaiName(prev.firstName || '') ? prev.firstName : roster?.firstName || prev.firstName,
+      lastName: validateThaiName(prev.lastName || '') ? prev.lastName : roster?.lastName || prev.lastName,
+      ...rosterFields,
       updatedAt: serverTimestamp(),
       lastLoginAt: serverTimestamp(),
       loginCount: (prev.loginCount || 0) + 1,
@@ -455,8 +507,11 @@ async function upsertUserAfterSignIn(
       uid: firebaseUser.uid,
       email,
       displayName,
-      firstName,
-      lastName,
+      // นักศึกษาที่อยู่ในรายชื่อ → ใช้ชื่อ-นามสกุลภาษาไทยจากทะเบียนแทนชื่อจากบัญชี Microsoft
+      firstName: roster?.firstName || firstName,
+      lastName: roster?.lastName || lastName,
+      ...(rosterTitle ? { nameTitle: rosterTitle } : {}),
+      ...rosterFields,
       studentId,
       degreeLevel,
       department,

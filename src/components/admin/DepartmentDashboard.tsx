@@ -26,6 +26,7 @@ import {
 import { AdminProfile, DEPARTMENT_LABELS, type AdminDepartment } from '../../types/admin';
 import {
   getActivitiesByDepartment,
+  subscribeActivities,
   type Activity as ActivityType,
 } from '../../lib/adminFirebase';
 import { adminDb as db } from '../../lib/firebaseAdminClient';
@@ -81,25 +82,31 @@ const dashboardCache = new Map<string, { at: number; data: DashboardData }>();
  * ใช้ getCountFromServer() + ฟิลด์ currentParticipants บนกิจกรรม
  * แทนการดาวน์โหลด activityRecords และ universityUsers ทั้งฐานข้อมูล
  */
-const getDepartmentDashboardData = async (department: AdminDepartment): Promise<DashboardData> => {
+/** ตัวเลขที่นับจากฝั่งเซิร์ฟเวอร์ (ไม่ดาวน์โหลดเอกสาร) */
+const getDashboardCounts = async () => {
   const startOfToday = new Date();
   startOfToday.setHours(0, 0, 0, 0);
-
-  const [activities, usersCountSnap, todayCountSnap] = await Promise.all([
-    getActivitiesByDepartment(department),
+  const [usersCountSnap, todayCountSnap] = await Promise.all([
     getCountFromServer(collection(db, 'universityUsers')).catch(() => null),
     getCountFromServer(
-      query(
-        collection(db, 'activityRecords'),
-        where('timestamp', '>=', Timestamp.fromDate(startOfToday))
-      )
+      query(collection(db, 'activityRecords'), where('timestamp', '>=', Timestamp.fromDate(startOfToday)))
     ).catch(() => null),
   ]);
+  return {
+    totalUsers: usersCountSnap?.data().count ?? 0,
+    todayRegistrations: todayCountSnap?.data().count ?? 0,
+  };
+};
 
+const getDepartmentDashboardData = async (department: AdminDepartment): Promise<DashboardData> => {
+  const [activities, counts] = await Promise.all([getActivitiesByDepartment(department), getDashboardCounts()]);
+  return { ...counts, ...summarizeActivities(activities) };
+};
+
+/** สรุปตัวเลขที่คำนวณจากรายการกิจกรรม (ใช้ทั้งตอนโหลดครั้งแรกและตอนได้ข้อมูลสด) */
+const summarizeActivities = (activities: ActivityType[]) => {
   const totalActivities = activities.length;
   const activeActivities = activities.filter((a) => a.isActive).length;
-  const totalUsers = usersCountSnap?.data().count ?? 0;
-  const todayRegistrations = todayCountSnap?.data().count ?? 0;
   const totalParticipants = activities.reduce((sum, a) => sum + Number(a.currentParticipants || 0), 0);
 
   const createdTime = (a: ActivityType) =>
@@ -117,8 +124,6 @@ const getDepartmentDashboardData = async (department: AdminDepartment): Promise<
   return {
     totalActivities,
     activeActivities,
-    totalUsers,
-    todayRegistrations,
     totalParticipants,
     recentActivities,
     topActivities,
@@ -313,6 +318,32 @@ export const DepartmentDashboard: React.FC<DepartmentDashboardProps> = ({
     };
   }, [currentAdmin.department, reloadKey]);
 
+  // ── ข้อมูลสด ──
+  // กิจกรรม: ฟัง Firestore แบบเรียลไทม์ (เปิด/ปิดรับ, จำนวนผู้เข้าร่วม อัปเดตทันที)
+  // ผู้ใช้/ลงทะเบียนวันนี้: นับใหม่ทุก 60 วินาทีขณะแท็บเปิดอยู่
+  const [live, setLive] = useState(false);
+  useEffect(() => {
+    const dept = currentAdmin.department;
+    const unsub = subscribeActivities(dept, (list) => {
+      const s = summarizeActivities(list);
+      setData((prev) => (prev ? { ...prev, ...s } : prev));
+      const hit = dashboardCache.get(dept);
+      if (hit) dashboardCache.set(dept, { at: hit.at, data: { ...hit.data, ...s } });
+      setLive(true);
+    });
+    const tick = async () => {
+      if (document.visibilityState !== 'visible') return;
+      const c = await getDashboardCounts();
+      setData((prev) => (prev ? { ...prev, ...c } : prev));
+    };
+    const id = window.setInterval(() => void tick(), 60_000);
+    return () => {
+      unsub();
+      window.clearInterval(id);
+      setLive(false);
+    };
+  }, [currentAdmin.department]);
+
   if (loading || !data) {
     if (error) {
       return (
@@ -390,6 +421,17 @@ export const DepartmentDashboard: React.FC<DepartmentDashboardProps> = ({
               <ArrowUpRight className="mr-1 h-4 w-4" />
               ดูผู้ลงทะเบียน
             </Button>
+            <span
+              role="status"
+              title={live ? 'ตัวเลขกิจกรรมอัปเดตแบบเรียลไทม์' : 'กำลังเชื่อมต่อข้อมูลสด'}
+              className="inline-flex h-10 items-center gap-2 rounded-xl border border-white/15 bg-white/10 px-3 text-xs font-bold text-white backdrop-blur-md"
+            >
+              <span className="relative flex h-2 w-2">
+                {live && <span className="absolute inset-0 animate-ping rounded-full bg-emerald-400 opacity-70" />}
+                <span className={cn('relative h-2 w-2 rounded-full', live ? 'bg-emerald-400' : 'animate-blink bg-white/60')} />
+              </span>
+              {live ? 'สด' : 'เชื่อมต่อ…'}
+            </span>
             <Button
               type="button"
               variant="ghost"

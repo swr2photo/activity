@@ -34,7 +34,7 @@ const PanelLoader = () => (
 const loadDashboard = () => import('./DepartmentDashboard');
 const loadActivitiesHub = () => import('./ActivitiesHubPanel');
 const loadShortLinks = () => import('./ShortLinkDynamicQRPanel');
-const loadUsers = () => import('./AdminUserManagement');
+const loadUsers = () => import('./UsersHub');
 const loadTeamSettings = () => import('./TeamSettingsHub');
 const loadProfile = () => import('./AdminProfileEditor');
 
@@ -44,7 +44,7 @@ const DepartmentDashboard = dynamic(
 );
 const ActivitiesHubPanel = dynamic(loadActivitiesHub, { ssr: false, loading: PanelLoader });
 const ShortLinkDynamicQRPanel = dynamic(loadShortLinks, { ssr: false, loading: PanelLoader });
-const AdminUserManagement = dynamic(loadUsers, { ssr: false, loading: PanelLoader });
+const UsersHub = dynamic(loadUsers, { ssr: false, loading: PanelLoader });
 const TeamSettingsHub = dynamic(loadTeamSettings, { ssr: false, loading: PanelLoader });
 const AdminProfileEditor = dynamic(loadProfile, { ssr: false, loading: PanelLoader });
 
@@ -209,7 +209,7 @@ export const AdminMain: React.FC<AdminMainProps> = React.memo(function AdminMain
       case 'users':
         return (
           <AdminRoleGuard currentAdmin={currentAdmin} requiredPermission="manage_users">
-            <AdminUserManagement currentAdmin={currentAdmin} />
+            <UsersHub currentAdmin={currentAdmin} />
           </AdminRoleGuard>
         );
 

@@ -304,7 +304,8 @@ export async function POST(req: NextRequest) {
           payload.sessionsDetails = [{ sessionId, sessionName, timestamp: new Date() }];
         }
         tx.set(recordRef, payload, { merge: false });
-        tx.update(activityRef, { currentParticipants: FieldValue.increment(1) });
+        // updatedAt → หน้ารวมกิจกรรมที่เปิดอยู่ได้รับจำนวนที่นั่งใหม่แบบเรียลไทม์
+        tx.update(activityRef, { currentParticipants: FieldValue.increment(1), updatedAt: FieldValue.serverTimestamp() });
         return {
           recordId,
           isNewRecord: true,

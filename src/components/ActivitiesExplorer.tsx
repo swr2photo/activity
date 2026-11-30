@@ -14,6 +14,7 @@ import AuroraBackground from "@/components/graphics/AuroraBackground";
 import ScienceOrbit from "@/components/graphics/ScienceOrbit";
 import EmptyIllustration from "@/components/graphics/EmptyIllustration";
 import CountUp from "@/components/graphics/CountUp";
+import { subscribeActivityChanges, type LiveStatus } from "@/lib/liveActivities";
 import {
   ArrowDown,
   FlaskConical,
@@ -195,6 +196,69 @@ const HomePage: React.FC<ActivitiesExplorerProps> = ({ initialActivities }) => {
     void fetchActivities();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialActivities]);
+
+  // ── อัปเดตแบบเรียลไทม์ ──────────────────────────────────────────────
+  // ฟังเฉพาะกิจกรรมที่เปลี่ยนหลังโหลดหน้า (delta) แล้วรวมเข้ารายการ + ไฮไลต์การ์ดที่เพิ่งเปลี่ยน
+  const [liveStatus, setLiveStatus] = useState<LiveStatus>("connecting");
+  const [flashIds, setFlashIds] = useState<Set<string>>(() => new Set());
+  const syncedAtRef = React.useRef<number>(Date.now());
+
+  useEffect(() => {
+    let stop: (() => void) | null = null;
+    let hiddenAt = 0;
+
+    const mergeChanges = (changed: ActivityListItem[]) => {
+      setActivities((prev) => {
+        const map = new Map(prev.map((a) => [a.id, a] as const));
+        changed.forEach((c) => map.set(c.id, { ...map.get(c.id), ...c }));
+        const next = Array.from(map.values());
+        writeRefreshCache(RefreshCacheKey.homeActivities, next);
+        return next;
+      });
+      syncedAtRef.current = Date.now();
+      setFlashIds(new Set(changed.map((c) => c.id)));
+      window.setTimeout(() => setFlashIds(new Set()), 2400);
+    };
+
+    const start = () => {
+      if (stop) return;
+      stop = subscribeActivityChanges(syncedAtRef.current, mergeChanges, setLiveStatus);
+    };
+    const pause = () => {
+      stop?.();
+      stop = null;
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") {
+        // ซ่อนแท็บไว้นาน → ดึงรายการ lean ใหม่ทั้งชุด (ครอบคลุมกรณีลบกิจกรรม) แล้วฟังต่อ
+        if (hiddenAt && Date.now() - hiddenAt > 120_000) {
+          void fetchActivities({ force: true });
+          syncedAtRef.current = Date.now();
+        }
+        start();
+      } else {
+        hiddenAt = Date.now();
+        pause();
+      }
+    };
+
+    // เริ่มหลังหน้าพร้อม (idle) — ไม่แย่งทรัพยากรตอนโหลดครั้งแรก
+    const w = window as typeof window & {
+      requestIdleCallback?: (cb: IdleRequestCallback, opts?: IdleRequestOptions) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    const idle = w.requestIdleCallback
+      ? w.requestIdleCallback(() => document.visibilityState === "visible" && start(), { timeout: 3000 })
+      : window.setTimeout(() => document.visibilityState === "visible" && start(), 1500);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      if (w.cancelIdleCallback) w.cancelIdleCallback(idle as number);
+      else window.clearTimeout(idle as number);
+      document.removeEventListener("visibilitychange", onVisibility);
+      pause();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const counts = useMemo(() => {
     const c = { all: activities.length, active: 0, soon: 0 };
@@ -587,6 +651,37 @@ const HomePage: React.FC<ActivitiesExplorerProps> = ({ initialActivities }) => {
                         <CalendarCheck className="h-5 w-5" />
                         เปิดรับสมัคร: <CountUp value={counts.active} />
                       </Badge>
+                      <span
+                        role="status"
+                        title={
+                          liveStatus === "live"
+                            ? "ข้อมูลอัปเดตอัตโนมัติแบบเรียลไทม์"
+                            : liveStatus === "connecting"
+                              ? "กำลังเชื่อมต่อการอัปเดตสด"
+                              : "ไม่ได้เชื่อมต่อการอัปเดตสด — กดรีเฟรชเพื่อดึงข้อมูลล่าสุด"
+                        }
+                        className={cn(
+                          "hidden h-12 items-center gap-2 rounded-xl border px-3 text-xs font-bold sm:inline-flex",
+                          liveStatus === "live"
+                            ? "border-emerald-500/25 text-emerald-700 dark:text-emerald-400"
+                            : liveStatus === "connecting"
+                              ? "border-[var(--page-border)] text-[var(--page-text-secondary)]"
+                              : "border-amber-500/30 text-amber-700 dark:text-amber-400"
+                        )}
+                      >
+                        <span className="relative flex h-2.5 w-2.5">
+                          {liveStatus === "live" && (
+                            <span className="absolute inset-0 animate-ping rounded-full bg-emerald-500 opacity-60" />
+                          )}
+                          <span
+                            className={cn(
+                              "relative h-2.5 w-2.5 rounded-full",
+                              liveStatus === "live" ? "bg-emerald-500" : liveStatus === "connecting" ? "animate-blink bg-slate-400" : "bg-amber-500"
+                            )}
+                          />
+                        </span>
+                        {liveStatus === "live" ? "สด" : liveStatus === "connecting" ? "กำลังเชื่อม" : "ออฟไลน์"}
+                      </span>
                       <Button
                         variant="outline"
                         size="icon"
@@ -672,7 +767,10 @@ const HomePage: React.FC<ActivitiesExplorerProps> = ({ initialActivities }) => {
                       {pagedActivities.map(({ activity: a, status }, idx) => (
                         <div
                           key={a.id}
-                          className="h-full"
+                          className={cn(
+                            "h-full rounded-[28px] transition-shadow duration-700",
+                            flashIds.has(a.id) && "animate-[live-flash_2.4s_ease-out] shadow-[0_0_0_3px_color-mix(in_srgb,var(--brand-2)_55%,transparent)]"
+                          )}
                           style={{ "--i": idx } as React.CSSProperties}
                         >
                           <ActivityCard
