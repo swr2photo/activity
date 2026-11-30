@@ -11,16 +11,13 @@ type RosterRow = {
   first_name: string;
   last_name: string;
   cohort: number | null;
-  course_code: string | null;
-  course_name: string | null;
-  group_no: number | null;
   linked_at: string | null;
 };
 
 /**
  * POST /api/roster/match — เรียกหลังนักศึกษาเข้าสู่ระบบด้วยบัญชี @psu.ac.th
  * จับคู่รหัสนักศึกษา (จากอีเมลใน ID token ที่ยืนยันแล้ว ไม่เชื่อค่าที่ client ส่งมา) กับรายชื่อใน Neon
- * แล้วบันทึกว่าเข้าระบบแล้ว + คืนชื่อ/กลุ่มเพื่อเติมโปรไฟล์อัตโนมัติ
+ * แล้วบันทึกว่าเข้าระบบแล้ว + คืนชื่อเพื่อเติมโปรไฟล์อัตโนมัติ
  */
 export async function POST(req: NextRequest) {
   try {
@@ -44,7 +41,7 @@ export async function POST(req: NextRequest) {
         updated_at    = now()
       where student_id = ${studentId}
         and (firebase_uid is null or firebase_uid = ${uid})
-      returning student_id, title, first_name, last_name, cohort, course_code, course_name, group_no, linked_at
+      returning student_id, title, first_name, last_name, cohort, linked_at
     `) as RosterRow[];
 
     const r = rows[0];
@@ -58,9 +55,6 @@ export async function POST(req: NextRequest) {
         firstName: r.first_name,
         lastName: r.last_name,
         cohort: r.cohort,
-        courseCode: r.course_code,
-        courseName: r.course_name,
-        groupNo: r.group_no,
       },
     });
   } catch (err: any) {

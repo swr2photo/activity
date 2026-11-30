@@ -33,3 +33,49 @@ create table if not exists schema_migrations (
   applied_at timestamptz not null default now()
 );
 insert into schema_migrations (version) values ('2026-12-01_phase1_roster') on conflict do nothing;
+
+-- ═══════════════════════════════════════════════════════════════════
+-- ระบบสมัครเข้าร่วมงาน (เช่น รับน้องปี 1) — ฟอร์มที่แอดมินกำหนดคำถามเพิ่มเองได้
+-- ═══════════════════════════════════════════════════════════════════
+create table if not exists signup_forms (
+  id           uuid primary key default gen_random_uuid(),
+  slug         text not null unique check (slug ~ '^[a-z0-9][a-z0-9-]{2,39}$'),
+  title        text not null,
+  description  text,
+  is_open      boolean not null default false,
+  opens_at     timestamptz,
+  closes_at    timestamptz,
+  -- roster = เฉพาะนักศึกษาในรายชื่อ (student_roster) ตามรุ่น / psu = บัญชี @psu.ac.th ทุกคน / anyone = ทุกคนที่เข้าสู่ระบบ
+  eligibility  text not null default 'roster' check (eligibility in ('roster', 'psu', 'anyone')),
+  cohort       smallint,
+  capacity     integer check (capacity is null or capacity > 0),
+  allow_edit   boolean not null default true,
+  -- คำถามเพิ่มเติม (โครงสร้างเดียวกับแบบประเมิน: { sections, questions })
+  form         jsonb not null default '{"questions": []}'::jsonb,
+  created_by   text,
+  created_at   timestamptz not null default now(),
+  updated_at   timestamptz not null default now()
+);
+
+create table if not exists signup_applications (
+  id             bigserial primary key,
+  form_id        uuid not null references signup_forms (id) on delete cascade,
+  firebase_uid   text not null,
+  student_id     text,
+  email          text,
+  title          text,
+  first_name     text,
+  last_name      text,
+  answers        jsonb not null default '{}'::jsonb,
+  other_answers  jsonb not null default '{}'::jsonb,
+  status         text not null default 'submitted' check (status in ('submitted', 'approved', 'rejected', 'cancelled')),
+  admin_note     text,
+  created_at     timestamptz not null default now(),
+  updated_at     timestamptz not null default now(),
+  unique (form_id, firebase_uid)
+);
+
+create index if not exists signup_applications_form_idx on signup_applications (form_id, created_at desc);
+create index if not exists signup_applications_student_idx on signup_applications (form_id, student_id);
+
+insert into schema_migrations (version) values ('2026-12-01_signup_forms') on conflict do nothing;

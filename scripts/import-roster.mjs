@@ -6,9 +6,9 @@
  *   node scripts/import-roster.mjs "C:\path\สมาชิกกลุ่ม.xlsx"            # นำเข้าจริง
  *   node scripts/import-roster.mjs "C:\path\สมาชิกกลุ่ม.xlsx" --dry-run  # ดูผลการแยกข้อมูลก่อน
  *
- * รูปแบบไฟล์: มีหัวตาราง "รหัสนักศึกษา" | "ชื่อ - นามสกุล" | "กลุ่ม"/"กลุ่มที่"
+ * รูปแบบไฟล์: มีหัวตาราง "รหัสนักศึกษา" | "ชื่อ - นามสกุล" (คอลัมน์อื่น เช่น กลุ่ม จะถูกข้าม — รายชื่อไม่แบ่งกลุ่ม)
  * แถวบนสุดอาจมีชื่อวิชา เช่น "344-182 - ทักษะการสื่อสารทางเทคโนโลยี"
- * นำเข้าซ้ำได้: อัปเดตชื่อ/กลุ่มตามไฟล์ล่าสุด แต่ไม่แตะข้อมูลการผูกบัญชี (firebase_uid, linked_at)
+ * นำเข้าซ้ำได้: อัปเดตชื่อตามไฟล์ล่าสุด แต่ไม่แตะข้อมูลการผูกบัญชี (firebase_uid, linked_at)
  *
  * ไฟล์รายชื่อเป็นข้อมูลส่วนบุคคล — อย่าคัดลอกเข้า repository
  */
@@ -74,7 +74,6 @@ const header = rows[headerIdx].map((c) => String(c).trim());
 const col = {
   id: header.findIndex((h) => h.includes('รหัสนักศึกษา')),
   name: header.findIndex((h) => h.includes('ชื่อ')),
-  group: header.findIndex((h) => h.startsWith('กลุ่ม')),
 };
 
 const records = [];
@@ -88,14 +87,12 @@ for (const r of rows.slice(headerIdx + 1)) {
   }
   const { title, first, last } = parseThaiName(r[col.name]);
   if (!first) problems.push(`${id}: ไม่มีชื่อ`);
-  const group = col.group >= 0 ? Number.parseInt(String(r[col.group]), 10) : NaN;
   records.push({
     id,
     title,
     first,
     last,
     cohort: Number(id.slice(0, 2)),
-    group: Number.isFinite(group) ? group : null,
   });
 }
 
@@ -107,7 +104,7 @@ problems.slice(0, 10).forEach((p) => console.log('  !', p));
 const byCohort = {};
 for (const r of unique.values()) byCohort[r.cohort] = (byCohort[r.cohort] || 0) + 1;
 console.log('แยกตามรุ่น:', byCohort);
-console.log('ตัวอย่าง:', [...unique.values()].slice(0, 3).map((r) => `${r.id} ${r.title ?? ''}${r.first} ${r.last} (กลุ่ม ${r.group ?? '-'})`));
+console.log('ตัวอย่าง:', [...unique.values()].slice(0, 3).map((r) => `${r.id} ${r.title ?? ''}${r.first} ${r.last}`));
 
 if (dryRun) {
   console.log('\n--dry-run: ยังไม่ได้เขียนลงฐานข้อมูล');
@@ -117,12 +114,12 @@ if (dryRun) {
 const sql = neon(loadEnv());
 const list = [...unique.values()];
 const source = basename(file);
-// upsert ทั้งชุดในคำสั่งเดียวด้วย unnest — อัปเดตชื่อ/กลุ่ม แต่ไม่แตะข้อมูลการผูกบัญชี
+// upsert ทั้งชุดในคำสั่งเดียวด้วย unnest — อัปเดตชื่อ แต่ไม่แตะข้อมูลการผูกบัญชี
 const result = await sql.query(
   `insert into student_roster (student_id, title, first_name, last_name, cohort, course_code, course_name, group_no, source)
-   select id, title, first_name, last_name, cohort, $6, $7, group_no, $8
-   from unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::smallint[], $9::smallint[])
-     as t(id, title, first_name, last_name, cohort, group_no)
+   select id, title, first_name, last_name, cohort, $6, $7, null, $8
+   from unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::smallint[])
+     as t(id, title, first_name, last_name, cohort)
    on conflict (student_id) do update set
      title = excluded.title,
      first_name = excluded.first_name,
@@ -130,7 +127,7 @@ const result = await sql.query(
      cohort = excluded.cohort,
      course_code = excluded.course_code,
      course_name = excluded.course_name,
-     group_no = excluded.group_no,
+     group_no = null,
      source = excluded.source,
      updated_at = now()
    returning (xmax = 0) as inserted`,
@@ -143,7 +140,6 @@ const result = await sql.query(
     courseCode,
     courseName,
     source,
-    list.map((r) => r.group),
   ]
 );
 const inserted = result.filter((r) => r.inserted).length;

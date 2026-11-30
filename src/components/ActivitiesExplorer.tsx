@@ -9,6 +9,7 @@ import DeferredNavbar from "@/components/DeferredNavbar";
 import Footer from "@/components/Footer";
 import ActivityCard from "@/components/ActivityCard";
 import DeferredHeroVideo from "@/components/DeferredHeroVideo";
+import OpenSignupBanner from "@/components/OpenSignupBanner";
 import dynamic from "next/dynamic";
 import AuroraBackground from "@/components/graphics/AuroraBackground";
 import ScienceOrbit from "@/components/graphics/ScienceOrbit";
@@ -570,6 +571,9 @@ const HomePage: React.FC<ActivitiesExplorerProps> = ({ initialActivities }) => {
 
             {/* Right Content */}
             <div className="col-span-12 md:col-span-9 lg:col-span-9">
+              {/* ฟอร์มสมัครที่กำลังเปิดรับ (เช่น รับน้องปี 1) */}
+              <OpenSignupBanner />
+
               {/* Floating Search Bar + Quick Filter Pills */}
               <Card
                 className={cn(

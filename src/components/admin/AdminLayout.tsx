@@ -24,6 +24,7 @@ import {
   SunMoon,
   ClipboardList,
   BarChart3,
+  ClipboardPenLine,
 } from 'lucide-react';
 import NotificationStatusBar from '@/components/notifications/NotificationStatusBar';
 import AdminCommandPalette, { type PaletteCommand } from './AdminCommandPalette';
@@ -84,6 +85,7 @@ const SECTION_PERM_REQUIRED: Record<string, AdminPermission | undefined> = {
   dashboard: undefined,
   activities: undefined, // ตรวจสิทธิ์ภายใน ActivitiesHubPanel (รองรับทั้ง manage_activities และ view_reports)
   'short-links': 'manage_activities',
+  'signup-forms': 'manage_activities',
   users: 'manage_users',
   'team-settings': undefined, // ตรวจสิทธิ์ตามแท็บใน TeamSettingsHub
   profile: undefined,
@@ -108,6 +110,13 @@ const MENU_ITEMS: NavEntry[] = [
     label: 'ลิงก์ย่อ & Dynamic QR',
     description: 'ลิงก์สั้นและ QR ที่เปลี่ยนอัตโนมัติ',
     icon: <Link2 className="mi mi-wiggle h-5 w-5" />,
+    permission: 'manage_activities',
+  },
+  {
+    id: 'signup-forms',
+    label: 'สมัครเข้าร่วมงาน',
+    description: 'ฟอร์มสมัคร เช่น รับน้องปี 1',
+    icon: <ClipboardPenLine className="mi mi-wiggle h-5 w-5" />,
     permission: 'manage_activities',
   },
   {
@@ -568,6 +577,8 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
             ? CalendarDays
             : m.id === 'short-links'
               ? Link2
+              : m.id === 'signup-forms'
+                ? ClipboardPenLine
               : m.id === 'users'
                 ? Users
                 : Settings,

@@ -35,6 +35,7 @@ const loadDashboard = () => import('./DepartmentDashboard');
 const loadActivitiesHub = () => import('./ActivitiesHubPanel');
 const loadShortLinks = () => import('./ShortLinkDynamicQRPanel');
 const loadUsers = () => import('./UsersHub');
+const loadSignupForms = () => import('./SignupFormsPanel');
 const loadTeamSettings = () => import('./TeamSettingsHub');
 const loadProfile = () => import('./AdminProfileEditor');
 
@@ -45,6 +46,7 @@ const DepartmentDashboard = dynamic(
 const ActivitiesHubPanel = dynamic(loadActivitiesHub, { ssr: false, loading: PanelLoader });
 const ShortLinkDynamicQRPanel = dynamic(loadShortLinks, { ssr: false, loading: PanelLoader });
 const UsersHub = dynamic(loadUsers, { ssr: false, loading: PanelLoader });
+const SignupFormsPanel = dynamic(loadSignupForms, { ssr: false, loading: PanelLoader });
 const TeamSettingsHub = dynamic(loadTeamSettings, { ssr: false, loading: PanelLoader });
 const AdminProfileEditor = dynamic(loadProfile, { ssr: false, loading: PanelLoader });
 
@@ -56,7 +58,7 @@ function usePrefetchPanels() {
   useEffect(() => {
     const nav = navigator as Navigator & { connection?: { saveData?: boolean } };
     if (nav.connection?.saveData) return;
-    const queue = [loadActivitiesHub, loadShortLinks, loadUsers, loadTeamSettings, loadProfile];
+    const queue = [loadActivitiesHub, loadShortLinks, loadSignupForms, loadUsers, loadTeamSettings, loadProfile];
     let cancelled = false;
     const w = window as typeof window & {
       requestIdleCallback?: (cb: IdleRequestCallback, opts?: IdleRequestOptions) => number;
@@ -103,6 +105,7 @@ export type ActiveSection =
   | 'dashboard'
   | 'activities'
   | 'short-links'
+  | 'signup-forms'
   | 'users'
   | 'team-settings'
   | 'profile';
@@ -126,6 +129,8 @@ function normalizeSection(raw?: string): {
       return { section: 'activities', activitiesTab: 'surveys' };
     case 'short-links':
       return { section: 'short-links' };
+    case 'signup-forms':
+      return { section: 'signup-forms' };
     case 'users':
       return { section: 'users' };
     case 'team-settings':
@@ -203,6 +208,13 @@ export const AdminMain: React.FC<AdminMainProps> = React.memo(function AdminMain
         return (
           <AdminRoleGuard currentAdmin={currentAdmin} requiredPermission="manage_activities">
             <ShortLinkDynamicQRPanel currentAdmin={currentAdmin} />
+          </AdminRoleGuard>
+        );
+
+      case 'signup-forms':
+        return (
+          <AdminRoleGuard currentAdmin={currentAdmin} requiredPermission="manage_activities">
+            <SignupFormsPanel />
           </AdminRoleGuard>
         );
 

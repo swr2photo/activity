@@ -118,9 +118,7 @@ export interface UniversityUserProfile {
   updatedAt: any;
   lastLoginAt: any;
   loginCount: number;
-  /** จากรายชื่อนักศึกษาใน Neon (student_roster) — กลุ่มเรียน/รายวิชา/รุ่น */
-  rosterGroup?: number | null;
-  rosterCourseCode?: string | null;
+  /** รุ่นจากรายชื่อนักศึกษาใน Neon (student_roster) เช่น 69 */
   rosterCohort?: number | null;
 }
 
@@ -130,9 +128,6 @@ type RosterMatch = {
   firstName: string;
   lastName: string;
   cohort: number | null;
-  courseCode: string | null;
-  courseName: string | null;
-  groupNo: number | null;
 };
 
 /**
@@ -460,7 +455,7 @@ async function upsertUserAfterSignIn(
   ]);
   const rosterTitle = roster?.title && validateNameTitle(roster.title) ? roster.title : undefined;
   const rosterFields = roster
-    ? { rosterGroup: roster.groupNo, rosterCourseCode: roster.courseCode, rosterCohort: roster.cohort }
+    ? { rosterCohort: roster.cohort }
     : {};
 
   let userData: UniversityUserProfile;

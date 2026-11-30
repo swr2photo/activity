@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Database, Download, GraduationCap, RefreshCw, Search, UserCheck, UserX, Users } from 'lucide-react';
 import { adminAuth } from '@/lib/firebaseAdminClient';
 import { cn } from '@/lib/utils';
@@ -9,7 +9,6 @@ import { enqueueSnackbar } from '@/lib/toast';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
 import CountUp from '@/components/graphics/CountUp';
 import EmptyIllustration from '@/components/graphics/EmptyIllustration';
@@ -20,19 +19,14 @@ type Row = {
   first_name: string;
   last_name: string;
   cohort: number | null;
-  course_code: string | null;
-  course_name: string | null;
-  group_no: number | null;
   linked: boolean;
   linked_at: string | null;
   last_login_at: string | null;
 };
-type GroupStat = { group_no: number | null; total: number; linked: number };
 type Resp = {
   configured: boolean;
   rows: Row[];
   summary: { total: number; linked: number } | null;
-  groups: GroupStat[];
   cohorts?: { cohort: number; total: number }[];
   error?: string;
 };
@@ -43,7 +37,6 @@ const LIVE_REFRESH_MS = 20_000;
 export default function RosterPanel() {
   const [cohort, setCohort] = useState<string>('69');
   const [status, setStatus] = useState<'all' | 'linked' | 'unlinked'>('all');
-  const [group, setGroup] = useState<number | null>(null);
   const [q, setQ] = useState('');
   const [debouncedQ, setDebouncedQ] = useState('');
   const [data, setData] = useState<Resp | null>(null);
@@ -63,7 +56,6 @@ export default function RosterPanel() {
         const token = await adminAuth.currentUser?.getIdToken();
         const params = new URLSearchParams({ status });
         if (cohort) params.set('cohort', cohort);
-        if (group !== null) params.set('group', String(group));
         if (debouncedQ) params.set('q', debouncedQ);
         const res = await fetch(`/api/admin/roster?${params}`, {
           headers: token ? { Authorization: `Bearer ${token}` } : {},
@@ -80,7 +72,7 @@ export default function RosterPanel() {
         setRefreshing(false);
       }
     },
-    [cohort, status, group, debouncedQ]
+    [cohort, status, debouncedQ]
   );
 
   useEffect(() => {
@@ -102,22 +94,17 @@ export default function RosterPanel() {
 
   const summary = data?.summary;
   const pct = summary && summary.total > 0 ? Math.round((summary.linked / summary.total) * 100) : 0;
-  const courseLabel = useMemo(() => {
-    const r = data?.rows?.[0];
-    return r?.course_code ? `${r.course_code} ${r.course_name ?? ''}`.trim() : null;
-  }, [data]);
 
   const exportCsv = () => {
     if (!data?.rows.length) return;
     const cell = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
     const lines = [
-      ['รหัสนักศึกษา', 'คำนำหน้า', 'ชื่อ', 'นามสกุล', 'กลุ่ม', 'เข้าระบบแล้ว', 'เข้าระบบล่าสุด'],
+      ['รหัสนักศึกษา', 'คำนำหน้า', 'ชื่อ', 'นามสกุล', 'เข้าระบบแล้ว', 'เข้าระบบล่าสุด'],
       ...data.rows.map((r) => [
         r.student_id,
         r.title,
         r.first_name,
         r.last_name,
-        r.group_no,
         r.linked ? 'ใช่' : 'ยังไม่เข้า',
         r.last_login_at ? formatThai(new Date(r.last_login_at), { dateStyle: 'medium', timeStyle: 'short' }) : '',
       ]),
@@ -187,47 +174,6 @@ export default function RosterPanel() {
         ))}
       </div>
 
-      {/* ความคืบหน้าแยกกลุ่ม */}
-      {data?.groups && data.groups.length > 1 && (
-        <Card className="rounded-2xl">
-          <CardContent className="p-4">
-            <div className="mb-3 flex items-center justify-between">
-              <p className="text-sm font-bold">เข้าระบบแล้วแยกตามกลุ่ม</p>
-              {group !== null && (
-                <button type="button" onClick={() => setGroup(null)} className="text-xs font-semibold text-primary hover:underline">
-                  ดูทุกกลุ่ม
-                </button>
-              )}
-            </div>
-            <div className="grid grid-cols-3 gap-2 sm:grid-cols-6 lg:grid-cols-9">
-              {data.groups.map((g) => {
-                const gp = g.total ? Math.round((g.linked / g.total) * 100) : 0;
-                const active = group === g.group_no;
-                return (
-                  <button
-                    key={String(g.group_no)}
-                    type="button"
-                    onClick={() => setGroup(active ? null : g.group_no)}
-                    className={cn(
-                      'rounded-xl border p-2 text-left transition-colors',
-                      active ? 'border-primary bg-primary/10' : 'border-border hover:border-primary/40'
-                    )}
-                  >
-                    <p className="text-xs font-bold">กลุ่ม {g.group_no ?? '-'}</p>
-                    <p className="text-[11px] tabular-nums text-muted-foreground">
-                      {g.linked}/{g.total}
-                    </p>
-                    <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-muted">
-                      <div className="h-full origin-left animate-grow-x rounded-full bg-gradient-to-r from-emerald-500 to-cyan-500" style={{ width: `${gp}%` }} />
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          </CardContent>
-        </Card>
-      )}
-
       {/* ตัวกรอง */}
       <Card className="rounded-2xl">
         <CardContent className="flex flex-col gap-3 p-4 lg:flex-row lg:items-center">
@@ -289,7 +235,6 @@ export default function RosterPanel() {
         </span>
         อัปเดตอัตโนมัติทุก 20 วินาที
         {updatedAt && <span>· ล่าสุด {formatThai(new Date(updatedAt), { timeStyle: 'medium' })}</span>}
-        {courseLabel && <Badge variant="secondary" className="ml-auto">{courseLabel}</Badge>}
       </div>
 
       {/* รายชื่อ */}
@@ -325,7 +270,6 @@ export default function RosterPanel() {
                   </p>
                   <p className="font-mono text-xs text-muted-foreground">{r.student_id}</p>
                 </div>
-                <Badge variant="secondary" className="shrink-0">กลุ่ม {r.group_no ?? '-'}</Badge>
                 <span className="hidden w-40 shrink-0 text-right text-xs text-muted-foreground sm:block">
                   {r.last_login_at
                     ? `เข้าล่าสุด ${formatThai(new Date(r.last_login_at), { dateStyle: 'short', timeStyle: 'short' })}`
