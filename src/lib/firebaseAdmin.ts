@@ -1,5 +1,8 @@
 // src/lib/firebaseAdmin.ts
-import * as admin from 'firebase-admin';
+import { applicationDefault, cert, getApp, getApps, initializeApp } from 'firebase-admin/app';
+import { getAuth } from 'firebase-admin/auth';
+import { FieldValue, Timestamp, getFirestore } from 'firebase-admin/firestore';
+import { getStorage } from 'firebase-admin/storage';
 
 type SA = { project_id?: string; client_email: string; private_key: string };
 
@@ -32,7 +35,7 @@ function parseFirebaseConfigEnv(): { projectId?: string; storageBucket?: string 
 }
 
 function ensureApp() {
-  if (admin.apps.length) return admin.app();
+  if (getApps().length) return getApp();
 
   const raw = process.env.FIREBASE_SERVICE_ACCOUNT_KEY_JSON;
   const fbCfg = parseFirebaseConfigEnv();
@@ -49,8 +52,8 @@ function ensureApp() {
       throw new Error('Project Id is missing.');
     }
 
-    admin.initializeApp({
-      credential: admin.credential.cert({
+    initializeApp({
+      credential: cert({
         projectId,
         clientEmail: sa.client_email,
         privateKey: sa.private_key,
@@ -58,7 +61,7 @@ function ensureApp() {
       projectId,
     });
 
-    return admin.app();
+    return getApp();
   }
 
   // Fallback สำหรับ Firebase App Hosting / Cloud Run / GCP ADC เมื่อไม่ได้ตั้งค่า FIREBASE_SERVICE_ACCOUNT_KEY_JSON
@@ -75,12 +78,12 @@ function ensureApp() {
       fbCfg.projectId ||
       'webapp-78231';
 
-    admin.initializeApp({
-      credential: admin.credential.applicationDefault(),
+    initializeApp({
+      credential: applicationDefault(),
       projectId,
     });
 
-    return admin.app();
+    return getApp();
   }
 
   throw new Error('FIREBASE_SERVICE_ACCOUNT_KEY_JSON is missing');
@@ -88,10 +91,10 @@ function ensureApp() {
 
 // Export functions to ensure initialization happens at runtime
 export function getAdminDb() {
-  return ensureApp().firestore();
+  return getFirestore(ensureApp());
 }
 export function getAdminAuth() {
-  return ensureApp().auth();
+  return getAuth(ensureApp());
 }
 export function getAdminBucket() {
   const fbCfg = parseFirebaseConfigEnv();
@@ -104,8 +107,7 @@ export function getAdminBucket() {
   if (!bucketName) {
     throw new Error('Storage bucket is not configured (NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET)');
   }
-  return ensureApp().storage().bucket(bucketName);
+  return getStorage(ensureApp()).bucket(bucketName);
 }
 
-export const FieldValue = admin.firestore.FieldValue;
-export const Timestamp = admin.firestore.Timestamp;
+export { FieldValue, Timestamp };

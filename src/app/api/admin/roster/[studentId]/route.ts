@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { ApiAuthError, verifyAdminToken } from '@/lib/apiAuth';
 import { DbNotConfiguredError, getSql } from '@/lib/db';
 import { STUDENT_ID_RE, cohortOf, normalizeTitle } from '@/lib/rosterParse';
+import { publishRealtime, RealtimeChannel } from '@/lib/realtime';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -51,6 +52,7 @@ export async function PATCH(req: NextRequest, { params }: Ctx) {
       where student_id = ${studentId}
       returning student_id, title, first_name, last_name, cohort, (firebase_uid is not null) as linked
     `;
+    if (rows[0]) publishRealtime(RealtimeChannel.roster);
     return NextResponse.json({ row: rows[0] });
   } catch (err) {
     return fail(err, 'แก้ไขรายชื่อไม่สำเร็จ');
@@ -65,6 +67,7 @@ export async function DELETE(req: NextRequest, { params }: Ctx) {
     if (!STUDENT_ID_RE.test(studentId)) return NextResponse.json({ error: 'ไม่พบรายชื่อ' }, { status: 404 });
     const rows = await getSql()`delete from student_roster where student_id = ${studentId} returning student_id`;
     if (!rows[0]) return NextResponse.json({ error: 'ไม่พบรายชื่อ' }, { status: 404 });
+    publishRealtime(RealtimeChannel.roster);
     return NextResponse.json({ ok: true });
   } catch (err) {
     return fail(err, 'ลบรายชื่อไม่สำเร็จ');

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { ApiAuthError, verifyUserToken } from '@/lib/apiAuth';
 import { getSql, isDbConfigured } from '@/lib/db';
+import { publishRealtime, RealtimeChannel } from '@/lib/realtime';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -46,6 +47,7 @@ export async function POST(req: NextRequest) {
 
     const r = rows[0];
     if (!r) return NextResponse.json({ configured: true, matched: false });
+    publishRealtime(RealtimeChannel.roster);
     return NextResponse.json({
       configured: true,
       matched: true,

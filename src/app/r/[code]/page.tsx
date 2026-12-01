@@ -2,8 +2,7 @@
 import { redirect } from 'next/navigation';
 import { headers } from 'next/headers';
 import { after } from 'next/server';
-import { getAdminDb } from '../../../lib/firebaseAdmin';
-import * as admin from 'firebase-admin';
+import { FieldValue, getAdminDb } from '../../../lib/firebaseAdmin';
 import FullPageError from '../../../components/common/FullPageError';
 import AdInterstitial from '../../../components/shortlink/AdInterstitial';
 import { formatThai } from '../../../lib/datetime';
@@ -93,10 +92,10 @@ async function logVisit(
         os,
         device,
         ...geo,
-        timestamp: admin.firestore.FieldValue.serverTimestamp(),
+        timestamp: FieldValue.serverTimestamp(),
       }),
       adminDb.collection(colName).doc(linkId).update({
-        clicksCount: admin.firestore.FieldValue.increment(1),
+        clicksCount: FieldValue.increment(1),
       }),
     ]);
   } catch (err) {

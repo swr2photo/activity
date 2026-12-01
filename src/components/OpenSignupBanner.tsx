@@ -1,32 +1,69 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { ArrowRight, PartyPopper } from 'lucide-react';
 import { formatThai } from '@/lib/datetime';
+import { useRealtimeSignal } from '@/lib/useRealtimeSignal';
 
 type OpenForm = { slug: string; title: string; closesAt: string | null; capacity: number | null; active: number };
 
 /** แบนเนอร์ชวนสมัคร — แสดงเมื่อมีฟอร์มสมัครที่กำลังเปิดรับ (เช่น รับน้องปี 1) */
 export default function OpenSignupBanner() {
   const [forms, setForms] = useState<OpenForm[]>([]);
+  const [nextOpensAt, setNextOpensAt] = useState<string | null>(null);
+  const mounted = useRef(true);
+
+  /**
+   * version มาจากสัญญาณเรียลไทม์ — ต่อท้าย URL เพื่อข้าม CDN cache (30 วิ) ได้ทันที
+   * และทุกเครื่องที่ได้สัญญาณเดียวกันใช้ URL เดียวกัน → CDN ตอบแทน ไม่ยิงฐานข้อมูลพร้อมกันหมด
+   */
+  const load = useCallback((bust?: number | string) => {
+    const url = bust && bust !== -1 ? `/api/signup?v=${encodeURIComponent(String(bust))}` : '/api/signup';
+    fetch(url)
+      .then((r) => (r.ok ? r.json() : { forms: [] }))
+      .then((j) => {
+        if (!mounted.current) return;
+        setForms(j.forms || []);
+        setNextOpensAt(typeof j.nextOpensAt === 'string' ? j.nextOpensAt : null);
+      })
+      .catch(() => {});
+  }, []);
+
+  // ตรงเวลา: ถึงเวลาเปิดรับของฟอร์มถัดไป → ดึงใหม่ทันที (ใช้เวลาเปิดเป็นคีย์ข้าม CDN cache)
+  useEffect(() => {
+    if (!nextOpensAt) return;
+    const wait = Date.parse(nextOpensAt) - Date.now();
+    if (!Number.isFinite(wait) || wait > 2_000_000_000) return;
+    const id = window.setTimeout(() => load(`o${Date.parse(nextOpensAt)}`), Math.max(0, wait) + 500);
+    return () => window.clearTimeout(id);
+  }, [nextOpensAt, load]);
 
   useEffect(() => {
-    let cancelled = false;
-    const load = () =>
-      fetch('/api/signup')
-        .then((r) => (r.ok ? r.json() : { forms: [] }))
-        .then((j) => !cancelled && setForms(j.forms || []))
-        .catch(() => {});
-    const t = window.setTimeout(load, 600);
-    // อัปเดตจำนวนผู้สมัครแบบสดทุก 30 วินาทีขณะเปิดหน้าอยู่
-    const id = window.setInterval(() => document.visibilityState === 'visible' && load(), 30_000);
+    mounted.current = true;
+    const t = window.setTimeout(() => load(), 600);
     return () => {
-      cancelled = true;
+      mounted.current = false;
       window.clearTimeout(t);
-      window.clearInterval(id);
     };
-  }, []);
+  }, [load]);
+
+  // อัปเดตสด: มีผู้สมัคร / แอดมินเปิด-ปิดฟอร์ม → ดึงใหม่ทันที
+  useRealtimeSignal(['signup-forms'], (v) => load(v));
+
+  // ตรงเวลา: ซ่อนฟอร์มที่ถึงเวลาปิดรับทันที ไม่ต้องรอข้อมูลรอบถัดไป
+  useEffect(() => {
+    const now = Date.now();
+    const next = forms
+      .map((f) => (f.closesAt ? Date.parse(f.closesAt) : NaN))
+      .filter((t) => Number.isFinite(t) && t > now)
+      .sort((a, b) => a - b)[0];
+    if (next === undefined || next - now > 2_000_000_000) return;
+    const id = window.setTimeout(() => {
+      setForms((list) => list.filter((f) => !f.closesAt || Date.parse(f.closesAt) > Date.now()));
+    }, next - now + 50);
+    return () => window.clearTimeout(id);
+  }, [forms]);
 
   if (forms.length === 0) return null;
 

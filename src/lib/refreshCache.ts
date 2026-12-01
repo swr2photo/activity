@@ -73,6 +73,7 @@ export function isRefreshCacheFresh(key: string, ttlMs: number): boolean {
 export const RefreshCacheKey = {
   auth: "auth-shell",
   homeActivities: "home-activities",
+  homeActivitiesSyncedAt: "home-activities-synced-at",
 } as const;
 
 /** TTL แนะนำ */

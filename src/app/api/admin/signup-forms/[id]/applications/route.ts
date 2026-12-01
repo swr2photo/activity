@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { ApiAuthError, verifyAdminToken } from '@/lib/apiAuth';
 import { DbNotConfiguredError, getSql } from '@/lib/db';
 import { mapApplication } from '@/lib/signup';
+import { publishRealtime, RealtimeChannel } from '@/lib/realtime';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -75,6 +76,7 @@ export async function PATCH(req: NextRequest, { params }: Ctx) {
             where form_id = ${id} and id = any(${ids}::bigint[])
             returning *
           `;
+    if (rows.length) publishRealtime(RealtimeChannel.signupForm(id), RealtimeChannel.signupForms);
     return NextResponse.json({ ok: true, applications: rows.map(mapApplication) });
   } catch (err) {
     return fail(err);

@@ -35,7 +35,14 @@ export async function GET(request: NextRequest) {
     return new NextResponse(webStream, {
       status: 200,
       headers: {
-        'Content-Type': (metadata.contentType as string) || 'image/jpeg',
+        // แสดงเฉพาะชนิดรูปภาพที่ไม่รันสคริปต์ (ไม่ใช่ SVG/HTML) + ห้ามเบราว์เซอร์เดาชนิดไฟล์เอง
+        'Content-Type': !metadata.contentType
+          ? 'image/jpeg'
+          : /^image\/(png|jpe?g|gif|webp|avif)$/i.test(String(metadata.contentType))
+            ? String(metadata.contentType)
+            : 'application/octet-stream',
+        'X-Content-Type-Options': 'nosniff',
+        'Content-Security-Policy': "sandbox; default-src 'none'",
         ...(metadata.size ? { 'Content-Length': String(metadata.size) } : {}),
         'Cache-Control': 'public, max-age=86400, s-maxage=86400, immutable',
       },

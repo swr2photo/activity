@@ -4,6 +4,7 @@ import crypto from 'crypto';
 import { getAdminDb, FieldValue, Timestamp } from '../../../../lib/firebaseAdmin';
 import { sendMail } from '../../../../lib/email';
 import { verifyAdminToken } from '../../../../lib/apiAuth';
+import { DEPARTMENTS, ROLE_PERMISSIONS, type AdminRole } from '@/types/admin';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -20,6 +21,11 @@ type Body = {
 
 const SKIP_EMAIL = process.env.SKIP_EMAIL === '1';
 
+const ALL_PERMISSIONS = new Set<string>(Object.values(ROLE_PERMISSIONS).flat());
+
+const escapeHtml = (s: string) =>
+  s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
+
 function buildAcceptUrl(req: NextRequest, token: string) {
   const origin = process.env.NEXT_PUBLIC_SITE_URL || req.nextUrl.origin;
   return `${origin}/api/invites/accept?token=${encodeURIComponent(token)}`;
@@ -32,16 +38,42 @@ export async function POST(req: NextRequest) {
 
     const body = (await req.json()) as Body;
 
-    const email = body?.email?.trim().toLowerCase();
-    const role = body?.role?.trim();
-    const department = body?.department?.trim();
-    const permissions = Array.isArray(body?.permissions) ? body.permissions : [];
+    const email = String(body?.email ?? '').trim().toLowerCase();
+    const role = String(body?.role ?? '').trim();
+    const department = String(body?.department ?? '').trim();
+    // รับเฉพาะสิทธิ์ที่มีอยู่จริง (เดิมรับ array อะไรก็ได้ไปเก็บใน adminUsers)
+    const permissions = Array.isArray(body?.permissions)
+      ? Array.from(new Set(body.permissions.map(String).filter((p) => ALL_PERMISSIONS.has(p))))
+      : [];
 
     if (!email || !role || !department) {
       return NextResponse.json(
         { ok: false, error: 'Missing fields: email, role, department are required' },
         { status: 400 }
       );
+    }
+    if (!/^[^\s@<>"']+@[^\s@<>"']+\.[^\s@<>"']+$/.test(email) || email.length > 254) {
+      return NextResponse.json({ ok: false, error: 'Invalid email' }, { status: 400 });
+    }
+    if (
+      !(role in ROLE_PERMISSIONS) ||
+      !((DEPARTMENTS as string[]).includes(department) || department === adminUser.department)
+    ) {
+      return NextResponse.json({ ok: false, error: 'Invalid role or department' }, { status: 400 });
+    }
+
+    // แอดมินที่ไม่ใช่ super_admin ให้ได้ไม่เกินสิทธิ์ที่ตัวเองมี และให้สิทธิ์ตั้งค่าระบบไม่ได้
+    // (เดิมแนบ permissions อะไรก็ได้ เช่น system_settings → สร้างบัญชีที่มีสิทธิ์สูงกว่าตัวเอง)
+    if (adminUser.role !== 'super_admin') {
+      const mine = new Set<string>(adminUser.permissions);
+      const effective = permissions.length ? permissions : ROLE_PERMISSIONS[role as AdminRole];
+      const excess = effective.filter((p) => p === 'system_settings' || !mine.has(p));
+      if (excess.length) {
+        return NextResponse.json(
+          { ok: false, error: `Cannot grant permissions you do not have: ${excess.join(', ')}` },
+          { status: 403 }
+        );
+      }
     }
 
     // ป้องกัน non-super_admin เชิญ super_admin หรือเชิญข้ามสังกัด
@@ -82,10 +114,10 @@ export async function POST(req: NextRequest) {
     const subject = 'คำเชิญเป็นผู้ดูแลระบบ (Admin Invitation)';
     const html = `
       <p>คุณได้รับคำเชิญให้เป็นแอดมิน</p>
-      <p><b>บทบาท:</b> ${role}<br/>
-         <b>สังกัด:</b> ${department}</p>
+      <p><b>บทบาท:</b> ${escapeHtml(role)}<br/>
+         <b>สังกัด:</b> ${escapeHtml(department)}</p>
       <p>กดยืนยันสิทธิ์ได้ที่ลิงก์นี้ (หมดอายุภายใน ${hours} ชั่วโมง):</p>
-      <p><a href="${acceptUrl}" target="_blank" rel="noopener">ยืนยันคำเชิญ</a></p>
+      <p><a href="${escapeHtml(acceptUrl)}" target="_blank" rel="noopener">ยืนยันคำเชิญ</a></p>
       <hr/>
       <p>หากคุณไม่ได้ร้องขอ สามารถละเว้นอีเมลฉบับนี้ได้</p>
     `;

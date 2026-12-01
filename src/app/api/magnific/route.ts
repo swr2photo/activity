@@ -51,6 +51,11 @@ export async function GET(request: NextRequest) {
   const taskId = searchParams.get('taskId');
   const proxyUrl = searchParams.get('proxyUrl');
 
+  // taskId ถูกต่อเข้า URL ของ API ภายนอก (พร้อม API key) และใช้เป็น id เอกสาร → รับเฉพาะรูปแบบ id ปกติ
+  if (taskId && !/^[A-Za-z0-9_-]{1,100}$/.test(taskId)) {
+    return NextResponse.json({ error: 'Invalid taskId' }, { status: 400 });
+  }
+
   // Case 1: Fetch task status
   if (taskId) {
     // Task type (mystic = text-to-image, upscale = precision upscaler)
@@ -120,7 +125,8 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: 'Unauthorized proxy image host' }, { status: 403 });
     }
     try {
-      const response = await fetch(proxyUrl);
+      // ไม่ตาม redirect — กัน SSRF ผ่าน 3xx ออกนอกโดเมนที่อนุญาต
+      const response = await fetch(proxyUrl, { redirect: 'error' });
       if (!response.ok || !response.body) {
         return NextResponse.json({ error: 'Failed to fetch image from source' }, { status: response.status || 502 });
       }
@@ -130,10 +136,15 @@ export async function GET(request: NextRequest) {
         return NextResponse.json({ error: 'Invalid content type' }, { status: 415 });
       }
 
+      if (contentType.toLowerCase().includes('svg')) {
+        return NextResponse.json({ error: 'Invalid content type' }, { status: 415 });
+      }
+
       return new NextResponse(response.body, {
         status: 200,
         headers: {
           'Content-Type': contentType,
+          'X-Content-Type-Options': 'nosniff',
           'Cache-Control': 'private, max-age=86400',
         },
       });

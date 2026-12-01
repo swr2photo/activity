@@ -320,26 +320,46 @@ export const DepartmentDashboard: React.FC<DepartmentDashboardProps> = ({
 
   // ── ข้อมูลสด ──
   // กิจกรรม: ฟัง Firestore แบบเรียลไทม์ (เปิด/ปิดรับ, จำนวนผู้เข้าร่วม อัปเดตทันที)
-  // ผู้ใช้/ลงทะเบียนวันนี้: นับใหม่ทุก 60 วินาทีขณะแท็บเปิดอยู่
+  // ลงทะเบียนวันนี้: นับใหม่ทันทีที่จำนวนผู้เข้าร่วมของกิจกรรมเปลี่ยน (มีคนลงทะเบียน) + ตอนขึ้นวันใหม่
+  // ผู้ใช้ทั้งหมด: นับใหม่ทุก 60 วินาทีขณะแท็บเปิดอยู่
   const [live, setLive] = useState(false);
   useEffect(() => {
     const dept = currentAdmin.department;
+    let disposed = false;
+    let lastParticipants: number | null = null;
+    let countTimer: number | null = null;
+    const tick = async () => {
+      if (disposed || document.visibilityState !== 'visible') return;
+      const c = await getDashboardCounts();
+      if (!disposed) setData((prev) => (prev ? { ...prev, ...c } : prev));
+    };
+    // รวมการลงทะเบียนที่เข้ามาติด ๆ กันให้นับใหม่ครั้งเดียว
+    const tickSoon = () => {
+      if (countTimer !== null) return;
+      countTimer = window.setTimeout(() => {
+        countTimer = null;
+        void tick();
+      }, 800);
+    };
     const unsub = subscribeActivities(dept, (list) => {
       const s = summarizeActivities(list);
       setData((prev) => (prev ? { ...prev, ...s } : prev));
       const hit = dashboardCache.get(dept);
       if (hit) dashboardCache.set(dept, { at: hit.at, data: { ...hit.data, ...s } });
       setLive(true);
+      if (lastParticipants !== null && s.totalParticipants !== lastParticipants) tickSoon();
+      lastParticipants = s.totalParticipants;
     });
-    const tick = async () => {
-      if (document.visibilityState !== 'visible') return;
-      const c = await getDashboardCounts();
-      setData((prev) => (prev ? { ...prev, ...c } : prev));
-    };
     const id = window.setInterval(() => void tick(), 60_000);
+    const midnight = new Date();
+    midnight.setHours(24, 0, 1, 0);
+    const dayId = window.setTimeout(() => void tick(), midnight.getTime() - Date.now());
     return () => {
+      disposed = true;
       unsub();
       window.clearInterval(id);
+      window.clearTimeout(dayId);
+      if (countTimer !== null) window.clearTimeout(countTimer);
       setLive(false);
     };
   }, [currentAdmin.department]);

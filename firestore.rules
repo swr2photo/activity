@@ -11,30 +11,61 @@ service cloud.firestore {
       return get(/databases/$(database)/documents/adminUsers/$(request.auth.uid)).data;
     }
 
-    // ใช้ Custom Claims ก่อน (0 Firestore reads!) และ fallback ไป adminUsers/{uid} สำหรับเซสชันเก่า
+    // ตรวจจากเอกสาร adminUsers/{uid} เสมอ (1 read ต่อคำขอ — get ซ้ำในคำขอเดียวกันไม่คิดเพิ่ม)
+    // เดิมเชื่อ Custom Claims ก่อน → แอดมินที่ถูกลบ/ปิดใช้งานแล้วยังมี claims ค้าง (claims ไม่หายเองแม้ token ต่ออายุ)
+    // จึงยังเขียนข้อมูลได้ตลอดไป — ปิดช่องโหว่นี้โดยไม่ใช้ claims ตัดสินสิทธิ์
     function isAdmin() {
-      return isAuthenticated() && (
-        (request.auth.token.isActive == true && request.auth.token.role != null) ||
-        (exists(/databases/$(database)/documents/adminUsers/$(request.auth.uid)) &&
-         getAdminData().isActive == true)
+      return isAuthenticated() &&
+        exists(/databases/$(database)/documents/adminUsers/$(request.auth.uid)) &&
+        getAdminData().get('isActive', false) == true;
+    }
+
+    function isSuperAdmin() {
+      return isAdmin() && getAdminData().get('role', '') == 'super_admin';
+    }
+
+    function canManageAdmins() {
+      return isAdmin() && (
+        getAdminData().get('role', '') == 'super_admin' ||
+        getAdminData().get('permissions', []).hasAny(['manage_admins'])
       );
     }
 
-    function getStudentData() {
-      return get(/databases/$(database)/documents/universityUsers/$(request.auth.uid)).data;
+    // แอดมินที่ไม่ใช่ super_admin จัดการได้เฉพาะสังกัดตัวเอง และให้สิทธิ์ระดับระบบไม่ได้
+    function nonSuperAdminTargetOk(data) {
+      return data.get('role', '') != 'super_admin' &&
+        data.get('department', '') == getAdminData().get('department', '') &&
+        !data.get('permissions', []).hasAny(['system_settings']);
     }
 
-    function isActivityOpen(activityDocId) {
-      let activity = get(/databases/$(database)/documents/activityQRCodes/$(activityDocId)).data;
-      return activity.get('isActive', true) != false &&
-        (activity.get('maxParticipants', 0) == 0 ||
-         activity.get('currentParticipants', 0) < activity.get('maxParticipants', 0));
+    // ฟิลด์ที่เจ้าของบัญชีแอดมินแก้เองไม่ได้ (กันยกระดับสิทธิ์ตัวเอง)
+    function privilegedAdminKeys() {
+      return ['role', 'permissions', 'department', 'isActive', 'uid', 'email', 'createdBy', 'createdAt'];
+    }
+
+    // อีเมลจาก ID token (ผ่าน Microsoft/Google ของ PSU) — ใช้แทนรหัสนักศึกษาในโปรไฟล์ซึ่งผู้ใช้แก้เองได้
+    function psuStudentIdFromToken() {
+      return request.auth.token.get('email', '').lower().matches('^[0-9]{8,12}@psu[.]ac[.]th$')
+        ? request.auth.token.email.lower().split('@')[0]
+        : '__none__';
     }
 
     // 1. adminUsers — ปิดช่องโหว่ self-promote (การรับคำเชิญทำผ่าน /api/invites/claim ด้วย Admin SDK)
+    // เดิม: แอดมินทุกระดับ (รวม viewer) แก้ adminUsers ของตัวเองเป็น super_admin ได้
     match /adminUsers/{uid} {
       allow read: if isAuthenticated() && (request.auth.uid == uid || isAdmin());
-      allow create, update, delete: if isAdmin();
+      allow create: if canManageAdmins() &&
+        (isSuperAdmin() || nonSuperAdminTargetOk(request.resource.data));
+      allow update: if
+        // เจ้าของแก้โปรไฟล์ตัวเอง (ชื่อ รูป ฯลฯ) ได้ แต่ห้ามแตะฟิลด์สิทธิ์
+        (isAdmin() && request.auth.uid == uid &&
+         !request.resource.data.diff(resource.data).affectedKeys().hasAny(privilegedAdminKeys())) ||
+        (canManageAdmins() && (isSuperAdmin() ||
+          (request.auth.uid != uid &&
+           nonSuperAdminTargetOk(resource.data) &&
+           nonSuperAdminTargetOk(request.resource.data))));
+      allow delete: if canManageAdmins() &&
+        (isSuperAdmin() || (request.auth.uid != uid && nonSuperAdminTargetOk(resource.data)));
     }
 
     // legacy collection — ปิดการเข้าถึงจาก client
@@ -54,51 +85,33 @@ service cloud.firestore {
     }
     match /activityQRCodes/{qrId} {
       allow read: if true;
-      allow create, delete: if isAdmin();
-      // วางเงื่อนไขนักศึกษาก่อน isAdmin() เพื่อลดการอ่าน adminUsers/{uid}
-      allow update: if (
-        isAuthenticated() &&
-        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['currentParticipants']) &&
-        request.resource.data.currentParticipants == resource.data.get('currentParticipants', 0) + 1
-      ) || isAdmin();
+      // การลงทะเบียนนับที่นั่งผ่าน /api/register (Admin SDK) แล้ว
+      // เดิมผู้ใช้ทุกคน +1 currentParticipants เองได้ไม่จำกัด → ทำให้กิจกรรม "เต็ม" ปลอมได้
+      allow create, update, delete: if isAdmin();
 
       match /versions/{versionId} {
         allow read, write: if isAdmin();
       }
     }
 
-    // 4. activityRecords — วาง Ownership check ก่อน isAdmin() เพื่อลด +1-4 reads/request
+    // 4. activityRecords
+    // อ่าน: เจ้าของ (userId) หรือรหัสนักศึกษาที่ตรงกับอีเมล @psu.ac.th ใน token
+    //   เดิมเทียบกับ studentId ในโปรไฟล์ ซึ่งผู้ใช้แก้เองได้ → ตั้งรหัสคนอื่นแล้วอ่านประวัติ/พิกัด/IP ของเขาได้
+    // เขียน: ผ่าน /api/register (Admin SDK) เท่านั้น — เดิมสร้างเองจาก client ได้ ข้ามการตรวจ
+    //   QR แบบไดนามิก, GPS, ช่วงเวลา และจำนวนรับที่ทำฝั่งเซิร์ฟเวอร์ทั้งหมด
     match /activityRecords/{recordId} {
       allow get: if isAuthenticated() && (
         resource == null ||
         resource.data.userId == request.auth.uid ||
-        (exists(/databases/$(database)/documents/universityUsers/$(request.auth.uid)) &&
-         string(resource.data.studentId) == string(getStudentData().studentId)) ||
+        string(resource.data.get('studentId', '')) == psuStudentIdFromToken() ||
         isAdmin()
       );
       allow list: if isAuthenticated() && (
         resource.data.userId == request.auth.uid ||
-        (exists(/databases/$(database)/documents/universityUsers/$(request.auth.uid)) &&
-         resource.data.studentId == getStudentData().studentId) ||
+        resource.data.studentId == psuStudentIdFromToken() ||
         isAdmin()
       );
-      allow create: if isAuthenticated() && (
-        (request.resource.data.userId == request.auth.uid &&
-         exists(/databases/$(database)/documents/universityUsers/$(request.auth.uid)) &&
-         getStudentData().get('isActive', true) != false &&
-         string(request.resource.data.studentId) == string(getStudentData().studentId) &&
-         isActivityOpen(request.resource.data.activityDocId)) ||
-        isAdmin()
-      );
-      allow update: if isAuthenticated() && (
-        (resource.data.userId == request.auth.uid &&
-         request.resource.data.userId == resource.data.userId &&
-         request.resource.data.studentId == resource.data.studentId &&
-         request.resource.data.activityCode == resource.data.activityCode &&
-         request.resource.data.activityDocId == resource.data.activityDocId) ||
-        isAdmin()
-      );
-      allow delete: if isAdmin();
+      allow create, update, delete: if isAdmin();
     }
 
     // 5. universityUsers — วาง request.auth.uid == uid ก่อน isAdmin()
@@ -130,9 +143,13 @@ service cloud.firestore {
 
     // 8. errorReports (Frontend errors — จำกัดขนาด payload)
     match /errorReports/{reportId} {
+      // จำกัดทั้งจำนวนฟิลด์และขนาดเอกสาร กันการยัดข้อมูลขยะก้อนใหญ่จากผู้ไม่ประสงค์ดี
       allow create: if request.resource.data.keys().hasAll(['message', 'createdAt'])
+        && request.resource.data.keys().size() <= 20
         && request.resource.data.message is string
-        && request.resource.data.message.size() < 5000;
+        && request.resource.data.message.size() < 5000
+        && request.resource.data.get('stack', '') is string
+        && request.resource.data.get('stack', '').size() < 20000;
       allow read, update, delete: if isAdmin();
     }
 
@@ -194,17 +211,22 @@ service cloud.firestore {
       allow read, write: if isAuthenticated() && (request.auth.uid == uid || isAdmin());
     }
 
-    // 17. activityClaims — เจ้าของเดิมหรือสร้างใหม่เท่านั้น
+    // 17. activityClaims — สร้างโดย /api/register (Admin SDK) เท่านั้น
+    // เดิมใครก็อ่านอีเมลผู้จองได้ และจองกิจกรรมแบบ "ผู้ใช้เดียว" ตัดหน้าคนอื่นได้โดยไม่ต้องลงทะเบียนจริง
     match /activityClaims/{claimId} {
-      allow read: if isAuthenticated();
-      allow create: if isAuthenticated() && request.resource.data.uid == request.auth.uid;
-      allow update: if isAuthenticated() && (resource.data.uid == request.auth.uid || isAdmin());
-      allow delete: if isAdmin();
+      allow read: if isAuthenticated() && (resource.data.uid == request.auth.uid || isAdmin());
+      allow write: if isAdmin();
     }
 
     // 18. adminNotifications
     match /adminNotifications/{notifId} {
       allow read, write: if isAdmin();
+    }
+
+    // 19. realtimeSignals — สัญญาณ "ข้อมูลเปลี่ยนแล้ว" (มีแค่ตัวนับ + เวลา) เขียนโดยเซิร์ฟเวอร์เท่านั้น
+    match /realtimeSignals/{channel} {
+      allow get: if true;
+      allow list, write: if false;
     }
   }
 }

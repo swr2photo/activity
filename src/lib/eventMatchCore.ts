@@ -1,0 +1,172 @@
+/**
+ * อัลกอริทึมจับคู่ พี่รหัส ↔ น้องรหัส (pure — ทดสอบได้, ไม่แตะฐานข้อมูล)
+ *
+ * หลักการ:
+ * 1) ยุติธรรม: พี่แต่ละคนได้น้อง ⌊J/S⌋ หรือ ⌈J/S⌉ คน (ต่างกันไม่เกิน 1)
+ * 2) สุ่มจริง: Fisher–Yates shuffle ด้วยตัวสุ่มที่ส่งเข้ามา (ฝั่งเซิร์ฟเวอร์ใช้ crypto.randomInt)
+ * 3) สายรหัส (code-line): จับคู่คนที่เลขท้ายรหัสเหมือนกันก่อน แล้วค่อยกระจายที่เหลือแบบสุ่ม
+ *    เลือกพี่ที่ยังรับได้มากที่สุดก่อน → ไม่มีพี่คนไหนล้นขณะที่คนอื่นยังว่าง
+ * ความซับซ้อน O(n log n)
+ */
+
+export type MatchPerson = { appId: number; studentId: string | null };
+export type MatchStrategy = 'random' | 'code-line';
+export type Rng = (maxExclusive: number) => number;
+
+export type MatchResult = {
+  pairs: { juniorAppId: number; seniorAppId: number }[];
+  stats: {
+    juniors: number;
+    seniors: number;
+    minPerSenior: number;
+    maxPerSenior: number;
+    sameLine: number; // จำนวนคู่ที่เลขท้ายตรงกัน (เฉพาะ code-line)
+    unmatchedSeniors: number;
+  };
+};
+
+export const mathRng: Rng = (n) => Math.floor(Math.random() * n);
+
+export function shuffle<T>(arr: readonly T[], rng: Rng): T[] {
+  const a = arr.slice();
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = rng(i + 1);
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+
+const suffixOf = (p: MatchPerson, digits: number) =>
+  p.studentId && p.studentId.length >= digits ? p.studentId.slice(-digits) : null;
+
+/** binary max-heap ตาม "ที่ว่างเหลือ" (ถ้าเท่ากันใช้ลำดับสุ่ม tie) */
+type Slot = { idx: number; left: number; tie: number };
+class SlotHeap {
+  private h: Slot[] = [];
+  private readonly less: (a: Slot, b: Slot) => boolean;
+  constructor(less: (a: Slot, b: Slot) => boolean) {
+    this.less = less;
+  }
+  push(x: { idx: number; left: number; tie: number }) {
+    this.h.push(x);
+    let i = this.h.length - 1;
+    while (i > 0) {
+      const p = (i - 1) >> 1;
+      if (!this.less(this.h[p], this.h[i])) break;
+      [this.h[p], this.h[i]] = [this.h[i], this.h[p]];
+      i = p;
+    }
+  }
+  pop() {
+    const top = this.h[0];
+    const last = this.h.pop()!;
+    if (this.h.length && top) {
+      this.h[0] = last;
+      let i = 0;
+      for (;;) {
+        const l = 2 * i + 1;
+        const r = l + 1;
+        let m = i;
+        if (l < this.h.length && this.less(this.h[m], this.h[l])) m = l;
+        if (r < this.h.length && this.less(this.h[m], this.h[r])) m = r;
+        if (m === i) break;
+        [this.h[m], this.h[i]] = [this.h[i], this.h[m]];
+        i = m;
+      }
+    }
+    return top;
+  }
+  get size() {
+    return this.h.length;
+  }
+}
+
+export function computeMatches(
+  juniorsIn: readonly MatchPerson[],
+  seniorsIn: readonly MatchPerson[],
+  strategy: MatchStrategy,
+  opts: { suffixDigits?: number; rng?: Rng } = {}
+): MatchResult {
+  const rng = opts.rng ?? mathRng;
+  const digits = Math.min(6, Math.max(1, opts.suffixDigits ?? 2));
+  const J = juniorsIn.length;
+  const S = seniorsIn.length;
+  if (S === 0 || J === 0) {
+    return { pairs: [], stats: { juniors: J, seniors: S, minPerSenior: 0, maxPerSenior: 0, sameLine: 0, unmatchedSeniors: S } };
+  }
+
+  const juniors = shuffle(juniorsIn, rng);
+  const seniors = shuffle(seniorsIn, rng);
+  const base = Math.floor(J / S);
+  const extra = J % S;
+  // หลังสุ่มลำดับพี่แล้ว: extra คนแรกรับได้ base+1 ที่เหลือ base (สุ่มว่าใครได้เพิ่ม → ยุติธรรม)
+  const cap = seniors.map((_, i) => base + (i < extra ? 1 : 0));
+  const assigned = new Array<number>(S).fill(0);
+  const pairs: MatchResult['pairs'] = [];
+  let sameLine = 0;
+
+  const tie = seniors.map(() => rng(1 << 30));
+  const byLeft = (a: { left: number; tie: number }, b: { left: number; tie: number }) =>
+    a.left !== b.left ? a.left < b.left : a.tie < b.tie;
+
+  if (strategy === 'code-line') {
+    // ถังของพี่ตามเลขท้าย → heap ตามที่ว่างเหลือในแต่ละถัง
+    const buckets = new Map<string, SlotHeap>();
+    seniors.forEach((s, i) => {
+      const k = suffixOf(s, digits);
+      if (!k || cap[i] === 0) return;
+      if (!buckets.has(k)) buckets.set(k, new SlotHeap(byLeft));
+      buckets.get(k)!.push({ idx: i, left: cap[i], tie: tie[i] });
+    });
+    const rest: MatchPerson[] = [];
+    for (const j of juniors) {
+      const k = suffixOf(j, digits);
+      const heap = k ? buckets.get(k) : undefined;
+      let placed = false;
+      while (heap && heap.size) {
+        const top = heap.pop()!;
+        if (assigned[top.idx] >= cap[top.idx]) continue;
+        assigned[top.idx]++;
+        pairs.push({ juniorAppId: j.appId, seniorAppId: seniors[top.idx].appId });
+        sameLine++;
+        if (assigned[top.idx] < cap[top.idx]) heap.push({ idx: top.idx, left: cap[top.idx] - assigned[top.idx], tie: tie[top.idx] });
+        placed = true;
+        break;
+      }
+      if (!placed) rest.push(j);
+    }
+    // ที่เหลือ: กระจายให้พี่ที่ยังว่างมากที่สุดก่อน
+    const global = new SlotHeap(byLeft);
+    seniors.forEach((_, i) => assigned[i] < cap[i] && global.push({ idx: i, left: cap[i] - assigned[i], tie: tie[i] }));
+    for (const j of rest) {
+      const top = global.pop();
+      if (!top) break;
+      assigned[top.idx]++;
+      pairs.push({ juniorAppId: j.appId, seniorAppId: seniors[top.idx].appId });
+      if (assigned[top.idx] < cap[top.idx]) global.push({ idx: top.idx, left: cap[top.idx] - assigned[top.idx], tie: tie[top.idx] });
+    }
+  } else {
+    // random: วนแจกตามลำดับพี่ที่สุ่มแล้ว (round-robin) — ได้สัดส่วนเท่ากันพอดี
+    let si = 0;
+    for (const j of juniors) {
+      while (assigned[si % S] >= cap[si % S]) si++;
+      const idx = si % S;
+      assigned[idx]++;
+      pairs.push({ juniorAppId: j.appId, seniorAppId: seniors[idx].appId });
+      si++;
+    }
+  }
+
+  const counts = assigned;
+  return {
+    pairs,
+    stats: {
+      juniors: J,
+      seniors: S,
+      minPerSenior: Math.min(...counts),
+      maxPerSenior: Math.max(...counts),
+      sameLine,
+      unmatchedSeniors: counts.filter((c) => c === 0).length,
+    },
+  };
+}

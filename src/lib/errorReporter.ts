@@ -18,8 +18,11 @@ export interface ErrorReportPayload {
  */
 export async function reportError(payload: ErrorReportPayload): Promise<string> {
   try {
+    // ตัดให้อยู่ในขนาดที่ firestore.rules อนุญาต (message < 5000, stack < 20000)
     const docRef = await addDoc(collection(db, 'errorReports'), {
       ...payload,
+      message: String(payload.message ?? '').slice(0, 4900),
+      ...(typeof payload.stack === 'string' ? { stack: payload.stack.slice(0, 19000) } : {}),
       createdAt: serverTimestamp(),
       userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : 'server',
     });

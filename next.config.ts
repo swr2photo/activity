@@ -1,7 +1,29 @@
 import type { NextConfig } from "next";
 
+/**
+ * Security headers ทุกหน้า
+ * - กันหน้าเว็บถูกฝังใน iframe ของเว็บอื่น (clickjacking — หลอกให้กดลงทะเบียน/อนุมัติ)
+ * - กันเบราว์เซอร์เดาชนิดไฟล์เอง (MIME sniffing)
+ * - บังคับ HTTPS, ไม่ส่ง URL เต็ม (ที่อาจมี token) ไปเว็บอื่นผ่าน Referer
+ * - เปิดกล้อง/ตำแหน่งได้เฉพาะโดเมนนี้ (สแกน QR / เช็กอิน GPS)
+ */
+const securityHeaders = [
+  { key: "X-Frame-Options", value: "SAMEORIGIN" },
+  { key: "Content-Security-Policy", value: "frame-ancestors 'self'; base-uri 'self'; object-src 'none'" },
+  { key: "X-Content-Type-Options", value: "nosniff" },
+  { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+  { key: "Strict-Transport-Security", value: "max-age=31536000; includeSubDomains" },
+  {
+    key: "Permissions-Policy",
+    value: "camera=(self), geolocation=(self), microphone=(), payment=(), usb=(), interest-cohort=()",
+  },
+];
+
 const nextConfig: NextConfig = {
   poweredByHeader: false,
+  async headers() {
+    return [{ source: "/:path*", headers: securityHeaders }];
+  },
   images: {
     // AVIF/WebP เล็กกว่า JPEG/PNG 30–50% สำหรับแบนเนอร์กิจกรรม
     formats: ["image/avif", "image/webp"],

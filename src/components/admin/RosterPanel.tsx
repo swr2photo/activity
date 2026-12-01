@@ -15,6 +15,7 @@ import EmptyIllustration from '@/components/graphics/EmptyIllustration';
 import { useConfirm } from '@/components/providers/ConfirmDialogProvider';
 import { logAdminEvent } from '@/lib/adminFirebase';
 import RosterEditDialog, { type RosterRowLite } from './RosterEditDialog';
+import { useRealtimeSignal } from '@/lib/useRealtimeSignal';
 
 type Row = {
   student_id: string;
@@ -85,18 +86,11 @@ export default function RosterPanel() {
     void load();
   }, [load]);
 
-  // อัปเดตสด: ดึงใหม่เงียบ ๆ ทุก 20 วินาทีเฉพาะตอนแท็บนี้มองเห็นอยู่
-  useEffect(() => {
-    const tick = () => {
-      if (document.visibilityState === 'visible') void load(true);
-    };
-    const id = window.setInterval(tick, LIVE_REFRESH_MS);
-    document.addEventListener('visibilitychange', tick);
-    return () => {
-      window.clearInterval(id);
-      document.removeEventListener('visibilitychange', tick);
-    };
-  }, [load]);
+  // อัปเดตสด: นักศึกษาเข้าระบบ / แอดมินเพิ่ม-แก้-ลบรายชื่อ → เซิร์ฟเวอร์ส่งสัญญาณ แล้วดึงใหม่ทันที
+  const liveStatus = useRealtimeSignal(['roster'], () => void load(true), {
+    fallbackMs: LIVE_REFRESH_MS * 3,
+    offlinePollMs: LIVE_REFRESH_MS,
+  });
 
   const removeRow = async (r: Row) => {
     const ok = await confirm({
@@ -274,7 +268,7 @@ export default function RosterPanel() {
           <span className="absolute inset-0 animate-ping rounded-full bg-emerald-500 opacity-50" />
           <span className="relative h-2 w-2 rounded-full bg-emerald-500" />
         </span>
-        อัปเดตอัตโนมัติทุก 20 วินาที
+        {liveStatus === 'live' ? 'อัปเดตสดทันที' : 'อัปเดตอัตโนมัติทุก 20 วินาที'}
         {updatedAt && <span>· ล่าสุด {formatThai(new Date(updatedAt), { timeStyle: 'medium' })}</span>}
       </div>
 

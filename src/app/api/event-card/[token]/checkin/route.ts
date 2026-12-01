@@ -1,0 +1,52 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { ApiAuthError, verifyAdminToken } from '@/lib/apiAuth';
+import { DbNotConfiguredError, getSql } from '@/lib/db';
+import { verifyCardToken } from '@/lib/eventCard';
+import { publishRealtime, RealtimeChannel } from '@/lib/realtime';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+
+type Ctx = { params: Promise<{ token: string }> };
+
+const fail = (err: any) => {
+  if (err instanceof ApiAuthError) return NextResponse.json({ error: 'เฉพาะทีมงาน (แอดมิน) เท่านั้น' }, { status: err.status });
+  if (err instanceof DbNotConfiguredError) return NextResponse.json({ error: 'ยังไม่ได้ตั้งค่าฐานข้อมูล' }, { status: 503 });
+  console.error('[api/event-card/checkin]', err);
+  return NextResponse.json({ error: 'เกิดข้อผิดพลาด' }, { status: 500 });
+};
+
+/** POST — ทีมงานสแกน QR บนบัตรแล้วกดเช็กอิน (ครั้งแรกเท่านั้น — สแกนซ้ำจะได้เวลาเดิมกลับไป) */
+export async function POST(req: NextRequest, { params }: Ctx) {
+  try {
+    await verifyAdminToken(req);
+    const appId = verifyCardToken((await params).token);
+    if (!appId) return NextResponse.json({ error: 'บัตรไม่ถูกต้อง' }, { status: 404 });
+    const sql = getSql();
+    const [row] = await sql`
+      update signup_applications
+      set checked_in_at = coalesce(checked_in_at, now())
+      where id = ${appId} and attending and status not in ('cancelled', 'rejected')
+      returning checked_in_at, form_id
+    `;
+    if (!row) return NextResponse.json({ error: 'บัตรนี้ใช้เช็กอินไม่ได้ (ยกเลิก/ไม่เข้าร่วม)' }, { status: 409 });
+    publishRealtime(RealtimeChannel.signupForm(row.form_id));
+    return NextResponse.json({ checkedInAt: row.checked_in_at });
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+/** DELETE — ยกเลิกการเช็กอิน (กรณีกดผิดคน) */
+export async function DELETE(req: NextRequest, { params }: Ctx) {
+  try {
+    await verifyAdminToken(req);
+    const appId = verifyCardToken((await params).token);
+    if (!appId) return NextResponse.json({ error: 'บัตรไม่ถูกต้อง' }, { status: 404 });
+    const [row] = await getSql()`update signup_applications set checked_in_at = null where id = ${appId} returning form_id`;
+    if (row) publishRealtime(RealtimeChannel.signupForm(row.form_id));
+    return NextResponse.json({ checkedInAt: null });
+  } catch (err) {
+    return fail(err);
+  }
+}

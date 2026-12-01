@@ -36,15 +36,20 @@ const loadActivities = async (): Promise<ActivityListItem[]> => {
   });
 };
 
+/** รายการกิจกรรม + เวลาที่อ่านจาก Firestore (จุดเริ่มของ delta listener ฝั่ง client) */
+export type ActivitySnapshot = { items: ActivityListItem[]; syncedAt: number };
+
+/**
+ * cache ฝั่งเซิร์ฟเวอร์อาจเสิร์ฟข้อมูลเก่ากว่า 60 วิได้ (stale-while-revalidate)
+ * จึงส่ง syncedAt ไปด้วยเสมอ — client ฟังการเปลี่ยนแปลงย้อนไปถึงเวลานั้น จึงไม่พลาดการอัปเดตใดเลย
+ */
 export const getCachedActivities = unstable_cache(
-  loadActivities,
-  ["public-activities-v2"],
+  async (): Promise<ActivitySnapshot> => ({ items: await loadActivities(), syncedAt: Date.now() }),
+  ["public-activities-v3"],
   { revalidate: 60 }
 );
 
-export async function getInitialActivities(): Promise<
-  ActivityListItem[] | null
-> {
+export async function getInitialActivities(): Promise<ActivitySnapshot | null> {
   try {
     return await getCachedActivities();
   } catch (error) {

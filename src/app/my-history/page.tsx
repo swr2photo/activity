@@ -201,12 +201,23 @@ const MyHistoryPage: React.FC = () => {
     const fetchRecords = async () => {
       setLoading(true);
       try {
-        const q = query(
-          collection(db, 'activityRecords'),
-          where('studentId', '==', userData.studentId)
-        );
-        const snap = await getDocs(q);
+        // สิทธิ์อ่าน (firestore.rules): ของตัวเอง (userId) หรือรหัสนักศึกษาที่ตรงกับอีเมล @psu.ac.th ใน token
+        // บัญชี PSU ค้นด้วยรหัสจากอีเมล (รวมรายการที่แอดมินเพิ่มให้) — บุคคลภายนอกค้นด้วย userId
+        const mail = String(user.email || '').toLowerCase();
+        const psuId = /^\d{8,12}@psu\.ac\.th$/.test(mail) ? mail.split('@')[0] : null;
+        const [byUser, byStudent] = await Promise.all([
+          getDocs(query(collection(db, 'activityRecords'), where('userId', '==', user.uid))),
+          psuId
+            ? getDocs(query(collection(db, 'activityRecords'), where('studentId', '==', psuId)))
+            : Promise.resolve(null),
+        ]);
         if (cancelled) return;
+        const seenIds = new Set<string>();
+        const snap = {
+          docs: [...byUser.docs, ...(byStudent?.docs ?? [])].filter((d) =>
+            seenIds.has(d.id) ? false : (seenIds.add(d.id), true)
+          ),
+        };
 
         const rawRecords: RegistrationRecord[] = snap.docs.map((d) => {
           const data: any = d.data();

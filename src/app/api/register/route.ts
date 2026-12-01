@@ -53,6 +53,7 @@ const ERROR_MESSAGES: Record<string, { status: number; message: string }> = {
   NO_PROFILE: { status: 400, message: 'ไม่พบโปรไฟล์ผู้ใช้ กรุณากรอกข้อมูลโปรไฟล์ก่อนลงทะเบียน' },
   ACCOUNT_DISABLED: { status: 403, message: 'บัญชีของคุณถูกระงับการใช้งาน' },
   NO_STUDENT_ID: { status: 400, message: 'โปรไฟล์ยังไม่มีรหัสนักศึกษา/รหัสผู้เข้าร่วม กรุณาแก้ไขโปรไฟล์ก่อน' },
+  STUDENT_ID_TAKEN: { status: 403, message: 'รหัสนักศึกษาในโปรไฟล์เป็นของบัญชีอื่น กรุณาเข้าสู่ระบบด้วยบัญชี @psu.ac.th ของรหัสนี้ หรือแก้ไขโปรไฟล์' },
   UNIVERSITY_ONLY: { status: 403, message: 'กิจกรรมนี้จำกัดเฉพาะบัญชีมหาวิทยาลัย (@psu.ac.th)' },
   FORM_CLOSED: { status: 400, message: 'กิจกรรมปิดรับลงทะเบียนแล้ว หรือไม่อยู่ในช่วงเวลาที่กำหนด' },
   FULL: { status: 409, message: 'กิจกรรมนี้มีผู้สมัครครบจำนวนแล้ว' },
@@ -117,6 +118,8 @@ export async function POST(req: NextRequest) {
 
     // หา activityDocId นอก Transaction ถ้าไม่ได้ส่งมา
     let docId = String(body?.activityDocId || '').trim();
+    // กัน path แปลก ๆ เช่น "abc/versions/x" ที่ชี้ไปเอกสารย่อยแทนกิจกรรม
+    if (docId && !/^[A-Za-z0-9_-]{1,128}$/.test(docId)) docId = '';
     if (!docId) {
       const snap = await db
         .collection('activityQRCodes')
@@ -150,12 +153,26 @@ export async function POST(req: NextRequest) {
       const act = actSnap.data() as Record<string, any>;
       const profile = userSnap.data() as Record<string, any>;
 
+      // activityDocId ที่ส่งมาต้องเป็นกิจกรรมเดียวกับ activityCode
+      // เดิมไม่ตรวจ → สลับรหัสกิจกรรมได้ ลงทะเบียนซ้ำ/ข้าม QR แบบไดนามิกของอีกกิจกรรมได้
+      if (String(act.activityCode || '').trim().toUpperCase() !== activityCode) throw new Error('ACT_NOT_FOUND');
+
       if (profile.isActive === false) throw new Error('ACCOUNT_DISABLED');
 
-      const profileStudentId = String(profile.studentId || '').trim();
+      // อีเมลจาก ID token ที่ยืนยันแล้วเท่านั้น (profile.email ผู้ใช้แก้เองได้)
+      const userEmail = String(authUser.email || '').trim().toLowerCase();
+      // บัญชีนักศึกษา PSU: รหัสนักศึกษา = ส่วนหน้าอีเมล เสมอ (โปรไฟล์แก้เองได้ จึงห้ามใช้สวมรอยรหัสคนอื่น)
+      const psuIdFromEmail = /^\d{8,12}@psu\.ac\.th$/.test(userEmail) ? userEmail.split('@')[0] : '';
+      const profileStudentId = psuIdFromEmail || String(profile.studentId || '').trim();
       if (!profileStudentId) throw new Error('NO_STUDENT_ID');
+      if (!psuIdFromEmail && /^\d{8,12}$/.test(profileStudentId)) {
+        // บัญชีอื่นที่ใช้รหัสรูปแบบนักศึกษา PSU → ต้องไม่ใช่รหัสของบัญชี PSU ที่มีอยู่แล้ว
+        const owner = await tx.get(
+          db.collection('universityUsers').where('email', '==', `${profileStudentId}@psu.ac.th`).limit(1)
+        );
+        if (!owner.empty && owner.docs[0].id !== authUser.uid) throw new Error('STUDENT_ID_TAKEN');
+      }
 
-      const userEmail = String(profile.email || authUser.email || '').trim().toLowerCase();
       if (act.requiresUniversityLogin && !userEmail.endsWith('@psu.ac.th')) {
         throw new Error('UNIVERSITY_ONLY');
       }
@@ -347,9 +364,14 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: false, code, error: mapped.message }, { status: mapped.status });
     }
     const status = e?.status || 500;
-    console.error('[api/register] error:', e);
+    if (status >= 500) console.error('[api/register] error:', e);
     return NextResponse.json(
-      { ok: false, error: e?.message || 'ไม่สามารถบันทึกการลงทะเบียนได้ กรุณาลองใหม่' },
+      {
+        ok: false,
+        // ข้อความภายใน (เช่น error ของ Firestore) ไม่ส่งถึงผู้ใช้ — ส่งเฉพาะข้อความ auth ที่ตั้งใจไว้
+        error:
+          status < 500 && e?.message ? e.message : 'ไม่สามารถบันทึกการลงทะเบียนได้ กรุณาลองใหม่',
+      },
       { status }
     );
   }

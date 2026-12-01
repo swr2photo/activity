@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { ApiAuthError, verifyAdminToken } from '@/lib/apiAuth';
 import { DbNotConfiguredError, getSql, isDbConfigured } from '@/lib/db';
 import { STUDENT_ID_RE, cohortOf, normalizeTitle } from '@/lib/rosterParse';
+import { publishRealtime, RealtimeChannel } from '@/lib/realtime';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -95,6 +96,7 @@ export async function POST(req: NextRequest) {
     )) as { student_id: string }[];
 
     const added = new Set(inserted.map((r) => r.student_id));
+    if (added.size) publishRealtime(RealtimeChannel.roster);
     return NextResponse.json({
       added: added.size,
       skippedExisting: rows.filter((r) => !added.has(r.id)).map((r) => r.id),

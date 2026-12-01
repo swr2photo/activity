@@ -10,10 +10,10 @@ const CACHE_CONTROL = 'public, max-age=0, s-maxage=60, stale-while-revalidate=30
 
 export async function GET() {
   try {
-    const items = await getCachedActivities();
+    const { items, syncedAt } = await getCachedActivities();
 
     return NextResponse.json(
-      { activities: items },
+      { activities: items, syncedAt },
       { headers: { 'Cache-Control': CACHE_CONTROL } }
     );
   } catch (err) {

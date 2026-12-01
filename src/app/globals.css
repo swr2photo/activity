@@ -325,6 +325,11 @@
   to { transform: none; }
 }
 /* การ์ดที่เพิ่งได้รับข้อมูลสด: เด้งเบา ๆ + วงแสงจางหาย */
+@keyframes card-in {
+  from { opacity: 0; transform: translate3d(0, 28px, 0) rotateX(18deg) scale(0.94); }
+  to { opacity: 1; transform: none; }
+}
+
 @keyframes live-flash {
   0% { transform: scale(1); }
   12% { transform: scale(1.015); }
@@ -710,3 +715,79 @@ html.dark .hover\:bg-slate-50:hover { background-color: hsl(var(--accent)); }
 html.dark .hover\:bg-slate-50\/80:hover { background-color: hsl(var(--accent) / 0.8); }
 html.dark .hover\:bg-slate-100:hover { background-color: hsl(var(--accent)); }
 html.dark .shadow-slate-200\/50 { --tw-shadow-color: rgb(0 0 0 / 0.4); }
+
+/* ---------- ฟอร์มสมัคร: หัวฟอร์มตามโทนสีของฟอร์ม (ปรับเองตามโหมดสว่าง/มืด) ---------- */
+.signup-hero {
+  --hero-bg-1: color-mix(in oklab, var(--acc-a, #0a6bcf) 13%, #ffffff);
+  --hero-bg-2: color-mix(in oklab, var(--acc-b, #06b6d4) 8%, #ffffff);
+  --hero-bg-3: color-mix(in oklab, var(--acc-c, #6366f1) 12%, #ffffff);
+  --hero-ink: #0f172a;
+  --hero-muted: #475569;
+  --hero-chip: rgba(255, 255, 255, 0.7);
+  --hero-chip-ink: color-mix(in oklab, var(--acc-a, #0a6bcf) 65%, #0f172a);
+  --hero-border: color-mix(in oklab, var(--acc-a, #0a6bcf) 18%, transparent);
+  --hero-track: color-mix(in oklab, var(--acc-a, #0a6bcf) 12%, #ffffff);
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  color: var(--hero-ink);
+  background: linear-gradient(135deg, var(--hero-bg-1), var(--hero-bg-2) 55%, var(--hero-bg-3));
+  border: 1px solid var(--hero-border);
+}
+.dark .signup-hero {
+  --hero-bg-1: color-mix(in oklab, var(--acc-a, #0a6bcf) 32%, #060b17);
+  --hero-bg-2: color-mix(in oklab, var(--acc-b, #06b6d4) 12%, #060b17);
+  --hero-bg-3: color-mix(in oklab, var(--acc-c, #6366f1) 26%, #060b17);
+  --hero-ink: #f8fafc;
+  --hero-muted: rgba(226, 232, 240, 0.78);
+  --hero-chip: rgba(255, 255, 255, 0.08);
+  --hero-chip-ink: #e2e8f0;
+  --hero-border: rgba(255, 255, 255, 0.08);
+  --hero-track: rgba(255, 255, 255, 0.1);
+}
+.signup-hero::before,
+.signup-hero::after {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  aspect-ratio: 1;
+  border-radius: 9999px;
+  pointer-events: none;
+  will-change: transform;
+}
+.signup-hero::before {
+  width: 65%;
+  right: -20%;
+  top: -55%;
+  background: radial-gradient(circle, color-mix(in oklab, var(--acc-b, #06b6d4) 42%, transparent), transparent 68%);
+  animation: float 11s ease-in-out infinite;
+}
+.signup-hero::after {
+  width: 50%;
+  left: -18%;
+  bottom: -60%;
+  background: radial-gradient(circle, color-mix(in oklab, var(--acc-c, #6366f1) 34%, transparent), transparent 68%);
+  animation: float 14s ease-in-out infinite reverse;
+}
+.signup-accent-bg {
+  background-image: linear-gradient(135deg, var(--acc-a, #0a6bcf), var(--acc-b, #06b6d4) 60%, var(--acc-c, #6366f1));
+}
+.signup-accent-text {
+  color: color-mix(in oklab, var(--acc-a, #0a6bcf) 85%, #0f172a);
+}
+.dark .signup-accent-text {
+  color: color-mix(in oklab, var(--acc-b, #06b6d4) 70%, #ffffff);
+}
+.signup-accent-ring {
+  border-color: color-mix(in oklab, var(--acc-a, #0a6bcf) 55%, transparent);
+  background: color-mix(in oklab, var(--acc-a, #0a6bcf) 7%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--acc-a, #0a6bcf) 18%, transparent);
+}
+@keyframes clue-in {
+  from { opacity: 0; transform: perspective(600px) rotateX(-70deg) translate3d(0, -10px, 0); }
+  to { opacity: 1; transform: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .signup-hero::before,
+  .signup-hero::after { animation: none; }
+}

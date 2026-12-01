@@ -11,5 +11,10 @@ export const metadata: Metadata = {
 
 export default async function ActivitiesPage() {
   const initialActivities = await getInitialActivities();
-  return <ActivitiesExplorer initialActivities={initialActivities} />;
+  return (
+    <ActivitiesExplorer
+      initialActivities={initialActivities?.items ?? null}
+      initialSyncedAt={initialActivities?.syncedAt ?? null}
+    />
+  );
 }

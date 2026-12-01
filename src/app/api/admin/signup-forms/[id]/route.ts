@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { ApiAuthError, verifyAdminToken } from '@/lib/apiAuth';
 import { DbNotConfiguredError, getSql } from '@/lib/db';
-import { mapForm, normalizeFormContent } from '@/lib/signup';
+import { randomBytes } from 'crypto';
+import { ACCENTS, mapForm, normalizeFormContent, slugifyEventKey } from '@/lib/signup';
+import { publishRealtime, RealtimeChannel } from '@/lib/realtime';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -35,27 +37,50 @@ export async function PUT(req: NextRequest, { params }: Ctx) {
     const title = String(b.title ?? '').trim().slice(0, 150);
     if (!title) return NextResponse.json({ error: 'กรุณาตั้งชื่อฟอร์ม' }, { status: 422 });
     const slug = String(b.slug ?? '').trim().toLowerCase();
-    const eligibility = ['roster', 'psu', 'anyone'].includes(String(b.eligibility)) ? String(b.eligibility) : 'roster';
+    const eligibility = ['roster', 'prefix', 'psu', 'anyone'].includes(String(b.eligibility)) ? String(b.eligibility) : 'roster';
+    const role = ['participant', 'junior', 'senior'].includes(String(b.role)) ? String(b.role) : 'participant';
+    const accent = ACCENTS.includes(String(b.accent) as (typeof ACCENTS)[number]) ? String(b.accent) : 'blue';
     const cohort = b.cohort === null || b.cohort === '' || b.cohort === undefined ? null : Number(b.cohort);
     const capacity = b.capacity === null || b.capacity === '' || b.capacity === undefined ? null : Math.floor(Number(b.capacity));
+    const prefixes = Array.isArray(b.idPrefixes)
+      ? b.idPrefixes.map((p) => String(p).trim()).filter((p) => /^\d{1,6}$/.test(p)).slice(0, 10)
+      : [];
+    if (eligibility === 'prefix' && prefixes.length === 0) {
+      return NextResponse.json({ error: 'กรุณาระบุรหัสนักศึกษาที่ขึ้นต้นด้วย (เช่น 68)' }, { status: 422 });
+    }
     const opensAt = toTs(b.opensAt);
     const closesAt = toTs(b.closesAt);
+    const editUntil = toTs(b.editUntil);
     if (opensAt && closesAt && opensAt >= closesAt) {
       return NextResponse.json({ error: 'เวลาปิดรับต้องอยู่หลังเวลาเปิดรับ' }, { status: 422 });
     }
-    const content = JSON.stringify(normalizeFormContent(b.form));
+    const normalized = normalizeFormContent(b.form);
+    const questionIds = new Set(normalized.questions.map((q) => q.id));
+    const clueIds = Array.isArray(b.clueQuestionIds)
+      ? b.clueQuestionIds.map(String).filter((x) => questionIds.has(x)).slice(0, 20)
+      : [];
+    const content = JSON.stringify(normalized);
+    const text = (v: unknown, max: number) => String(v ?? '').trim().slice(0, max) || null;
 
     const rows = await getSql()`
       update signup_forms set
-        slug = ${slug}, title = ${title}, description = ${String(b.description ?? '').slice(0, 4000) || null},
+        slug = ${slug}, title = ${title}, description = ${text(b.description, 4000)},
         is_open = ${b.isOpen === true}, opens_at = ${opensAt}, closes_at = ${closesAt},
         eligibility = ${eligibility}, cohort = ${Number.isFinite(cohort as number) ? cohort : null},
-        capacity = ${Number.isFinite(capacity as number) ? capacity : null},
-        allow_edit = ${b.allowEdit !== false}, form = ${content}::jsonb, updated_at = now()
+        id_prefixes = ${prefixes},
+        capacity = ${Number.isFinite(capacity as number) && (capacity as number) > 0 ? capacity : null},
+        allow_edit = ${b.allowEdit !== false}, edit_until = ${editUntil},
+        event_key = ${slugifyEventKey(b.eventKey)}, role = ${role},
+        rsvp_enabled = ${b.rsvpEnabled === true}, rsvp_question = ${text(b.rsvpQuestion, 200)},
+        auto_approve = ${b.autoApprove === true}, show_count = ${b.showCount !== false},
+        confirm_message = ${text(b.confirmMessage, 1000)}, accent = ${accent},
+        contact_info = ${text(b.contactInfo, 300)}, clue_question_ids = ${clueIds},
+        form = ${content}::jsonb, updated_at = now()
       where id = ${id}
       returning *
     `;
     if (!rows[0]) return NextResponse.json({ error: 'ไม่พบฟอร์ม' }, { status: 404 });
+    publishRealtime(RealtimeChannel.signupForm(id), RealtimeChannel.signupForms);
     return NextResponse.json({ form: mapForm(rows[0]) });
   } catch (err) {
     return fail(err);
@@ -70,7 +95,29 @@ export async function DELETE(req: NextRequest, { params }: Ctx) {
     if (!UUID.test(id)) return NextResponse.json({ error: 'ไม่พบฟอร์ม' }, { status: 404 });
     const rows = await getSql()`delete from signup_forms where id = ${id} returning id`;
     if (!rows[0]) return NextResponse.json({ error: 'ไม่พบฟอร์ม' }, { status: 404 });
+    publishRealtime(RealtimeChannel.signupForm(id), RealtimeChannel.signupForms);
     return NextResponse.json({ ok: true });
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+/**
+ * POST { action: 'rotate-export' | 'disable-export' } — จัดการลิงก์ข้อมูลสดสำหรับ Google Sheets
+ * rotate = สร้างลิงก์ใหม่ (ลิงก์เก่าใช้ไม่ได้ทันที) / disable = ปิดลิงก์
+ */
+export async function POST(req: NextRequest, { params }: Ctx) {
+  try {
+    await verifyAdminToken(req, { requiredPermission: 'manage_activities' });
+    const { id } = await params;
+    if (!UUID.test(id)) return NextResponse.json({ error: 'ไม่พบฟอร์ม' }, { status: 404 });
+    const b = (await req.json().catch(() => ({}))) as { action?: string };
+    const token = b.action === 'rotate-export' ? randomBytes(24).toString('base64url') : b.action === 'disable-export' ? null : undefined;
+    if (token === undefined) return NextResponse.json({ error: 'คำสั่งไม่ถูกต้อง' }, { status: 422 });
+    const rows = await getSql()`update signup_forms set export_token = ${token}, updated_at = now() where id = ${id} returning *`;
+    if (!rows[0]) return NextResponse.json({ error: 'ไม่พบฟอร์ม' }, { status: 404 });
+    publishRealtime(RealtimeChannel.signupForm(id), RealtimeChannel.signupForms);
+    return NextResponse.json({ form: mapForm(rows[0]) });
   } catch (err) {
     return fail(err);
   }

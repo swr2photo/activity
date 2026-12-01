@@ -114,23 +114,37 @@ const readCachedActivities = (): ActivityListItem[] | null => {
   return hit?.data?.length ? hit.data : null;
 };
 
+/** เวลาที่ข้อมูลใน cache ถูกอ่านจากเซิร์ฟเวอร์ (ใช้เริ่ม delta listener ให้ครอบคลุมช่วงที่ข้อมูลอาจเก่า) */
+const readCachedSyncedAt = (): number | null => {
+  const hit = readRefreshCache<number>(RefreshCacheKey.homeActivitiesSyncedAt);
+  return typeof hit?.data === "number" ? hit.data : null;
+};
+const writeCachedActivities = (list: ActivityListItem[], syncedAt: number) => {
+  writeRefreshCache(RefreshCacheKey.homeActivities, list);
+  writeRefreshCache(RefreshCacheKey.homeActivitiesSyncedAt, syncedAt);
+};
+
 /**
  * ใช้เฉพาะตอนผู้ใช้กดรีเฟรชหรือ server โหลดครั้งแรกไม่สำเร็จ
  * หน้าแรกไม่ fallback ไป Firestore ฝั่ง browser เพื่อไม่ให้ดึง Firebase SDK เข้าหน้า public
  */
-const loadActivities = async (): Promise<ActivityListItem[]> => {
+const loadActivities = async (): Promise<{ list: ActivityListItem[]; syncedAt: number }> => {
   const res = await fetch("/api/activities");
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  const json = (await res.json()) as { activities?: ActivityListItem[] };
+  const json = (await res.json()) as { activities?: ActivityListItem[]; syncedAt?: number };
   if (!Array.isArray(json.activities)) throw new Error("bad payload");
-  return json.activities;
+  // API อาจมาจาก CDN cache — ถ้าไม่มี syncedAt ให้ถือว่าเก่าได้ถึง 6 นาที (s-maxage + stale-while-revalidate)
+  const syncedAt = typeof json.syncedAt === "number" ? json.syncedAt : Date.now() - 6 * 60_000;
+  return { list: json.activities, syncedAt };
 };
 
 type ActivitiesExplorerProps = {
   initialActivities: ActivityListItem[] | null;
+  /** เวลาที่เซิร์ฟเวอร์อ่าน initialActivities จาก Firestore */
+  initialSyncedAt?: number | null;
 };
 
-const HomePage: React.FC<ActivitiesExplorerProps> = ({ initialActivities }) => {
+const HomePage: React.FC<ActivitiesExplorerProps> = ({ initialActivities, initialSyncedAt = null }) => {
   const pathname = usePathname();
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -152,6 +166,11 @@ const HomePage: React.FC<ActivitiesExplorerProps> = ({ initialActivities }) => {
   const [mobileFilterOpen, setMobileFilterOpen] = useState(false);
   const [page, setPage] = useState(1);
 
+  // จุดเริ่มของ delta listener = เวลาที่ข้อมูลที่แสดงอยู่ถูกอ่านจากเซิร์ฟเวอร์ (ไม่ใช่เวลาที่เปิดหน้า)
+  const syncedAtRef = React.useRef<number>(initialSyncedAt ?? Date.now());
+  /** เริ่ม listener ใหม่จาก syncedAtRef (หลังแทนที่รายการทั้งชุดด้วยข้อมูลที่อาจเก่ากว่าที่ได้รับสดไปแล้ว) */
+  const restartLiveRef = React.useRef<(() => void) | null>(null);
+
   const fetchActivities = async (opts?: { force?: boolean }) => {
     const force = opts?.force === true;
     const cachedList = readCachedActivities();
@@ -164,6 +183,7 @@ const HomePage: React.FC<ActivitiesExplorerProps> = ({ initialActivities }) => {
     // รีเฟรชหน้า + cache ยังสด → ไม่โหลด Firestore ซ้ำ (กดปุ่มรีเฟรช = force)
     if (!force && hasCache && fresh) {
       setActivities(cachedList!);
+      syncedAtRef.current = Math.min(syncedAtRef.current, readCachedSyncedAt() ?? Date.now() - RefreshCacheTtl.homeActivities);
       setLoading(false);
       return;
     }
@@ -172,9 +192,11 @@ const HomePage: React.FC<ActivitiesExplorerProps> = ({ initialActivities }) => {
       // มี cache อยู่แล้ว → อัปเดตเงียบ ๆ ไม่กระพริบ skeleton
       if (!hasCache) setLoading(true);
       setError("");
-      const list = await loadActivities();
+      const { list, syncedAt } = await loadActivities();
       setActivities(list);
-      writeRefreshCache(RefreshCacheKey.homeActivities, list);
+      writeCachedActivities(list, syncedAt);
+      syncedAtRef.current = syncedAt;
+      restartLiveRef.current?.();
     } catch (e) {
       if (!hasCache) setError("ไม่สามารถโหลดรายการกิจกรรมได้");
     } finally {
@@ -184,7 +206,7 @@ const HomePage: React.FC<ActivitiesExplorerProps> = ({ initialActivities }) => {
 
   useEffect(() => {
     if (initialActivities !== null) {
-      writeRefreshCache(RefreshCacheKey.homeActivities, initialActivities);
+      writeCachedActivities(initialActivities, syncedAtRef.current);
       setLoading(false);
       return;
     }
@@ -192,6 +214,7 @@ const HomePage: React.FC<ActivitiesExplorerProps> = ({ initialActivities }) => {
     const cached = readCachedActivities();
     if (cached?.length) {
       setActivities(cached);
+      syncedAtRef.current = readCachedSyncedAt() ?? Date.now() - RefreshCacheTtl.homeActivities;
       setLoading(false);
     }
     void fetchActivities();
@@ -202,7 +225,6 @@ const HomePage: React.FC<ActivitiesExplorerProps> = ({ initialActivities }) => {
   // ฟังเฉพาะกิจกรรมที่เปลี่ยนหลังโหลดหน้า (delta) แล้วรวมเข้ารายการ + ไฮไลต์การ์ดที่เพิ่งเปลี่ยน
   const [liveStatus, setLiveStatus] = useState<LiveStatus>("connecting");
   const [flashIds, setFlashIds] = useState<Set<string>>(() => new Set());
-  const syncedAtRef = React.useRef<number>(Date.now());
 
   useEffect(() => {
     let stop: (() => void) | null = null;
@@ -213,7 +235,7 @@ const HomePage: React.FC<ActivitiesExplorerProps> = ({ initialActivities }) => {
         const map = new Map(prev.map((a) => [a.id, a] as const));
         changed.forEach((c) => map.set(c.id, { ...map.get(c.id), ...c }));
         const next = Array.from(map.values());
-        writeRefreshCache(RefreshCacheKey.homeActivities, next);
+        writeCachedActivities(next, Date.now());
         return next;
       });
       syncedAtRef.current = Date.now();
@@ -229,12 +251,16 @@ const HomePage: React.FC<ActivitiesExplorerProps> = ({ initialActivities }) => {
       stop?.();
       stop = null;
     };
+    restartLiveRef.current = () => {
+      if (!stop) return;
+      pause();
+      start();
+    };
     const onVisibility = () => {
       if (document.visibilityState === "visible") {
         // ซ่อนแท็บไว้นาน → ดึงรายการ lean ใหม่ทั้งชุด (ครอบคลุมกรณีลบกิจกรรม) แล้วฟังต่อ
         if (hiddenAt && Date.now() - hiddenAt > 120_000) {
           void fetchActivities({ force: true });
-          syncedAtRef.current = Date.now();
         }
         start();
       } else {
@@ -256,10 +282,28 @@ const HomePage: React.FC<ActivitiesExplorerProps> = ({ initialActivities }) => {
       if (w.cancelIdleCallback) w.cancelIdleCallback(idle as number);
       else window.clearTimeout(idle as number);
       document.removeEventListener("visibilitychange", onVisibility);
+      restartLiveRef.current = null;
       pause();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // ตรงเวลา: สถานะ (กำลังจะเปิด → เปิดรับ → สิ้นสุด) คำนวณจากเวลาปัจจุบัน
+  // ตั้งเวลาให้คำนวณใหม่พอดีตอนกิจกรรมถัดไปเริ่ม/จบ ไม่ต้องรอข้อมูลใหม่หรือรีเฟรชหน้า
+  useEffect(() => {
+    const now = Date.now();
+    let next = Infinity;
+    for (const a of activities) {
+      for (const v of [a.startDateTime, a.endDateTime]) {
+        if (!v) continue;
+        const t = toDate(v).getTime();
+        if (Number.isFinite(t) && t > now && t < next) next = t;
+      }
+    }
+    if (!Number.isFinite(next) || next - now > 2_000_000_000) return;
+    const id = window.setTimeout(() => setActivities((prev) => [...prev]), next - now + 50);
+    return () => window.clearTimeout(id);
+  }, [activities]);
 
   const counts = useMemo(() => {
     const c = { all: activities.length, active: 0, soon: 0 };

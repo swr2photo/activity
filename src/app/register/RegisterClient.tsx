@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import Image from 'next/image';
@@ -64,6 +64,7 @@ import {
 } from '@/lib/firebaseAuth';
 import type { ServerActivityDetail } from '@/lib/activitiesServer';
 import { getSurveyWindowStatus } from '@/lib/surveyWindow';
+import { sanitizeRichHtml } from '@/lib/sanitizeHtml';
 import {
   dynamicQrExpiredMessage,
   dynamicQrExpiredTitle,
@@ -76,6 +77,8 @@ import {
 } from '@/lib/dynamicQrClaimStorage';
 
 // Lazy-load หนักๆ เฉพาะเมื่อจำเป็น (ลด JS หน้า /register ลง >300 KB)
+const noopSubscribe = () => () => {};
+
 const GeofenceMap = dynamic(() => import('@/components/maps/GeofenceMap'), {
   ssr: false,
   loading: () => (
@@ -440,6 +443,14 @@ export default function RegisterClient({
       cancelled = true;
     };
   }, [activity?.activityCode, activity?.dynamicQREnabled, activity?.location, activity?.onsiteRegistrationPoint, initialDt]);
+
+  // คำอธิบายกิจกรรม (HTML จาก Quill) — กรองแท็ก/แอตทริบิวต์อันตรายก่อนแสดง
+  // กรองด้วย DOMParser ได้เฉพาะในเบราว์เซอร์ → ฝั่งเซิร์ฟเวอร์ render ว่างไว้ก่อน (ไม่ส่ง HTML ดิบออกไปเลย)
+  const isClient = useSyncExternalStore(noopSubscribe, () => true, () => false);
+  const descriptionHtml = useMemo(
+    () => (isClient ? sanitizeRichHtml(String(activity?.description || '')) : ''),
+    [isClient, activity?.description]
+  );
 
   // ตรวจสอบประวัติลงทะเบียนและแบบประเมินของผู้ใช้ (2 reads แบบขนาน)
   const checkUserRegistration = useCallback(async () => {
@@ -1286,7 +1297,7 @@ export default function RegisterClient({
               {activity.description ? (
                 <div
                   className="prose prose-sm max-w-none border-t border-border pt-3 text-sm leading-relaxed text-muted-foreground dark:prose-invert [&_a]:text-primary [&_a]:underline [&_img]:max-w-full [&_img]:rounded-xl [&_ol]:list-decimal [&_ol]:pl-5 [&_p]:mb-2 [&_ul]:list-disc [&_ul]:pl-5"
-                  dangerouslySetInnerHTML={{ __html: activity.description }}
+                  dangerouslySetInnerHTML={{ __html: descriptionHtml }}
                 />
               ) : (
                 <p className="border-t border-border pt-3 text-xs text-muted-foreground">

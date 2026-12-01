@@ -1,82 +1,74 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import {
+  CalendarCheck,
+  CalendarClock,
   Check,
+  CheckCircle2,
   ClipboardPenLine,
   Copy,
   Download,
   ExternalLink,
+  FileText,
+  GraduationCap,
   Inbox,
+  Lightbulb,
+  MessageSquareHeart,
+  Network,
   PartyPopper,
+  Pencil,
   Plus,
   RefreshCw,
   Save,
   Search,
+  ShieldCheck,
   Trash2,
   UserPlus,
   Users,
   X,
 } from 'lucide-react';
-import { adminAuth } from '@/lib/firebaseAdminClient';
 import { cn } from '@/lib/utils';
 import { formatThai } from '@/lib/datetime';
 import { enqueueSnackbar } from '@/lib/toast';
-import { formatAnswerForDisplay, type SurveyQuestion, type SurveySection } from '@/lib/surveyModel';
+import { formatAnswerForDisplay } from '@/lib/surveyModel';
+import { ACCENT_OPTIONS, ACCENT_PALETTE } from '@/lib/signupTheme';
+import { useRealtimeSignal } from '@/lib/useRealtimeSignal';
+import type { Eligibility, FormRole } from '@/lib/signup';
 import { useConfirm } from '@/components/providers/ConfirmDialogProvider';
 import { PageHeader } from './shared/PageHeader';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Textarea } from '@/components/ui/textarea';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import CountUp from '@/components/graphics/CountUp';
 import EmptyIllustration from '@/components/graphics/EmptyIllustration';
+import {
+  api,
+  downloadCsv,
+  Field,
+  fromLocalInput,
+  Group,
+  Segmented,
+  selectCls,
+  toLocalInput,
+  toPayload,
+  ToggleRow,
+  type AdminApplication,
+  type AdminForm,
+  type AppStatus,
+  type FormStatus,
+} from './signup/shared';
 
-const SurveyBuilder = dynamic(() => import('./SurveyBuilder'), {
-  ssr: false,
-  loading: () => <Skeleton className="h-64 rounded-2xl" />,
-});
-
-type Eligibility = 'roster' | 'psu' | 'anyone';
-type FormStatus = 'open' | 'upcoming' | 'closed' | 'full';
-type AppStatus = 'submitted' | 'approved' | 'rejected' | 'cancelled';
-
-type SignupForm = {
-  id: string;
-  slug: string;
-  title: string;
-  description: string | null;
-  isOpen: boolean;
-  opensAt: string | null;
-  closesAt: string | null;
-  eligibility: Eligibility;
-  cohort: number | null;
-  capacity: number | null;
-  allowEdit: boolean;
-  form: { sections?: SurveySection[]; questions: SurveyQuestion[] };
-  activeCount?: number;
-  status?: FormStatus;
-};
-
-type Application = {
-  id: number;
-  studentId: string | null;
-  email: string | null;
-  title: string | null;
-  firstName: string | null;
-  lastName: string | null;
-  answers: Record<string, string | string[]>;
-  otherAnswers: Record<string, string>;
-  status: AppStatus;
-  adminNote: string | null;
-  createdAt: string;
-  updatedAt: string;
-};
+const SurveyBuilder = dynamic(() => import('./SurveyBuilder'), { ssr: false, loading: () => <Skeleton className="h-64 rounded-2xl" /> });
+const SheetsShare = dynamic(() => import('./signup/SheetsShare'), { ssr: false, loading: () => <Skeleton className="h-80 rounded-2xl" /> });
+const EventMatchPanel = dynamic(() => import('./signup/EventMatchPanel'), { ssr: false, loading: () => <Skeleton className="h-96 rounded-2xl" /> });
+const EventCardDesigner = dynamic(() => import('./signup/EventCardDesigner'), { ssr: false, loading: () => <Skeleton className="h-[32rem] rounded-2xl" /> });
 
 type NotApplied = { student_id: string; title: string | null; first_name: string; last_name: string; linked: boolean };
 
@@ -93,116 +85,75 @@ const APP_STATUS: Record<AppStatus, { label: string; cls: string }> = {
   cancelled: { label: 'ยกเลิกเอง', cls: 'bg-muted text-muted-foreground' },
 };
 const ELIGIBILITY_LABEL: Record<Eligibility, string> = {
-  roster: 'เฉพาะนักศึกษาในรายชื่อ',
+  roster: 'เฉพาะนักศึกษาในรายชื่อ (รายชื่อปี 1)',
+  prefix: 'รหัสนักศึกษาขึ้นต้นด้วย… (เช่น รุ่นพี่รหัส 68)',
   psu: 'บัญชี ม.อ. (@psu.ac.th) ทุกคน',
   anyone: 'ทุกคนที่เข้าสู่ระบบ',
 };
-
-/** datetime-local ↔ ISO (ตามเวลาเครื่อง) */
-const toLocalInput = (iso: string | null) => {
-  if (!iso) return '';
-  const d = new Date(iso);
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+const ROLE_UI: Record<FormRole, { label: string; cls: string }> = {
+  participant: { label: 'ทั่วไป', cls: 'bg-slate-500/12 text-slate-700 dark:text-slate-300' },
+  junior: { label: 'น้องใหม่', cls: 'bg-sky-500/12 text-sky-700 dark:text-sky-300' },
+  senior: { label: 'รุ่นพี่', cls: 'bg-violet-500/12 text-violet-700 dark:text-violet-300' },
 };
-const fromLocalInput = (v: string) => (v ? new Date(v).toISOString() : null);
+const DEFAULT_RSVP = 'จะเข้าร่วมงานรับน้องหรือไม่?';
 
-async function api<T>(path: string, init?: RequestInit): Promise<T> {
-  const token = await adminAuth.currentUser?.getIdToken();
-  const res = await fetch(path, {
-    ...init,
-    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(init?.headers || {}) },
-    cache: 'no-store',
-  });
-  const json = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error((json as any).error || `HTTP ${res.status}`);
-  return json as T;
-}
-
-const csvCell = (v: unknown) => {
-  let s = String(v ?? '');
-  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
-  return `"${s.replace(/"/g, '""')}"`;
-};
-const downloadCsv = (name: string, rows: unknown[][]) => {
-  const blob = new Blob(['﻿' + rows.map((r) => r.map(csvCell).join(',')).join('\n')], { type: 'text/csv;charset=utf-8;' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = name;
-  a.click();
-  URL.revokeObjectURL(url);
-};
-
-/** ระบบสมัครเข้าร่วมงาน (เช่น รับน้องปี 1) — สร้างฟอร์ม, ตั้งคำถามเพิ่มเติม, ดู/อนุมัติผู้สมัคร */
+/** ระบบสมัครเข้าร่วมงาน — ฟอร์มน้อง/พี่, ตั้งค่าละเอียด, แชร์ Google Sheets, จับคู่พี่-น้อง และบัตรเข้างาน */
 export default function SignupFormsPanel() {
-  const confirm = useConfirm();
-  const [forms, setForms] = useState<SignupForm[] | null>(null);
+  const [forms, setForms] = useState<AdminForm[] | null>(null);
   const [configured, setConfigured] = useState(true);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [creating, setCreating] = useState(false);
+  const [createOpen, setCreateOpen] = useState(false);
 
   const loadForms = useCallback(async () => {
     try {
-      const res = await api<{ configured?: boolean; forms: SignupForm[] }>('/api/admin/signup-forms');
+      const res = await api<{ configured?: boolean; forms: AdminForm[] }>('/api/admin/signup-forms');
       setConfigured(res.configured !== false);
       setForms(res.forms);
-      setSelectedId((cur) => cur ?? res.forms[0]?.id ?? null);
+      setSelectedId((cur) => (cur && res.forms.some((f) => f.id === cur) ? cur : res.forms[0]?.id ?? null));
     } catch (e: any) {
       enqueueSnackbar(e?.message || 'โหลดฟอร์มไม่สำเร็จ', { variant: 'error' });
-      setForms([]);
+      setForms((f) => f ?? []);
     }
   }, []);
 
   useEffect(() => {
     void loadForms();
   }, [loadForms]);
+  // อัปเดตสด: จำนวนผู้สมัคร/สถานะฟอร์มเปลี่ยน → ดึงรายการใหม่ทันที
+  useRealtimeSignal(['signup-forms'], () => void loadForms());
 
-  const createForm = async (preset: 'freshmen' | 'blank') => {
-    setCreating(true);
-    try {
-      const body =
-        preset === 'freshmen'
-          ? { title: 'สมัครเข้าร่วมงานรับน้องปี 1 (รหัส 69)', slug: `rubnong-69-${Date.now().toString(36).slice(-4)}`, eligibility: 'roster', cohort: 69 }
-          : { title: 'ฟอร์มสมัครใหม่', slug: `signup-${Date.now().toString(36)}`, eligibility: 'psu' };
-      const res = await api<{ form: SignupForm }>('/api/admin/signup-forms', { method: 'POST', body: JSON.stringify(body) });
-      enqueueSnackbar('สร้างฟอร์มแล้ว — ตั้งค่าและเพิ่มคำถาม แล้วเปิดรับสมัคร', { variant: 'success' });
-      await loadForms();
-      setSelectedId(res.form.id);
-    } catch (e: any) {
-      enqueueSnackbar(e?.message || 'สร้างฟอร์มไม่สำเร็จ', { variant: 'error' });
-    } finally {
-      setCreating(false);
-    }
-  };
-
+  const patchForm = (next: AdminForm) => setForms((list) => list?.map((f) => (f.id === next.id ? { ...f, ...next } : f)) ?? null);
+  const eventKeys = useMemo(() => [...new Set((forms ?? []).map((f) => f.eventKey).filter(Boolean) as string[])], [forms]);
   const selected = forms?.find((f) => f.id === selectedId) ?? null;
 
   return (
     <div className="w-full min-w-0 space-y-5">
       <PageHeader
         title="สมัครเข้าร่วมงาน"
-        subtitle="สร้างฟอร์มสมัคร เช่น รับน้องปี 1 — กำหนดคำถามเพิ่มเติม ช่วงเวลา และดูรายชื่อผู้สมัคร"
+        subtitle="ฟอร์มน้องใหม่และรุ่นพี่ ตั้งค่าได้ละเอียด แชร์ Google Sheets สุ่มจับคู่พี่-น้องรหัส และออกบัตรเข้างาน"
         icon={<ClipboardPenLine className="h-6 w-6" />}
         actions={
-          <>
-            <Button onClick={() => void createForm('freshmen')} disabled={creating || !configured} className="motion-trigger shine">
-              <PartyPopper className="mi mi-wiggle h-4 w-4" />
-              สร้างฟอร์มรับน้องปี 1
-            </Button>
-            <Button variant="outline" onClick={() => void createForm('blank')} disabled={creating || !configured} className="motion-trigger">
-              <Plus className="mi mi-spin h-4 w-4" />
-              ฟอร์มว่าง
-            </Button>
-          </>
+          <Button onClick={() => setCreateOpen(true)} disabled={!configured} className="motion-trigger shine">
+            <Plus className="mi mi-spin h-4 w-4" />
+            สร้างฟอร์ม
+          </Button>
         }
+      />
+
+      <CreateFormDialog
+        open={createOpen}
+        onOpenChange={setCreateOpen}
+        forms={forms ?? []}
+        eventKeys={eventKeys}
+        onCreated={async (id) => {
+          await loadForms();
+          setSelectedId(id);
+        }}
       />
 
       {!configured && (
         <Card className="rounded-2xl">
-          <CardContent className="p-5 text-sm text-muted-foreground">
-            ยังไม่ได้เชื่อมฐานข้อมูล Neon — ระบบสมัครเก็บข้อมูลใน Neon (Postgres)
-          </CardContent>
+          <CardContent className="p-5 text-sm text-muted-foreground">ยังไม่ได้เชื่อมฐานข้อมูล Neon — ระบบสมัครเก็บข้อมูลใน Neon (Postgres)</CardContent>
         </Card>
       )}
 
@@ -215,16 +166,16 @@ export default function SignupFormsPanel() {
         configured && (
           <div className="rounded-3xl border border-dashed border-border py-14 text-center text-sm text-muted-foreground">
             <EmptyIllustration kind="inbox" className="mx-auto mb-3 h-28 w-40 text-foreground" />
-            ยังไม่มีฟอร์ม — กด “สร้างฟอร์มรับน้องปี 1” เพื่อเริ่ม
+            ยังไม่มีฟอร์ม — กด “สร้างฟอร์ม” เพื่อเริ่ม
           </div>
         )
       ) : (
         <div className="grid items-start gap-4 lg:grid-cols-[18rem_1fr]">
-          {/* รายการฟอร์ม */}
           <div className="stagger space-y-2 lg:sticky lg:top-20">
             {forms.map((f, i) => {
               const st = STATUS_LABEL[f.status ?? 'closed'];
               const active = f.id === selectedId;
+              const accent = ACCENT_PALETTE[f.accent] ?? ACCENT_PALETTE.blue;
               return (
                 <button
                   key={f.id}
@@ -232,20 +183,28 @@ export default function SignupFormsPanel() {
                   style={{ '--i': i } as React.CSSProperties}
                   onClick={() => setSelectedId(f.id)}
                   className={cn(
-                    'card-lift w-full rounded-2xl border bg-card p-3.5 text-left shadow-sm',
+                    'card-lift relative w-full overflow-hidden rounded-2xl border bg-card p-3.5 pl-4 text-left shadow-sm',
                     active ? 'border-primary ring-2 ring-primary/20' : 'border-border'
                   )}
                 >
+                  <span aria-hidden className="absolute inset-y-0 left-0 w-1" style={{ background: `linear-gradient(${accent.a}, ${accent.b})` }} />
                   <div className="flex items-start justify-between gap-2">
                     <p className="line-clamp-2 text-sm font-bold">{f.title}</p>
-                    <Badge variant={st.variant} className="shrink-0 text-[10px]">{st.label}</Badge>
+                    <Badge variant={st.variant} className="shrink-0 text-[10px]">
+                      {st.label}
+                    </Badge>
                   </div>
                   <p className="mt-1 truncate font-mono text-[11px] text-muted-foreground">/signup/{f.slug}</p>
-                  <p className="mt-2 flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
-                    <Users className="h-3.5 w-3.5" />
-                    {f.activeCount ?? 0}
-                    {f.capacity ? ` / ${f.capacity}` : ''} คน
-                  </p>
+                  <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs font-semibold text-muted-foreground">
+                    <span className={cn('rounded-md px-1.5 py-0.5 text-[10px] font-bold', ROLE_UI[f.role].cls)}>{ROLE_UI[f.role].label}</span>
+                    {f.eventKey && <span className="truncate rounded-md bg-muted px-1.5 py-0.5 font-mono text-[10px]">{f.eventKey}</span>}
+                    <span className="ml-auto flex items-center gap-1">
+                      <Users className="h-3.5 w-3.5" />
+                      {f.activeCount ?? 0}
+                      {f.capacity ? `/${f.capacity}` : ''}
+                      {f.rsvpEnabled && f.declinedCount ? <span className="font-normal"> · ไม่มา {f.declinedCount}</span> : null}
+                    </span>
+                  </div>
                 </button>
               );
             })}
@@ -255,12 +214,13 @@ export default function SignupFormsPanel() {
             <FormEditor
               key={selected.id}
               form={selected}
-              onSaved={() => void loadForms()}
+              eventKeys={eventKeys}
+              onSaved={patchForm}
+              onFormChange={patchForm}
               onDeleted={async () => {
                 setSelectedId(null);
                 await loadForms();
               }}
-              confirm={confirm}
             />
           )}
         </div>
@@ -269,45 +229,209 @@ export default function SignupFormsPanel() {
   );
 }
 
+/* ---------------------------------- สร้างฟอร์ม ---------------------------------- */
+
+type Preset = 'junior' | 'senior' | 'general';
+const PRESETS: Record<Preset, { icon: React.ElementType; title: string; desc: string; cohort: number | null }> = {
+  junior: { icon: PartyPopper, title: 'น้องใหม่', desc: 'นักศึกษาปี 1 จากรายชื่อ — ตอบรับเข้าร่วม + ข้อมูลน้อง', cohort: 69 },
+  senior: { icon: GraduationCap, title: 'รุ่นพี่', desc: 'รหัสขึ้นต้นตามรุ่น — ตอบรับเข้าร่วม + คำใบ้ให้น้องรหัส', cohort: 68 },
+  general: { icon: FileText, title: 'ทั่วไป', desc: 'ฟอร์มว่างสำหรับงานอื่น ๆ', cohort: null },
+};
+
+function CreateFormDialog({
+  open,
+  onOpenChange,
+  forms,
+  eventKeys,
+  onCreated,
+}: {
+  open: boolean;
+  onOpenChange: (v: boolean) => void;
+  forms: AdminForm[];
+  eventKeys: string[];
+  onCreated: (id: string) => Promise<void>;
+}) {
+  const [preset, setPreset] = useState<Preset>('senior');
+  const [cohort, setCohort] = useState(68);
+  const [eventKey, setEventKey] = useState('');
+  const [linkId, setLinkId] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  // ฟอร์มเดิมที่ยังไม่อยู่ในงานใด — เสนอให้เชื่อมเป็นอีกฝั่งของงานนี้ (เช่น ฟอร์มรับน้องปี 1 ที่สร้างไว้ก่อน)
+  const linkable = useMemo(() => forms.filter((f) => !f.eventKey && f.role === 'participant'), [forms]);
+
+  useEffect(() => {
+    if (!open) return;
+    setEventKey((k) => k || eventKeys[0] || 'rubnong-69');
+    const guess = linkable.find((f) => f.cohort === 69 || /รับน้อง/.test(f.title));
+    setLinkId(guess?.id ?? '');
+  }, [open, eventKeys, linkable]);
+  useEffect(() => setCohort(PRESETS[preset].cohort ?? 0), [preset]);
+
+  const create = async () => {
+    setBusy(true);
+    try {
+      const rand = Date.now().toString(36).slice(-4);
+      const key = eventKey.trim().toLowerCase().replace(/[^a-z0-9-]/g, '') || null;
+      const body =
+        preset === 'junior'
+          ? { title: `สมัครเข้าร่วมงานรับน้อง (น้องใหม่ รหัส ${cohort})`, slug: `rubnong-${cohort}-${rand}`, eligibility: 'roster', cohort, role: 'junior', eventKey: key, rsvpEnabled: true }
+          : preset === 'senior'
+            ? { title: `รุ่นพี่รหัส ${cohort} ลงทะเบียนงานรับน้อง`, slug: `pee-${cohort}-${rand}`, eligibility: 'prefix', idPrefixes: [String(cohort)], role: 'senior', eventKey: key, rsvpEnabled: true }
+            : { title: 'ฟอร์มสมัครใหม่', slug: `signup-${Date.now().toString(36)}`, eligibility: 'psu', role: 'participant' };
+      const res = await api<{ form: AdminForm }>('/api/admin/signup-forms', { method: 'POST', body: JSON.stringify(body) });
+
+      const link = preset !== 'general' && key ? linkable.find((f) => f.id === linkId) : undefined;
+      if (link) {
+        await api(`/api/admin/signup-forms/${link.id}`, {
+          method: 'PUT',
+          body: JSON.stringify({
+            ...toPayload(link),
+            role: preset === 'senior' ? 'junior' : 'senior',
+            eventKey: key,
+            rsvpEnabled: true,
+            rsvpQuestion: link.rsvpQuestion || DEFAULT_RSVP,
+          }),
+        });
+      }
+      enqueueSnackbar(link ? `สร้างฟอร์มแล้ว และเชื่อม “${link.title}” เข้างานเดียวกัน` : 'สร้างฟอร์มแล้ว — ตรวจคำถามแล้วเปิดรับสมัคร', { variant: 'success' });
+      onOpenChange(false);
+      await onCreated(res.form.id);
+    } catch (e: any) {
+      enqueueSnackbar(e?.message || 'สร้างฟอร์มไม่สำเร็จ', { variant: 'error' });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-w-xl">
+        <DialogHeader>
+          <DialogTitle>สร้างฟอร์มใหม่</DialogTitle>
+          <DialogDescription>เลือกชุดเริ่มต้น — คำถามและการตั้งค่าทั้งหมดแก้ไขต่อได้</DialogDescription>
+        </DialogHeader>
+
+        <div className="grid gap-2 sm:grid-cols-3">
+          {(Object.keys(PRESETS) as Preset[]).map((k) => {
+            const p = PRESETS[k];
+            return (
+              <button
+                key={k}
+                type="button"
+                onClick={() => setPreset(k)}
+                className={cn(
+                  'motion-trigger rounded-2xl border p-3 text-left transition-colors',
+                  preset === k ? 'border-primary bg-primary/5 ring-2 ring-primary/20' : 'border-border hover:border-primary/40'
+                )}
+              >
+                <p.icon className="mi mi-wiggle mb-2 h-6 w-6 text-primary" />
+                <p className="text-sm font-bold">{p.title}</p>
+                <p className="mt-0.5 text-[11px] leading-snug text-muted-foreground">{p.desc}</p>
+              </button>
+            );
+          })}
+        </div>
+
+        {preset !== 'general' && (
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label={preset === 'senior' ? 'รหัสรุ่นพี่ (ขึ้นต้น)' : 'รุ่นน้อง (2 หลักแรกของรหัส)'}>
+              <Input type="number" min={50} max={99} value={cohort} onChange={(e) => setCohort(Number(e.target.value) || 0)} />
+            </Field>
+            <Field label="รหัสงาน" hint="ฟอร์มน้องและพี่ที่ใช้รหัสงานเดียวกันจะจับคู่และใช้บัตรร่วมกัน">
+              <Input list="event-keys" value={eventKey} onChange={(e) => setEventKey(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ''))} />
+              <datalist id="event-keys">
+                {eventKeys.map((k) => (
+                  <option key={k} value={k} />
+                ))}
+              </datalist>
+            </Field>
+            {linkable.length > 0 && (
+              <Field
+                label={`เชื่อมฟอร์มเดิมเป็นฟอร์ม${preset === 'senior' ? 'น้องใหม่' : 'รุ่นพี่'}ของงานนี้`}
+                hint="ฟอร์มที่เลือกจะถูกตั้งบทบาทและรหัสงาน และเปิดตัวเลือกตอบรับเข้าร่วม (ข้อมูลผู้สมัครเดิมอยู่ครบ)"
+                className="sm:col-span-2"
+              >
+                <select value={linkId} onChange={(e) => setLinkId(e.target.value)} className={selectCls}>
+                  <option value="">ไม่เชื่อม</option>
+                  {linkable.map((f) => (
+                    <option key={f.id} value={f.id}>
+                      {f.title} ({f.activeCount ?? 0} คน)
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            )}
+          </div>
+        )}
+
+        <DialogFooter>
+          <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={busy}>
+            ยกเลิก
+          </Button>
+          <Button onClick={() => void create()} disabled={busy || (preset !== 'general' && (!eventKey || cohort < 50))} className="motion-trigger shine">
+            <Plus className="mi mi-spin h-4 w-4" />
+            {busy ? 'กำลังสร้าง…' : 'สร้างฟอร์ม'}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/* ---------------------------------- แก้ไขฟอร์ม ---------------------------------- */
+
+type Tab = 'settings' | 'questions' | 'applicants' | 'share' | 'match' | 'card';
+
 function FormEditor({
   form,
+  eventKeys,
   onSaved,
+  onFormChange,
   onDeleted,
-  confirm,
 }: {
-  form: SignupForm;
-  onSaved: () => void;
+  form: AdminForm;
+  eventKeys: string[];
+  onSaved: (f: AdminForm) => void;
+  onFormChange: (f: AdminForm) => void;
   onDeleted: () => void;
-  confirm: ReturnType<typeof useConfirm>;
 }) {
-  const [tab, setTab] = useState<'settings' | 'questions' | 'applicants'>('settings');
-  const [draft, setDraft] = useState<SignupForm>(form);
+  const confirm = useConfirm();
+  const [tab, setTab] = useState<Tab>('settings');
+  const [draft, setDraft] = useState<AdminForm>(form);
+  const [prefixText, setPrefixText] = useState(form.idPrefixes.join(', '));
   const [saving, setSaving] = useState(false);
-  const dirty = useMemo(() => JSON.stringify(draft) !== JSON.stringify(form), [draft, form]);
-  const set = <K extends keyof SignupForm>(k: K, v: SignupForm[K]) => setDraft((d) => ({ ...d, [k]: v }));
-  const publicUrl = typeof window !== 'undefined' ? `${window.location.origin}/signup/${draft.slug}` : `/signup/${draft.slug}`;
+  const dirty = useMemo(() => JSON.stringify(toPayload(draft)) !== JSON.stringify(toPayload(form)), [draft, form]);
+
+  // ข้อมูลสดเข้ามา (จำนวนผู้สมัคร/สถานะ หรือแอดมินคนอื่นแก้) — ถ้ายังไม่ได้แก้อะไรให้ใช้ค่าล่าสุดทั้งหมด
+  // ถ้ากำลังแก้อยู่ อัปเดตเฉพาะตัวเลขสด ไม่ทับสิ่งที่พิมพ์ค้างไว้
+  const prevFormRef = useRef(form);
+  useEffect(() => {
+    const prev = prevFormRef.current;
+    prevFormRef.current = form;
+    if (prev === form) return;
+    setDraft((d) => {
+      if (JSON.stringify(toPayload(d)) === JSON.stringify(toPayload(prev))) {
+        setPrefixText(form.idPrefixes.join(', '));
+        return form;
+      }
+      return { ...d, activeCount: form.activeCount, declinedCount: form.declinedCount, status: form.status, exportToken: form.exportToken };
+    });
+  }, [form]);
+
+  const set = <K extends keyof AdminForm>(k: K, v: AdminForm[K]) => setDraft((d) => ({ ...d, [k]: v }));
+  const publicUrl = typeof window !== 'undefined' ? `${window.location.origin}/signup/${form.slug}` : `/signup/${form.slug}`;
+  const isPair = form.role === 'junior' || form.role === 'senior';
 
   const save = async () => {
     setSaving(true);
     try {
-      await api(`/api/admin/signup-forms/${form.id}`, {
-        method: 'PUT',
-        body: JSON.stringify({
-          title: draft.title,
-          slug: draft.slug,
-          description: draft.description,
-          isOpen: draft.isOpen,
-          opensAt: draft.opensAt,
-          closesAt: draft.closesAt,
-          eligibility: draft.eligibility,
-          cohort: draft.cohort,
-          capacity: draft.capacity,
-          allowEdit: draft.allowEdit,
-          form: draft.form,
-        }),
-      });
+      const res = await api<{ form: AdminForm }>(`/api/admin/signup-forms/${form.id}`, { method: 'PUT', body: JSON.stringify(toPayload(draft)) });
+      const next = { ...form, ...res.form };
+      setDraft(next);
+      setPrefixText(next.idPrefixes.join(', '));
+      onSaved(next);
       enqueueSnackbar('บันทึกฟอร์มแล้ว', { variant: 'success' });
-      onSaved();
     } catch (e: any) {
       enqueueSnackbar(e?.message || 'บันทึกไม่สำเร็จ', { variant: 'error' });
     } finally {
@@ -318,7 +442,7 @@ function FormEditor({
   const remove = async () => {
     const ok = await confirm({
       title: 'ลบฟอร์มนี้?',
-      description: `ฟอร์ม "${form.title}" และใบสมัครทั้งหมด ${form.activeCount ?? 0} รายการจะถูกลบถาวร กู้คืนไม่ได้`,
+      description: `ฟอร์ม "${form.title}" และใบสมัครทั้งหมด ${(form.activeCount ?? 0) + (form.declinedCount ?? 0)} รายการจะถูกลบถาวร (รวมผลจับคู่ของผู้สมัครในฟอร์มนี้) กู้คืนไม่ได้`,
       confirmText: 'ลบถาวร',
       cancelText: 'ยกเลิก',
       variant: 'destructive',
@@ -333,43 +457,50 @@ function FormEditor({
     }
   };
 
+  const tabs: { k: Tab; label: string; show: boolean }[] = [
+    { k: 'settings', label: 'ตั้งค่า', show: true },
+    { k: 'questions', label: `คำถาม (${draft.form.questions.length})`, show: true },
+    { k: 'applicants', label: `ผู้สมัคร (${form.activeCount ?? 0})`, show: true },
+    { k: 'share', label: 'แชร์ Sheets', show: true },
+    { k: 'match', label: 'จับคู่ & คำใบ้', show: Boolean(form.eventKey && isPair) },
+    { k: 'card', label: 'บัตรเข้างาน', show: Boolean(form.eventKey) },
+  ];
+  const editable = tab === 'settings' || tab === 'questions';
+
   return (
     <Card className="min-w-0 overflow-hidden rounded-3xl">
-      <div className="flex flex-wrap items-center gap-2 border-b border-border bg-muted/30 p-2">
-        {(
-          [
-            { k: 'settings', label: 'ตั้งค่า' },
-            { k: 'questions', label: `คำถามเพิ่มเติม (${draft.form.questions.length})` },
-            { k: 'applicants', label: `ผู้สมัคร (${form.activeCount ?? 0})` },
-          ] as const
-        ).map((t) => (
-          <button
-            key={t.k}
-            type="button"
-            onClick={() => setTab(t.k)}
-            className={cn(
-              'rounded-xl px-3.5 py-2 text-sm font-semibold transition-colors',
-              tab === t.k ? 'bg-background text-primary shadow-sm' : 'text-muted-foreground hover:text-foreground'
-            )}
-          >
-            {t.label}
-          </button>
-        ))}
-        <div className="ml-auto flex items-center gap-2 pr-1">
-          {dirty && <span className="hidden text-xs font-semibold text-amber-600 sm:inline">ยังไม่ได้บันทึก</span>}
-          {tab !== 'applicants' && (
+      <div className="flex flex-wrap items-center gap-1 border-b border-border bg-muted/30 p-2">
+        <div className="flex min-w-0 flex-1 gap-1 overflow-x-auto [scrollbar-width:none]">
+          {tabs
+            .filter((t) => t.show)
+            .map((t) => (
+              <button
+                key={t.k}
+                type="button"
+                onClick={() => setTab(t.k)}
+                className={cn(
+                  'shrink-0 rounded-xl px-3 py-2 text-sm font-semibold transition-colors',
+                  tab === t.k ? 'bg-background text-primary shadow-sm' : 'text-muted-foreground hover:text-foreground'
+                )}
+              >
+                {t.label}
+              </button>
+            ))}
+        </div>
+        {editable && (
+          <div className="flex items-center gap-2 pr-1">
+            {dirty && <span className="hidden text-xs font-semibold text-amber-600 sm:inline">ยังไม่ได้บันทึก</span>}
             <Button size="sm" onClick={() => void save()} disabled={saving || !dirty} className="motion-trigger">
               <Save className="mi mi-pop h-4 w-4" />
               {saving ? 'กำลังบันทึก…' : 'บันทึก'}
             </Button>
-          )}
-        </div>
+          </div>
+        )}
       </div>
 
       <CardContent className="p-4 sm:p-6">
         {tab === 'settings' && (
-          <div className="animate-section space-y-5">
-            {/* ลิงก์สาธารณะ */}
+          <div className="animate-section space-y-4">
             <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-border bg-muted/40 p-3 text-sm">
               <span className="font-semibold">ลิงก์สมัคร:</span>
               <code className="min-w-0 flex-1 truncate rounded-lg bg-background px-2 py-1 text-xs">{publicUrl}</code>
@@ -393,80 +524,204 @@ function FormEditor({
               </Button>
             </div>
 
-            <div className="flex items-center justify-between gap-3 rounded-2xl border border-border p-4">
+            <div
+              className={cn(
+                'flex items-center justify-between gap-3 rounded-2xl border p-4 transition-colors',
+                draft.isOpen ? 'border-emerald-500/40 bg-emerald-500/5' : 'border-border'
+              )}
+            >
               <div>
-                <p className="font-bold">เปิดรับสมัคร</p>
-                <p className="text-xs text-muted-foreground">ปิดไว้ระหว่างเตรียมฟอร์ม — เปิดเมื่อพร้อมให้นักศึกษาสมัคร</p>
+                <p className="font-bold">{draft.isOpen ? 'เปิดรับสมัครอยู่' : 'ปิดรับสมัคร'}</p>
+                <p className="text-xs text-muted-foreground">ปิดไว้ระหว่างเตรียมฟอร์ม — เปิดเมื่อพร้อม (ยังกำหนดช่วงเวลาด้านล่างได้)</p>
               </div>
               <Switch checked={draft.isOpen} onCheckedChange={(v) => set('isOpen', v)} aria-label="เปิดรับสมัคร" />
             </div>
 
-            <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="ชื่อฟอร์ม" className="sm:col-span-2">
-                <Input value={draft.title} onChange={(e) => set('title', e.target.value)} maxLength={150} />
-              </Field>
-              <Field label="ลิงก์ (slug)" hint="a-z, 0-9, - เท่านั้น">
-                <Input
-                  value={draft.slug}
-                  onChange={(e) => set('slug', e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ''))}
-                  maxLength={40}
-                />
-              </Field>
-              <Field label="จำนวนรับสูงสุด" hint="เว้นว่าง = ไม่จำกัด">
-                <Input
-                  type="number"
-                  min={1}
-                  value={draft.capacity ?? ''}
-                  onChange={(e) => set('capacity', e.target.value ? Number(e.target.value) : null)}
-                />
-              </Field>
-              <Field label="เปิดรับตั้งแต่" hint="เว้นว่าง = ทันทีที่เปิด">
-                <Input type="datetime-local" value={toLocalInput(draft.opensAt)} onChange={(e) => set('opensAt', fromLocalInput(e.target.value))} />
-              </Field>
-              <Field label="ปิดรับเมื่อ" hint="เว้นว่าง = ไม่มีกำหนด">
-                <Input type="datetime-local" value={toLocalInput(draft.closesAt)} onChange={(e) => set('closesAt', fromLocalInput(e.target.value))} />
-              </Field>
-              <Field label="ผู้มีสิทธิ์สมัคร">
-                <select
-                  value={draft.eligibility}
-                  onChange={(e) => set('eligibility', e.target.value as Eligibility)}
-                  className="h-10 w-full rounded-xl border border-input bg-background px-3 text-sm"
-                >
-                  {(Object.keys(ELIGIBILITY_LABEL) as Eligibility[]).map((k) => (
-                    <option key={k} value={k}>
-                      {ELIGIBILITY_LABEL[k]}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-              {draft.eligibility === 'roster' && (
-                <Field label="รุ่น (2 หลักแรกของรหัส)" hint="เช่น 69 = นักศึกษาปี 1">
-                  <Input
-                    type="number"
-                    min={50}
-                    max={99}
-                    value={draft.cohort ?? ''}
-                    onChange={(e) => set('cohort', e.target.value ? Number(e.target.value) : null)}
+            <Group icon={<FileText className="h-5 w-5" />} title="ข้อมูลฟอร์ม">
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field label="ชื่อฟอร์ม" className="sm:col-span-2">
+                  <Input value={draft.title} onChange={(e) => set('title', e.target.value)} maxLength={150} />
+                </Field>
+                <Field label="ลิงก์ (slug)" hint="a-z, 0-9, - เท่านั้น · เปลี่ยนแล้วลิงก์เดิมใช้ไม่ได้">
+                  <Input value={draft.slug} onChange={(e) => set('slug', e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ''))} maxLength={40} />
+                </Field>
+                <Field label="โทนสีของฟอร์ม">
+                  <div className="flex flex-wrap gap-2">
+                    {ACCENT_OPTIONS.map((a) => {
+                      const p = ACCENT_PALETTE[a];
+                      return (
+                        <button
+                          key={a}
+                          type="button"
+                          title={p.label}
+                          aria-label={p.label}
+                          aria-pressed={draft.accent === a}
+                          onClick={() => set('accent', a)}
+                          className={cn(
+                            'h-9 w-9 rounded-xl transition-[scale] duration-200 hover:scale-110',
+                            draft.accent === a && 'scale-110 ring-2 ring-primary ring-offset-2 ring-offset-background'
+                          )}
+                          style={{ background: `linear-gradient(135deg, ${p.a}, ${p.b} 60%, ${p.c})` }}
+                        />
+                      );
+                    })}
+                  </div>
+                </Field>
+                <Field label="รายละเอียดงาน" className="sm:col-span-2">
+                  <Textarea rows={4} value={draft.description ?? ''} onChange={(e) => set('description', e.target.value)} placeholder="วัน เวลา สถานที่ สิ่งที่ต้องเตรียม ฯลฯ" />
+                </Field>
+              </div>
+            </Group>
+
+            <Group icon={<Network className="h-5 w-5" />} title="งานและบทบาท" description="ฟอร์มน้องและพี่ที่ใช้รหัสงานเดียวกันจะจับคู่พี่-น้องรหัสและใช้บัตรเข้างานร่วมกัน">
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field label="บทบาทของผู้สมัครฟอร์มนี้">
+                  <Segmented
+                    value={draft.role}
+                    onChange={(v) => set('role', v)}
+                    options={[
+                      { value: 'participant', label: 'ทั่วไป' },
+                      { value: 'junior', label: 'น้องใหม่' },
+                      { value: 'senior', label: 'รุ่นพี่' },
+                    ]}
                   />
                 </Field>
-              )}
-              <Field label="รายละเอียดงาน" className="sm:col-span-2">
-                <Textarea
-                  rows={4}
-                  value={draft.description ?? ''}
-                  onChange={(e) => set('description', e.target.value)}
-                  placeholder="วัน เวลา สถานที่ สิ่งที่ต้องเตรียม ฯลฯ"
-                />
-              </Field>
-            </div>
-
-            <div className="flex items-center justify-between gap-3 rounded-2xl border border-border p-4">
-              <div>
-                <p className="font-bold">อนุญาตให้แก้ไขคำตอบหลังส่ง</p>
-                <p className="text-xs text-muted-foreground">ผู้สมัครแก้ไขได้จนกว่าจะปิดรับสมัคร</p>
+                <Field label="รหัสงาน" hint={draft.role !== 'participant' && !draft.eventKey ? 'ต้องตั้งรหัสงานจึงจะจับคู่ได้' : 'a-z, 0-9, - (เว้นว่าง = ไม่อยู่ในงานใด)'}>
+                  <Input
+                    list={`keys-${form.id}`}
+                    value={draft.eventKey ?? ''}
+                    placeholder="เช่น rubnong-69"
+                    onChange={(e) => set('eventKey', e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '') || null)}
+                  />
+                  <datalist id={`keys-${form.id}`}>
+                    {eventKeys.map((k) => (
+                      <option key={k} value={k} />
+                    ))}
+                  </datalist>
+                </Field>
               </div>
-              <Switch checked={draft.allowEdit} onCheckedChange={(v) => set('allowEdit', v)} aria-label="อนุญาตให้แก้ไข" />
-            </div>
+            </Group>
+
+            <Group icon={<ShieldCheck className="h-5 w-5" />} title="ผู้มีสิทธิ์สมัคร">
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field label="ใครสมัครได้" className="sm:col-span-2">
+                  <select value={draft.eligibility} onChange={(e) => set('eligibility', e.target.value as Eligibility)} className={selectCls}>
+                    {(Object.keys(ELIGIBILITY_LABEL) as Eligibility[]).map((k) => (
+                      <option key={k} value={k}>
+                        {ELIGIBILITY_LABEL[k]}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+                {draft.eligibility === 'roster' && (
+                  <Field label="รุ่น (2 หลักแรกของรหัส)" hint="เช่น 69 = นักศึกษาปี 1">
+                    <Input type="number" min={50} max={99} value={draft.cohort ?? ''} onChange={(e) => set('cohort', e.target.value ? Number(e.target.value) : null)} />
+                  </Field>
+                )}
+                {draft.eligibility === 'prefix' && (
+                  <Field label="รหัสนักศึกษาขึ้นต้นด้วย" hint="คั่นด้วยจุลภาค เช่น 68 หรือ 68, 6710 — ใช้บัญชี @psu.ac.th ที่มีรหัสนักศึกษา">
+                    <Input
+                      value={prefixText}
+                      placeholder="68"
+                      onChange={(e) => {
+                        setPrefixText(e.target.value);
+                        set('idPrefixes', e.target.value.split(/[,\s]+/).filter((p) => /^\d{1,6}$/.test(p)).slice(0, 10));
+                      }}
+                    />
+                  </Field>
+                )}
+              </div>
+            </Group>
+
+            <Group icon={<CalendarClock className="h-5 w-5" />} title="ช่วงเวลาและจำนวน">
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field label="เปิดรับตั้งแต่" hint="เว้นว่าง = ทันทีที่เปิด">
+                  <Input type="datetime-local" value={toLocalInput(draft.opensAt)} onChange={(e) => set('opensAt', fromLocalInput(e.target.value))} />
+                </Field>
+                <Field label="ปิดรับเมื่อ" hint="เว้นว่าง = ไม่มีกำหนด">
+                  <Input type="datetime-local" value={toLocalInput(draft.closesAt)} onChange={(e) => set('closesAt', fromLocalInput(e.target.value))} />
+                </Field>
+                <Field label="จำนวนรับสูงสุด" hint="นับเฉพาะผู้ที่เข้าร่วม · เว้นว่าง = ไม่จำกัด">
+                  <Input type="number" min={1} value={draft.capacity ?? ''} onChange={(e) => set('capacity', e.target.value ? Number(e.target.value) : null)} />
+                </Field>
+                <div className="self-end">
+                  <ToggleRow title="แสดงจำนวนผู้สมัครในหน้าฟอร์ม" checked={draft.showCount} onChange={(v) => set('showCount', v)} />
+                </div>
+              </div>
+            </Group>
+
+            <Group icon={<CalendarCheck className="h-5 w-5" />} title="ตอบรับเข้าร่วม (RSVP)" description="ให้ผู้สมัครเลือกว่าจะเข้าร่วมหรือไม่ — ผู้ที่ไม่เข้าร่วมไม่ต้องตอบคำถามบังคับและไม่นับที่นั่ง">
+              <ToggleRow
+                title="เปิดตัวเลือก “เข้าร่วม / ไม่เข้าร่วม”"
+                checked={draft.rsvpEnabled}
+                onChange={(v) => setDraft((d) => ({ ...d, rsvpEnabled: v, rsvpQuestion: d.rsvpQuestion || DEFAULT_RSVP }))}
+              />
+              {draft.rsvpEnabled && (
+                <Field label="คำถามตอบรับ" className="mt-2">
+                  <Input value={draft.rsvpQuestion ?? ''} maxLength={200} placeholder={DEFAULT_RSVP} onChange={(e) => set('rsvpQuestion', e.target.value)} />
+                </Field>
+              )}
+            </Group>
+
+            <Group icon={<Pencil className="h-5 w-5" />} title="การแก้ไขและอนุมัติ">
+              <ToggleRow title="อนุญาตให้แก้ไขคำตอบหลังส่ง" description="รวมถึงเปลี่ยนใจเรื่องเข้าร่วม" checked={draft.allowEdit} onChange={(v) => set('allowEdit', v)} />
+              {draft.allowEdit && (
+                <Field label="แก้ไขได้ถึง" hint="เว้นว่าง = แก้ได้จนกว่าจะปิดรับสมัคร" className="mt-1 max-w-sm">
+                  <Input type="datetime-local" value={toLocalInput(draft.editUntil)} onChange={(e) => set('editUntil', fromLocalInput(e.target.value))} />
+                </Field>
+              )}
+              <ToggleRow title="อนุมัติอัตโนมัติ" description="ใบสมัครใหม่เป็น “อนุมัติ” ทันที ไม่ต้องตรวจทีละคน" checked={draft.autoApprove} onChange={(v) => set('autoApprove', v)} />
+            </Group>
+
+            <Group icon={<MessageSquareHeart className="h-5 w-5" />} title="หลังส่งใบสมัคร">
+              <div className="grid gap-4">
+                <Field label="ข้อความยืนยัน" hint="แสดงหลังสมัครสำเร็จ เช่น นัดหมาย/สิ่งที่ต้องเตรียม">
+                  <Textarea
+                    rows={3}
+                    maxLength={1000}
+                    value={draft.confirmMessage ?? ''}
+                    onChange={(e) => set('confirmMessage', e.target.value)}
+                    placeholder="ขอบคุณที่สมัคร! เจอกันวันงาน 08:00 น. ที่ลานหน้าคณะ"
+                  />
+                </Field>
+                <Field label="ช่องทางติดต่อผู้จัด" hint="เช่น LINE OpenChat, IG, เบอร์โทร">
+                  <Input maxLength={300} value={draft.contactInfo ?? ''} onChange={(e) => set('contactInfo', e.target.value)} placeholder="LINE OpenChat: SCI Welcome 69" />
+                </Field>
+              </div>
+            </Group>
+
+            {draft.role === 'senior' && (
+              <Group icon={<Lightbulb className="h-5 w-5" />} title="คำใบ้สำหรับน้องรหัส" description="คำตอบของพี่ในคำถามที่เลือกจะแสดงให้น้องรหัสเห็นเป็นคำใบ้ (ก่อนเฉลยชื่อ)">
+                {draft.form.questions.length === 0 ? (
+                  <p className="text-sm text-muted-foreground">ยังไม่มีคำถาม — เพิ่มในแท็บ “คำถาม” ก่อน</p>
+                ) : (
+                  <div className="grid gap-1.5 sm:grid-cols-2">
+                    {draft.form.questions.map((q) => {
+                      const on = draft.clueQuestionIds.includes(q.id);
+                      return (
+                        <label
+                          key={q.id}
+                          className={cn(
+                            'flex cursor-pointer items-center gap-2.5 rounded-xl border px-3 py-2 text-sm transition-colors',
+                            on ? 'border-amber-500/50 bg-amber-500/10' : 'border-border hover:border-amber-500/30'
+                          )}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={on}
+                            onChange={(e) =>
+                              set('clueQuestionIds', e.target.checked ? [...draft.clueQuestionIds, q.id] : draft.clueQuestionIds.filter((x) => x !== q.id))
+                            }
+                            className="h-4 w-4 accent-amber-500"
+                          />
+                          <span className="min-w-0 truncate">{q.question}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                )}
+              </Group>
+            )}
 
             <div className="flex justify-end border-t border-border pt-4">
               <Button variant="ghost" onClick={() => void remove()} className="motion-trigger text-rose-600 hover:bg-rose-500/10 hover:text-rose-600">
@@ -480,8 +735,8 @@ function FormEditor({
         {tab === 'questions' && (
           <div className="animate-section space-y-3">
             <p className="text-sm text-muted-foreground">
-              ชื่อ-นามสกุลและรหัสนักศึกษาดึงจากบัญชีให้อัตโนมัติ — เพิ่มเฉพาะข้อมูลอื่นที่ต้องการ เช่น ชื่อเล่น เบอร์โทร ไซซ์เสื้อ
-              แพ้อาหาร/ยา ผู้ติดต่อฉุกเฉิน
+              ชื่อ-นามสกุลและรหัสนักศึกษาดึงจากบัญชีให้อัตโนมัติ — เพิ่มเฉพาะข้อมูลอื่น เช่น ชื่อเล่น เบอร์โทร ไซซ์เสื้อ แพ้อาหาร/ยา
+              {form.role === 'senior' && ' และคำใบ้ให้น้องรหัส (เลือกคำถามคำใบ้ได้ในแท็บตั้งค่า)'}
             </p>
             <SurveyBuilder
               value={{ title: draft.title, sections: draft.form.sections, questions: draft.form.questions }}
@@ -491,25 +746,30 @@ function FormEditor({
         )}
 
         {tab === 'applicants' && <Applicants form={form} />}
+        {tab === 'share' && (
+          <SheetsShare
+            form={form}
+            onFormChange={(f) => {
+              onFormChange(f);
+              setDraft((d) => ({ ...d, exportToken: f.exportToken }));
+            }}
+          />
+        )}
+        {tab === 'match' && form.eventKey && <EventMatchPanel eventKey={form.eventKey} />}
+        {tab === 'card' && form.eventKey && <EventCardDesigner eventKey={form.eventKey} form={form} />}
       </CardContent>
     </Card>
   );
 }
 
-function Field({ label, hint, className, children }: { label: string; hint?: string; className?: string; children: React.ReactNode }) {
-  return (
-    <div className={cn('space-y-1.5', className)}>
-      <Label className="text-sm font-semibold">{label}</Label>
-      {children}
-      {hint && <p className="text-[11px] text-muted-foreground">{hint}</p>}
-    </div>
-  );
-}
+/* ---------------------------------- ผู้สมัคร ---------------------------------- */
 
-function Applicants({ form }: { form: SignupForm }) {
-  const [apps, setApps] = useState<Application[] | null>(null);
+type Filter = 'all' | AppStatus | 'not_applied' | 'attending' | 'declined';
+
+function Applicants({ form }: { form: AdminForm }) {
+  const [apps, setApps] = useState<AdminApplication[] | null>(null);
   const [notApplied, setNotApplied] = useState<NotApplied[]>([]);
-  const [filter, setFilter] = useState<'all' | AppStatus | 'not_applied'>('all');
+  const [filter, setFilter] = useState<Filter>('all');
   const [q, setQ] = useState('');
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [expanded, setExpanded] = useState<number | null>(null);
@@ -518,9 +778,7 @@ function Applicants({ form }: { form: SignupForm }) {
   const load = useCallback(
     async (silent = false) => {
       try {
-        const res = await api<{ applications: Application[]; notApplied: NotApplied[] }>(
-          `/api/admin/signup-forms/${form.id}/applications`
-        );
+        const res = await api<{ applications: AdminApplication[]; notApplied: NotApplied[] }>(`/api/admin/signup-forms/${form.id}/applications`);
         setApps(res.applications);
         setNotApplied(res.notApplied || []);
       } catch (e: any) {
@@ -533,25 +791,33 @@ function Applicants({ form }: { form: SignupForm }) {
 
   useEffect(() => {
     void load();
-    // อัปเดตสด: ดึงใหม่ทุก 15 วินาทีขณะเปิดหน้าอยู่
-    const id = window.setInterval(() => document.visibilityState === 'visible' && void load(true), 15_000);
-    return () => window.clearInterval(id);
   }, [load]);
+  // อัปเดตสด: มีผู้สมัครใหม่ / แก้ไข / เช็กอิน → ดึงรายการใหม่ทันที (แทน poll ทุก 15 วินาที)
+  useRealtimeSignal([`signup-form-${form.id}`], () => void load(true));
 
   const counts = useMemo(() => {
-    const c: Record<string, number> = { submitted: 0, approved: 0, rejected: 0, cancelled: 0 };
-    apps?.forEach((a) => (c[a.status] = (c[a.status] || 0) + 1));
+    const c = { submitted: 0, approved: 0, rejected: 0, cancelled: 0, attending: 0, declined: 0, checkedIn: 0 };
+    apps?.forEach((a) => {
+      c[a.status]++;
+      if (a.status !== 'cancelled') {
+        if (a.attending) c.attending++;
+        else c.declined++;
+        if (a.checkedInAt) c.checkedIn++;
+      }
+    });
     return c;
   }, [apps]);
 
   const s = q.trim().toLowerCase();
   const list = useMemo(() => {
     if (!apps) return [];
-    return apps.filter(
-      (a) =>
-        (filter === 'all' ? a.status !== 'cancelled' : a.status === filter) &&
-        (!s || `${a.studentId} ${a.firstName} ${a.lastName} ${a.email}`.toLowerCase().includes(s))
-    );
+    const match = (a: AdminApplication) => {
+      if (filter === 'all') return a.status !== 'cancelled';
+      if (filter === 'attending') return a.status !== 'cancelled' && a.attending;
+      if (filter === 'declined') return a.status !== 'cancelled' && !a.attending;
+      return a.status === filter;
+    };
+    return apps.filter((a) => match(a) && (!s || `${a.studentId} ${a.firstName} ${a.lastName} ${a.email}`.toLowerCase().includes(s)));
   }, [apps, filter, s]);
   const notAppliedList = useMemo(
     () => notApplied.filter((r) => !s || `${r.student_id} ${r.first_name} ${r.last_name}`.toLowerCase().includes(s)),
@@ -583,15 +849,17 @@ function Applicants({ form }: { form: SignupForm }) {
       return;
     }
     downloadCsv(`ผู้สมัคร_${form.slug}.csv`, [
-      ['รหัสนักศึกษา', 'คำนำหน้า', 'ชื่อ', 'นามสกุล', 'อีเมล', 'สถานะ', 'สมัครเมื่อ', ...qs.map((x) => x.question)],
+      ['รหัสนักศึกษา', 'คำนำหน้า', 'ชื่อ', 'นามสกุล', 'อีเมล', ...(form.rsvpEnabled ? ['เข้าร่วม'] : []), 'สถานะ', 'สมัครเมื่อ', 'เช็กอิน', ...qs.map((x) => x.question)],
       ...list.map((a) => [
         a.studentId,
         a.title,
         a.firstName,
         a.lastName,
         a.email,
+        ...(form.rsvpEnabled ? [a.attending ? 'เข้าร่วม' : 'ไม่เข้าร่วม'] : []),
         APP_STATUS[a.status].label,
         formatThai(new Date(a.createdAt), { dateStyle: 'medium', timeStyle: 'short' }),
+        a.checkedInAt ? formatThai(new Date(a.checkedInAt), { dateStyle: 'short', timeStyle: 'short' }) : '',
         ...qs.map((x) => formatAnswerForDisplay(x, a.answers[x.id], a.otherAnswers[x.id])),
       ]),
     ]);
@@ -607,22 +875,31 @@ function Applicants({ form }: { form: SignupForm }) {
     );
   }
 
+  const tiles: { k: Filter; label: string; value: number; cls: string }[] = [
+    { k: 'all', label: 'สมัครแล้ว', value: apps.length - counts.cancelled, cls: 'from-blue-500 to-cyan-500' },
+    ...(form.rsvpEnabled
+      ? [
+          { k: 'attending' as const, label: 'เข้าร่วม', value: counts.attending, cls: 'from-emerald-500 to-teal-500' },
+          { k: 'declined' as const, label: 'ไม่เข้าร่วม', value: counts.declined, cls: 'from-rose-500 to-pink-500' },
+        ]
+      : [
+          { k: 'approved' as const, label: 'อนุมัติ', value: counts.approved, cls: 'from-emerald-500 to-teal-500' },
+          { k: 'submitted' as const, label: 'รอตรวจ', value: counts.submitted, cls: 'from-sky-500 to-indigo-500' },
+        ]),
+    form.eligibility === 'roster'
+      ? { k: 'not_applied', label: 'ยังไม่สมัคร', value: notApplied.length, cls: 'from-amber-500 to-orange-500' }
+      : { k: 'cancelled', label: 'ยกเลิกเอง', value: counts.cancelled, cls: 'from-slate-400 to-slate-500' },
+  ];
+
   return (
     <div className="animate-section space-y-4">
       <div className="stagger grid grid-cols-2 gap-2 sm:grid-cols-4">
-        {[
-          { k: 'all', label: 'สมัครแล้ว', value: (apps.length || 0) - counts.cancelled, cls: 'from-blue-500 to-cyan-500' },
-          { k: 'approved', label: 'อนุมัติ', value: counts.approved, cls: 'from-emerald-500 to-teal-500' },
-          { k: 'submitted', label: 'รอตรวจ', value: counts.submitted, cls: 'from-sky-500 to-indigo-500' },
-          ...(form.eligibility === 'roster'
-            ? [{ k: 'not_applied', label: 'ยังไม่สมัคร', value: notApplied.length, cls: 'from-amber-500 to-orange-500' }]
-            : [{ k: 'cancelled', label: 'ยกเลิกเอง', value: counts.cancelled, cls: 'from-slate-400 to-slate-500' }]),
-        ].map((c, i) => (
+        {tiles.map((c, i) => (
           <button
             key={c.k}
             type="button"
             style={{ '--i': i } as React.CSSProperties}
-            onClick={() => setFilter(c.k as typeof filter)}
+            onClick={() => setFilter(c.k)}
             className={cn(
               'relative overflow-hidden rounded-2xl border bg-card p-3 text-left transition-colors',
               filter === c.k ? 'border-primary ring-2 ring-primary/20' : 'border-border hover:border-primary/40'
@@ -636,6 +913,27 @@ function Applicants({ form }: { form: SignupForm }) {
           </button>
         ))}
       </div>
+
+      {(form.rsvpEnabled || counts.checkedIn > 0) && (
+        <div className="flex flex-wrap gap-2 text-xs">
+          {form.rsvpEnabled &&
+            (['approved', 'submitted'] as const).map((k) => (
+              <button
+                key={k}
+                type="button"
+                onClick={() => setFilter(k)}
+                className={cn('rounded-full px-3 py-1 font-semibold', filter === k ? 'bg-primary text-primary-foreground' : APP_STATUS[k].cls)}
+              >
+                {APP_STATUS[k].label} {counts[k]}
+              </button>
+            ))}
+          {counts.checkedIn > 0 && (
+            <span className="flex items-center gap-1 rounded-full bg-emerald-500/12 px-3 py-1 font-semibold text-emerald-700 dark:text-emerald-300">
+              <CheckCircle2 className="h-3.5 w-3.5" /> เช็กอินแล้ว {counts.checkedIn}
+            </span>
+          )}
+        </div>
+      )}
 
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
         <div className="relative flex-1">
@@ -684,9 +982,7 @@ function Applicants({ form }: { form: SignupForm }) {
                     {r.first_name} {r.last_name}
                   </span>
                   <span className="font-mono text-xs text-muted-foreground">{r.student_id}</span>
-                  <span className="hidden w-28 text-right text-[11px] text-muted-foreground sm:block">
-                    {r.linked ? 'เคยเข้าระบบ' : 'ยังไม่เคยเข้าระบบ'}
-                  </span>
+                  <span className="hidden w-28 text-right text-[11px] text-muted-foreground sm:block">{r.linked ? 'เคยเข้าระบบ' : 'ยังไม่เคยเข้าระบบ'}</span>
                 </div>
               ))}
             </div>
@@ -700,7 +996,7 @@ function Applicants({ form }: { form: SignupForm }) {
             {list.map((a) => {
               const open = expanded === a.id;
               return (
-                <div key={a.id} className={cn('text-sm', open && 'bg-primary/[0.03]')}>
+                <div key={a.id} className={cn('text-sm [contain-intrinsic-size:auto_56px] [content-visibility:auto]', open && 'bg-primary/[0.03]')}>
                   <div className="flex items-center gap-3 px-4 py-2.5">
                     <input
                       type="checkbox"
@@ -718,15 +1014,17 @@ function Applicants({ form }: { form: SignupForm }) {
                     />
                     <button type="button" onClick={() => setExpanded(open ? null : a.id)} className="flex min-w-0 flex-1 items-center gap-3 text-left">
                       <span className="min-w-0 flex-1">
-                        <span className="block truncate font-semibold">
+                        <span className="flex items-center gap-1.5 truncate font-semibold">
                           {a.title ?? ''}
                           {a.firstName} {a.lastName}
+                          {a.checkedInAt && <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-500" aria-label="เช็กอินแล้ว" />}
                         </span>
                         <span className="block truncate font-mono text-xs text-muted-foreground">{a.studentId || a.email}</span>
                       </span>
-                      <span className={cn('shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-bold', APP_STATUS[a.status].cls)}>
-                        {APP_STATUS[a.status].label}
-                      </span>
+                      {form.rsvpEnabled && !a.attending && a.status !== 'cancelled' && (
+                        <span className="shrink-0 rounded-full bg-rose-500/12 px-2 py-0.5 text-[11px] font-bold text-rose-700 dark:text-rose-300">ไม่เข้าร่วม</span>
+                      )}
+                      <span className={cn('shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-bold', APP_STATUS[a.status].cls)}>{APP_STATUS[a.status].label}</span>
                       <span className="hidden w-32 shrink-0 text-right text-[11px] text-muted-foreground sm:block">
                         {formatThai(new Date(a.createdAt), { dateStyle: 'short', timeStyle: 'short' })}
                       </span>

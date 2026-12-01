@@ -78,9 +78,22 @@ export async function GET(req: NextRequest) {
       });
     }
 
-    const issued = makeDynamicQrClaim(secret, activityCode, dt);
     const reason = hmacOk ? 'hmac' : legacyOk ? 'legacy' : 'claim';
 
+    // ออกสิทธิ์ใหม่เฉพาะตอนสแกน QR ที่ยังไม่หมดอายุจริง ๆ
+    // ถ้าผ่านด้วยสิทธิ์เดิม (claim) ให้คืนอันเดิม ไม่ต่ออายุ — เดิมต่ออายุได้เรื่อย ๆ
+    // ทำให้ถ่ายรูป QR ครั้งเดียวแล้วเช็กอินจากที่ไหนก็ได้ไม่มีวันหมดอายุ
+    if (reason === 'claim') {
+      const expSec = Number(claimIn.split('.')[0]);
+      return NextResponse.json({
+        valid: true,
+        reason,
+        claim: claimIn,
+        claimExpiresAt: Number.isFinite(expSec) ? expSec * 1000 : null,
+      });
+    }
+
+    const issued = makeDynamicQrClaim(secret, activityCode, dt);
     return NextResponse.json({
       valid: true,
       reason,
@@ -88,9 +101,7 @@ export async function GET(req: NextRequest) {
       claimExpiresAt: issued.expiresAt,
     });
   } catch (e: any) {
-    return NextResponse.json(
-      { valid: false, reason: 'error', error: e?.message || 'failed' },
-      { status: 500 }
-    );
+    console.error('[api/dynamic-qr/validate]', e);
+    return NextResponse.json({ valid: false, reason: 'error' }, { status: 500 });
   }
 }

@@ -79,3 +79,60 @@ create index if not exists signup_applications_form_idx on signup_applications (
 create index if not exists signup_applications_student_idx on signup_applications (form_id, student_id);
 
 insert into schema_migrations (version) values ('2026-12-01_signup_forms') on conflict do nothing;
+
+-- ═══════════════════════════════════════════════════════════════════
+-- ตั้งค่าฟอร์มแบบละเอียด + ตอบรับเข้าร่วม (RSVP) + จับคู่สายรหัส/คำใบ้ + บัตรเข้างาน
+-- ═══════════════════════════════════════════════════════════════════
+alter table signup_forms drop constraint if exists signup_forms_eligibility_check;
+alter table signup_forms add constraint signup_forms_eligibility_check
+  check (eligibility in ('roster', 'prefix', 'psu', 'anyone'));
+
+-- prefix = รหัสนักศึกษาขึ้นต้นด้วย (เช่น 68) ไม่ต้องมีรายชื่อ
+alter table signup_forms add column if not exists id_prefixes       text[] not null default '{}';
+-- งานเดียวกันใช้ event_key เดียวกัน (เช่น ฟอร์มน้อง + ฟอร์มพี่ของงานรับน้อง) → ใช้จับคู่และออกบัตร
+alter table signup_forms add column if not exists event_key         text;
+alter table signup_forms add column if not exists role              text not null default 'participant';
+alter table signup_forms drop constraint if exists signup_forms_role_check;
+alter table signup_forms add constraint signup_forms_role_check check (role in ('participant', 'junior', 'senior'));
+-- ถามว่าจะเข้าร่วมหรือไม่ (ผู้ที่ไม่เข้าร่วมไม่ต้องตอบคำถามอื่น และไม่นับจำนวนรับ)
+alter table signup_forms add column if not exists rsvp_enabled      boolean not null default false;
+alter table signup_forms add column if not exists rsvp_question     text;
+alter table signup_forms add column if not exists auto_approve      boolean not null default false;
+alter table signup_forms add column if not exists show_count        boolean not null default true;
+alter table signup_forms add column if not exists edit_until        timestamptz;
+alter table signup_forms add column if not exists confirm_message   text;
+alter table signup_forms add column if not exists accent            text not null default 'blue';
+alter table signup_forms add column if not exists contact_info      text;
+-- คำถามที่ใช้เป็น "คำใบ้" ให้น้องรหัส (เฉพาะฟอร์มรุ่นพี่)
+alter table signup_forms add column if not exists clue_question_ids text[] not null default '{}';
+-- ลิงก์ข้อมูลสดสำหรับ Google Sheets (=IMPORTDATA) — สุ่มใหม่/ปิดได้
+alter table signup_forms add column if not exists export_token      text unique;
+create index if not exists signup_forms_event_idx on signup_forms (event_key);
+
+alter table signup_applications add column if not exists attending     boolean not null default true;
+alter table signup_applications add column if not exists checked_in_at timestamptz;
+
+-- ผลจับคู่ พี่รหัส ↔ น้องรหัส (หนึ่งน้องต่อหนึ่งพี่ / พี่หนึ่งคนอาจมีหลายน้อง)
+create table if not exists event_matches (
+  id              bigserial primary key,
+  event_key       text not null,
+  junior_app_id   bigint not null references signup_applications (id) on delete cascade,
+  senior_app_id   bigint not null references signup_applications (id) on delete cascade,
+  strategy        text not null,
+  batch_id        text not null,
+  published       boolean not null default false,
+  reveal_name_at  timestamptz,
+  created_at      timestamptz not null default now(),
+  unique (event_key, junior_app_id)
+);
+create index if not exists event_matches_senior_idx on event_matches (event_key, senior_app_id);
+
+-- ดีไซน์บัตรเข้างานต่อหนึ่งงาน
+create table if not exists event_card_designs (
+  event_key   text primary key,
+  design      jsonb not null default '{}'::jsonb,
+  enabled     boolean not null default false,
+  updated_at  timestamptz not null default now()
+);
+
+insert into schema_migrations (version) values ('2026-12-02_event_rsvp_match_cards') on conflict do nothing;

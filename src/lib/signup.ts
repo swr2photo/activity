@@ -1,8 +1,8 @@
 /**
- * ระบบสมัครเข้าร่วมงาน (เช่น รับน้องปี 1) — ตรรกะฝั่งเซิร์ฟเวอร์ (Neon)
+ * ระบบสมัครเข้าร่วมงาน (เช่น รับน้องปี 1 / รุ่นพี่ 68) — ตรรกะฝั่งเซิร์ฟเวอร์ (Neon)
  *
- * - แอดมินสร้างฟอร์ม + คำถามเพิ่มเติม (ใช้โครงสร้างเดียวกับแบบประเมิน)
- * - ผู้สมัครเข้าสู่ระบบแล้วกรอก — ตรวจสิทธิ์ (รายชื่อ/บัญชี PSU/ทุกคน), ช่วงเวลา, จำนวนรับ, และความถูกต้องของคำตอบ
+ * - แอดมินสร้างฟอร์ม + คำถามเพิ่มเติม (ใช้โครงสร้างเดียวกับแบบประเมิน) + ตั้งค่าละเอียด
+ * - ผู้สมัครเข้าสู่ระบบแล้วกรอก — ตรวจสิทธิ์, ช่วงเวลา, จำนวนรับ, การตอบรับเข้าร่วม (RSVP) และความถูกต้องของคำตอบ
  */
 import 'server-only';
 import { getSql } from '@/lib/db';
@@ -14,9 +14,13 @@ import {
   type SurveySection,
 } from '@/lib/surveyModel';
 
-export type Eligibility = 'roster' | 'psu' | 'anyone';
+export type Eligibility = 'roster' | 'prefix' | 'psu' | 'anyone';
+export type FormRole = 'participant' | 'junior' | 'senior';
 export type SignupStatus = 'open' | 'upcoming' | 'closed' | 'full';
 export type ApplicationStatus = 'submitted' | 'approved' | 'rejected' | 'cancelled';
+
+export const ACCENTS = ['blue', 'teal', 'violet', 'rose', 'amber', 'emerald'] as const;
+export type Accent = (typeof ACCENTS)[number];
 
 export type SignupFormContent = { sections?: SurveySection[]; questions: SurveyQuestion[] };
 
@@ -30,8 +34,21 @@ export type SignupForm = {
   closesAt: string | null;
   eligibility: Eligibility;
   cohort: number | null;
+  idPrefixes: string[];
   capacity: number | null;
   allowEdit: boolean;
+  editUntil: string | null;
+  eventKey: string | null;
+  role: FormRole;
+  rsvpEnabled: boolean;
+  rsvpQuestion: string | null;
+  autoApprove: boolean;
+  showCount: boolean;
+  confirmMessage: string | null;
+  accent: Accent;
+  contactInfo: string | null;
+  clueQuestionIds: string[];
+  exportToken: string | null;
   form: SignupFormContent;
   createdAt: string;
   updatedAt: string;
@@ -48,7 +65,9 @@ export type SignupApplication = {
   answers: Record<string, SurveyAnswerValue>;
   otherAnswers: Record<string, string>;
   status: ApplicationStatus;
+  attending: boolean;
   adminNote: string | null;
+  checkedInAt: string | null;
   createdAt: string;
   updatedAt: string;
 };
@@ -65,8 +84,21 @@ export const mapForm = (r: any): SignupForm => ({
   closesAt: iso(r.closes_at),
   eligibility: r.eligibility,
   cohort: r.cohort,
+  idPrefixes: r.id_prefixes ?? [],
   capacity: r.capacity,
   allowEdit: r.allow_edit,
+  editUntil: iso(r.edit_until),
+  eventKey: r.event_key ?? null,
+  role: r.role ?? 'participant',
+  rsvpEnabled: Boolean(r.rsvp_enabled),
+  rsvpQuestion: r.rsvp_question ?? null,
+  autoApprove: Boolean(r.auto_approve),
+  showCount: r.show_count !== false,
+  confirmMessage: r.confirm_message ?? null,
+  accent: (ACCENTS as readonly string[]).includes(r.accent) ? r.accent : 'blue',
+  contactInfo: r.contact_info ?? null,
+  clueQuestionIds: r.clue_question_ids ?? [],
+  exportToken: r.export_token ?? null,
   form: normalizeFormContent(r.form),
   createdAt: iso(r.created_at)!,
   updatedAt: iso(r.updated_at)!,
@@ -83,9 +115,34 @@ export const mapApplication = (r: any): SignupApplication => ({
   answers: r.answers || {},
   otherAnswers: r.other_answers || {},
   status: r.status,
+  attending: r.attending !== false,
   adminNote: r.admin_note,
+  checkedInAt: iso(r.checked_in_at),
   createdAt: iso(r.created_at)!,
   updatedAt: iso(r.updated_at)!,
+});
+
+/** ข้อมูลฟอร์มที่เปิดเผยต่อผู้สมัคร (ไม่ส่ง exportToken / ข้อมูลภายใน) */
+export const publicForm = (f: SignupForm) => ({
+  slug: f.slug,
+  title: f.title,
+  description: f.description,
+  opensAt: f.opensAt,
+  closesAt: f.closesAt,
+  eligibility: f.eligibility,
+  cohort: f.cohort,
+  idPrefixes: f.idPrefixes,
+  capacity: f.capacity,
+  allowEdit: f.allowEdit,
+  editUntil: f.editUntil,
+  role: f.role,
+  rsvpEnabled: f.rsvpEnabled,
+  rsvpQuestion: f.rsvpQuestion,
+  showCount: f.showCount,
+  confirmMessage: f.confirmMessage,
+  accent: f.accent,
+  contactInfo: f.contactInfo,
+  form: f.form,
 });
 
 /** ทำความสะอาดโครงสร้างคำถามที่แอดมินส่งมา (กันข้อมูลแปลก/ใหญ่เกิน) */
@@ -106,13 +163,20 @@ export function normalizeFormContent(raw: unknown): SignupFormContent {
   };
 }
 
-/** สถานะการรับสมัคร ณ ตอนนี้ */
-export function computeStatus(form: SignupForm, activeCount: number, now = Date.now()): SignupStatus {
+/** สถานะการรับสมัคร ณ ตอนนี้ (นับเฉพาะผู้ที่เข้าร่วม) */
+export function computeStatus(form: SignupForm, attendingCount: number, now = Date.now()): SignupStatus {
   if (!form.isOpen) return 'closed';
   if (form.opensAt && now < Date.parse(form.opensAt)) return 'upcoming';
   if (form.closesAt && now > Date.parse(form.closesAt)) return 'closed';
-  if (form.capacity && activeCount >= form.capacity) return 'full';
+  if (form.capacity && attendingCount >= form.capacity) return 'full';
   return 'open';
+}
+
+/** แก้ไขคำตอบได้ไหม (ตามตั้งค่า allow_edit + edit_until + สถานะฟอร์ม) */
+export function canEditNow(form: SignupForm, status: SignupStatus, now = Date.now()): boolean {
+  if (!form.allowEdit) return false;
+  if (form.editUntil) return now <= Date.parse(form.editUntil);
+  return status === 'open' || status === 'full';
 }
 
 export async function getFormBySlug(slug: string): Promise<SignupForm | null> {
@@ -120,11 +184,14 @@ export async function getFormBySlug(slug: string): Promise<SignupForm | null> {
   return rows[0] ? mapForm(rows[0]) : null;
 }
 
-export async function countActive(formId: string): Promise<number> {
+/** จำนวนผู้สมัครที่ยังไม่ยกเลิก แยก เข้าร่วม / ไม่เข้าร่วม */
+export async function countActive(formId: string): Promise<{ attending: number; declined: number }> {
   const [r] = await getSql()`
-    select count(*)::int as n from signup_applications where form_id = ${formId} and status <> 'cancelled'
+    select count(*) filter (where attending)::int as attending,
+           count(*) filter (where not attending)::int as declined
+    from signup_applications where form_id = ${formId} and status <> 'cancelled'
   `;
-  return r?.n ?? 0;
+  return { attending: r?.attending ?? 0, declined: r?.declined ?? 0 };
 }
 
 export type RosterPerson = { studentId: string; title: string | null; firstName: string; lastName: string; cohort: number | null };
@@ -160,6 +227,16 @@ export async function checkEligibility(
       ? { eligible: true, studentId, roster }
       : { eligible: false, reason: 'ฟอร์มนี้รับเฉพาะบัญชีมหาวิทยาลัย (@psu.ac.th)', studentId, roster };
   }
+  if (form.eligibility === 'prefix') {
+    const prefixes = form.idPrefixes.length ? form.idPrefixes : form.cohort ? [String(form.cohort)] : [];
+    if (!studentId) {
+      return { eligible: false, reason: 'กรุณาเข้าสู่ระบบด้วยบัญชี PSU (@psu.ac.th) ของนักศึกษา', studentId, roster };
+    }
+    if (prefixes.length && !prefixes.some((p) => studentId.startsWith(p))) {
+      return { eligible: false, reason: `ฟอร์มนี้รับเฉพาะนักศึกษารหัส ${prefixes.join(', ')}`, studentId, roster };
+    }
+    return { eligible: true, studentId, roster };
+  }
   // roster
   if (!roster) {
     return {
@@ -179,11 +256,15 @@ export async function checkEligibility(
 
 const MAX_TEXT = 2000;
 
-/** ตรวจและทำความสะอาดคำตอบตามคำถามที่แอดมินตั้งไว้ — คืน error ข้อแรกที่พบ */
+/**
+ * ตรวจและทำความสะอาดคำตอบตามคำถามที่แอดมินตั้งไว้ — คืน error ข้อแรกที่พบ
+ * attending = false (ตอบว่าไม่เข้าร่วม) → ไม่บังคับตอบคำถามอื่น
+ */
 export function validateAnswers(
   form: SignupForm,
   rawAnswers: unknown,
-  rawOther: unknown
+  rawOther: unknown,
+  attending = true
 ): { ok: true; answers: Record<string, SurveyAnswerValue>; other: Record<string, string> } | { ok: false; error: string; questionId?: string } {
   const answersIn = (rawAnswers && typeof rawAnswers === 'object' ? rawAnswers : {}) as Record<string, unknown>;
   const otherIn = (rawOther && typeof rawOther === 'object' ? rawOther : {}) as Record<string, unknown>;
@@ -197,7 +278,6 @@ export function validateAnswers(
     else if (v !== undefined && v !== null && String(v).trim() !== '') value = String(v).slice(0, MAX_TEXT);
     const o = otherIn[q.id] !== undefined ? String(otherIn[q.id]).slice(0, MAX_TEXT) : undefined;
 
-    // ตัวเลือกต้องอยู่ในรายการที่แอดมินกำหนด (หรือ other/none)
     const canonical = normalizeQuestionType(q.type);
     if (value !== undefined && ['single_select', 'dropdown', 'multiple_select'].includes(canonical) && q.options?.length) {
       const allowed = new Set([...q.options, 'other', 'none']);
@@ -205,7 +285,7 @@ export function validateAnswers(
       if (list.some((x) => !allowed.has(x))) return { ok: false, error: `ตัวเลือกของ "${q.question}" ไม่ถูกต้อง`, questionId: q.id };
     }
 
-    const err = validateSurveyQuestion(q, value, o);
+    const err = validateSurveyQuestion(attending ? q : { ...q, required: false }, value, o);
     if (err) return { ok: false, error: err, questionId: q.id };
     if (value !== undefined) answers[q.id] = value;
     if (o) other[q.id] = o;
@@ -222,3 +302,14 @@ export function cleanProfile(raw: unknown): { title: string | null; firstName: s
   if (!firstName || !lastName) return null;
   return { title, firstName, lastName };
 }
+
+export const slugifyEventKey = (s: unknown): string | null => {
+  const v = String(s ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9-]/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '')
+    .slice(0, 40);
+  return v.length >= 3 ? v : null;
+};

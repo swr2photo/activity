@@ -34,17 +34,33 @@ export async function verifyUserToken(req: NextRequest) {
     throw new ApiAuthError('Token is missing', 401);
   }
 
+  let decodedToken: Awaited<ReturnType<ReturnType<typeof getAdminAuth>['verifyIdToken']>>;
   try {
-    const auth = getAdminAuth();
-    const decodedToken = await auth.verifyIdToken(token);
-    return {
-      uid: decodedToken.uid,
-      email: decodedToken.email,
-      decodedToken,
-    };
-  } catch (err: any) {
-    throw new ApiAuthError(`Authentication failed: ${err?.message || 'Invalid token'}`, 401);
+    decodedToken = await getAdminAuth().verifyIdToken(token);
+  } catch {
+    // ไม่ส่งรายละเอียดจาก Firebase กลับไป (บอกโครงสร้าง token/โปรเจกต์โดยไม่จำเป็น)
+    throw new ApiAuthError('Authentication failed: invalid or expired token', 401);
   }
+  return {
+    uid: decodedToken.uid,
+    email: trustedEmail(decodedToken),
+    decodedToken,
+  };
+}
+
+/**
+ * อีเมลที่เชื่อถือได้เท่านั้น — ใช้ตัดสินสิทธิ์ (บัญชี @psu.ac.th, รหัสนักศึกษา, คำเชิญแอดมิน)
+ * - Google: ต้อง email_verified
+ * - Microsoft: Firebase ไม่ตั้ง email_verified ให้ แต่ล็อกอินผ่าน tenant ของ PSU (ดู signInWithMicrosoft)
+ * - วิธีอื่น (อีเมล/รหัสผ่าน ฯลฯ ถ้าเผลอเปิดไว้ใน Firebase Console) ต้องยืนยันอีเมลก่อน
+ *   ไม่อย่างนั้นใครก็สมัครด้วยอีเมล @psu.ac.th ของคนอื่นแล้วสวมรอยได้
+ */
+function trustedEmail(t: { email?: string; email_verified?: boolean; firebase?: { sign_in_provider?: string } }) {
+  const email = typeof t.email === 'string' ? t.email.trim().toLowerCase() : '';
+  if (!email) return undefined;
+  if (t.email_verified === true) return email;
+  if (t.firebase?.sign_in_provider === 'microsoft.com') return email;
+  return undefined;
 }
 
 export async function verifyAdminToken(

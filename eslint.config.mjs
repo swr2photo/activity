@@ -1,4 +1,3 @@
-import { dirname } from "path";
 // eslint.config.mjs
 import js from '@eslint/js';
 import tseslint from 'typescript-eslint';
@@ -8,7 +7,8 @@ import globals from 'globals';
 export default [
   // ignore บางโฟลเดอร์ตอน lint
   {
-    ignores: ['.next/**', 'node_modules/**', 'dist/**', 'out/**'],
+    // functions/ มี eslint config ของตัวเอง (CommonJS)
+    ignores: ['.next/**', 'node_modules/**', 'dist/**', 'out/**', 'functions/**', 'next-env.d.ts'],
   },
 
   // กติกาพื้นฐาน JS + TS
@@ -24,9 +24,6 @@ export default [
       globals: {
         ...globals.browser,
         ...globals.node,
-      },
-      parserOptions: {
-        projectService: true, // ให้ TS ตรวจ type จาก tsconfig
       },
     },
     rules: {
