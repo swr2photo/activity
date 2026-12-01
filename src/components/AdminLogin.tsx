@@ -47,6 +47,8 @@ const AdminLogin: React.FC<Props> = ({ onLoginSuccess }) => {
     if (code.includes('popup-closed-by-user')) return 'คุณปิดหน้าต่างล็อกอินก่อนเสร็จสิ้น';
     if (code.includes('cancelled-popup-request')) return 'มีหน้าต่างล็อกอินกำลังทำงานอยู่';
     if (code.includes('network-request-failed')) return 'เครือข่ายมีปัญหา กรุณาลองใหม่';
+    if (code.includes('account-exists-with-different-credential'))
+      return 'อีเมลนี้ผูกกับ PSU Microsoft อยู่ — ที่หน้าหลักให้กด “เข้าสู่ระบบด้วย Google” แล้วกด “เข้าสู่ระบบด้วย PSU Microsoft” ตามที่ระบบแนะนำ ระบบจะเชื่อม Google ให้ จากนั้นกลับมาเข้าหน้าแอดมินได้';
     return message || 'ไม่สามารถเข้าสู่ระบบได้';
   };
 

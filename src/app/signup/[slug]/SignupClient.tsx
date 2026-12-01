@@ -32,7 +32,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
-import { useAuth } from '@/lib/firebaseAuth';
+import { notifyAuthError, useAuth } from '@/lib/firebaseAuth';
 import { auth } from '@/lib/firebase';
 import { cn } from '@/lib/utils';
 import { formatThai } from '@/lib/datetime';
@@ -450,12 +450,12 @@ export default function SignupClient({ slug }: { slug: string }) {
                       : 'ใช้บัญชี PSU (@psu.ac.th) ของนักศึกษา — ระบบจะดึงชื่อและรหัสให้อัตโนมัติ'}
                   </p>
                   <div className="mt-5 flex flex-col justify-center gap-2 sm:flex-row">
-                    <Button onClick={() => void login()} className="motion-trigger shine">
+                    <Button onClick={() => login().catch(notifyAuthError)} className="motion-trigger shine">
                       <LogIn className="mi mi-nudge h-4 w-4" />
                       เข้าสู่ระบบด้วย PSU Microsoft
                     </Button>
                     {form.eligibility === 'anyone' && (
-                      <Button variant="outline" onClick={() => void loginWithGoogle()}>
+                      <Button variant="outline" onClick={() => loginWithGoogle().catch(notifyAuthError)}>
                         เข้าสู่ระบบด้วย Google
                       </Button>
                     )}

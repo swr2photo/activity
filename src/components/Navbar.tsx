@@ -38,7 +38,7 @@ import {
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { Spinner } from '@/components/ui/spinner';
 import { useAdminAuth } from '../hooks/useAdminAuth';
-import { useAuth, updateUserProfile, isProfileComplete } from '../lib/firebaseAuth';
+import { useAuth, updateUserProfile, isProfileComplete, notifyAuthError } from '../lib/firebaseAuth';
 import ThemeToggle from './common/ThemeToggle';
 import { pageColors } from '@/lib/uiTheme';
 import { cn } from '@/lib/utils';
@@ -168,6 +168,8 @@ const Navbar: React.FC = () => {
     try {
       setLoginOpen(false);
       await userLogin();
+    } catch (err) {
+      notifyAuthError(err);
     } finally {
       setLoginBusy(false);
       setLoginProvider(null);
@@ -180,11 +182,8 @@ const Navbar: React.FC = () => {
     try {
       setLoginOpen(false);
       await loginWithGoogle();
-    } catch (err: any) {
-      const msg = String(err?.message || '');
-      if (err?.code !== 'auth/redirect-pending' && msg) {
-        console.error('Google login failed:', err);
-      }
+    } catch (err) {
+      notifyAuthError(err);
     } finally {
       setLoginBusy(false);
       setLoginProvider(null);

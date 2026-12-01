@@ -11,7 +11,7 @@ import { HistoryIcon } from '@/components/icons/history';
 import { cn } from '@/lib/utils';
 import { collection, query, where, getDocs, doc, getDoc } from 'firebase/firestore';
 import { db, auth } from '../../lib/firebase';
-import { useAuth } from '../../lib/firebaseAuth';
+import { notifyAuthError, useAuth } from '../../lib/firebaseAuth';
 import { getSurveyWindowStatus, surveyStatusLabelTh } from '../../lib/surveyWindow';
 import Navbar from '@/components/Navbar';
 import Footer from '@/components/Footer';
@@ -485,7 +485,7 @@ const MyHistoryPage: React.FC = () => {
             <Button
               size="lg"
               className="shine w-full rounded-[14px] bg-brand-gradient py-3 font-bold text-white shadow-[0_10px_24px_-10px_rgba(10,107,207,0.7)] hover:bg-transparent"
-              onClick={userLogin}
+              onClick={() => userLogin().catch(notifyAuthError)}
             >
               <HistoryIcon.Login />
               เข้าสู่ระบบด้วย PSU Microsoft
@@ -494,7 +494,7 @@ const MyHistoryPage: React.FC = () => {
               size="lg"
               variant="outline"
               className="w-full rounded-[14px] border-[var(--page-border)] py-3 font-bold"
-              onClick={loginWithGoogle}
+              onClick={() => loginWithGoogle().catch(notifyAuthError)}
             >
               เข้าสู่ระบบด้วย Google (บุคคลภายนอก)
             </Button>

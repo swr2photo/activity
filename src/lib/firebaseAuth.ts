@@ -15,6 +15,9 @@ import {
   signOut as firebaseSignOut,
   onAuthStateChanged,
   getAdditionalUserInfo,
+  linkWithCredential,
+  type AuthCredential,
+  type AuthError,
 } from 'firebase/auth';
 import React from 'react';
 import {
@@ -29,6 +32,7 @@ import {
 } from 'firebase/firestore';
 import type { DocumentData } from 'firebase/firestore';
 import { auth, db } from './firebase';
+import { notify } from './notify';
 import { SessionManager } from './sessionManager';
 import { validateThaiName, validateNameTitle } from '../utils/validation';
 import {
@@ -74,6 +78,54 @@ async function signInWithPopupOrRedirect(provider: AuthProvider): Promise<UserCr
     if (!shouldFallbackToRedirect(err)) throw err;
     await signInWithRedirect(auth, provider);
     throw new AuthRedirectPendingError();
+  }
+}
+
+const PROVIDER_LABEL: Record<'microsoft' | 'google', string> = { microsoft: 'PSU Microsoft', google: 'Google' };
+
+/**
+ * อีเมลเดียวกันเคยเข้าสู่ระบบด้วยอีกวิธีแล้ว (Firebase: one account per email)
+ * เก็บ credential ของวิธีที่เพิ่งลองไว้ — เมื่อผู้ใช้เข้าสู่ระบบด้วยวิธีเดิมสำเร็จ จะผูกให้อัตโนมัติ (ครั้งหน้าใช้ได้ทั้งสองวิธี)
+ */
+export class AccountExistsError extends Error {
+  readonly code = 'auth/account-exists-with-different-credential';
+  readonly email: string | null;
+  readonly existingProvider: 'microsoft' | 'google';
+  readonly attemptedProvider: 'microsoft' | 'google';
+  constructor(email: string | null, attemptedProvider: 'microsoft' | 'google') {
+    const existing = attemptedProvider === 'google' ? 'microsoft' : 'google';
+    super(`account exists with ${existing}`);
+    this.name = 'AccountExistsError';
+    this.email = email;
+    this.existingProvider = existing;
+    this.attemptedProvider = attemptedProvider;
+  }
+}
+
+let pendingLink: { email: string; credential: AuthCredential } | null = null;
+
+async function signInRememberingConflicts(provider: AuthProvider, kind: 'microsoft' | 'google'): Promise<UserCredential> {
+  try {
+    return await signInWithPopupOrRedirect(provider);
+  } catch (err) {
+    const e = err as AuthError;
+    if (e?.code !== 'auth/account-exists-with-different-credential') throw err;
+    const credential = kind === 'google' ? GoogleAuthProvider.credentialFromError(e) : OAuthProvider.credentialFromError(e);
+    const email = typeof e.customData?.email === 'string' ? e.customData.email : null;
+    pendingLink = credential && email ? { email: email.toLowerCase(), credential } : null;
+    throw new AccountExistsError(email, kind);
+  }
+}
+
+/** ผูกวิธีเข้าสู่ระบบที่ค้างไว้ (ถ้าอีเมลตรงกัน) — ล้มเหลวก็ไม่กระทบการเข้าสู่ระบบ */
+async function linkPendingCredential(user: User): Promise<void> {
+  const p = pendingLink;
+  if (!p || (user.email || '').toLowerCase() !== p.email) return;
+  pendingLink = null;
+  try {
+    await linkWithCredential(user, p.credential);
+  } catch (e) {
+    console.warn('[auth] link pending credential skipped:', (e as AuthError)?.code || e);
   }
 }
 
@@ -338,6 +390,11 @@ export const mapAuthError = (err: any): string => {
   if (err instanceof AuthRedirectPendingError || err?.code === 'auth/redirect-pending') {
     return '';
   }
+  if (err instanceof AccountExistsError) {
+    const existing = PROVIDER_LABEL[err.existingProvider];
+    const attempted = PROVIDER_LABEL[err.attemptedProvider];
+    return `${err.email ? `อีเมล ${err.email}` : 'อีเมลนี้'} เคยเข้าสู่ระบบด้วย ${existing} — กรุณากด “เข้าสู่ระบบด้วย ${existing}” ครั้งนี้ แล้วระบบจะเชื่อม ${attempted} ให้ใช้ได้ทั้งสองแบบ`;
+  }
   const code = String(err?.code || '');
   const rawMsg = String(err?.message || '');
 
@@ -550,12 +607,13 @@ export const signInWithMicrosoft = async (): Promise<{
     prompt: 'select_account',
   });
 
-  const result = await signInWithPopupOrRedirect(provider);
+  const result = await signInRememberingConflicts(provider, 'microsoft');
   try {
     getAdditionalUserInfo(result);
   } catch {
     /* noop */
   }
+  await linkPendingCredential(result.user);
 
   const userData = await upsertUserAfterSignIn(result.user, 'microsoft', {
     requireUniversityEmail: true,
@@ -585,12 +643,13 @@ export const signInWithGoogle = async (): Promise<{
   provider.addScope('profile');
   provider.setCustomParameters({ prompt: 'select_account' });
 
-  const result = await signInWithPopupOrRedirect(provider);
+  const result = await signInRememberingConflicts(provider, 'google');
   try {
     getAdditionalUserInfo(result);
   } catch {
     /* noop */
   }
+  await linkPendingCredential(result.user);
 
   const userData = await upsertUserAfterSignIn(result.user, 'google', {
     requireUniversityEmail: false,
@@ -617,8 +676,22 @@ export const consumeAuthRedirectResult = async (): Promise<{
   if (!redirectResultPromise) {
     redirectResultPromise = (async () => {
       await setPersistence(auth, browserLocalPersistence);
-      const result = await getRedirectResult(auth);
+      let result: UserCredential | null;
+      try {
+        result = await getRedirectResult(auth);
+      } catch (err) {
+        const e = err as AuthError;
+        if (e?.code !== 'auth/account-exists-with-different-credential') throw err;
+        const pid = (e.customData as { _tokenResponse?: { providerId?: string } } | undefined)?._tokenResponse?.providerId;
+        const kind = pid === 'google.com' ? 'google' : pid === 'microsoft.com' ? 'microsoft' : null;
+        if (!kind) throw err;
+        const credential = kind === 'google' ? GoogleAuthProvider.credentialFromError(e) : OAuthProvider.credentialFromError(e);
+        const email = typeof e.customData?.email === 'string' ? e.customData.email : null;
+        pendingLink = credential && email ? { email: email.toLowerCase(), credential } : null;
+        throw new AccountExistsError(email, kind);
+      }
       if (!result?.user) return null;
+      await linkPendingCredential(result.user);
 
       try {
         getAdditionalUserInfo(result);
@@ -641,6 +714,25 @@ export const consumeAuthRedirectResult = async (): Promise<{
   }
   return redirectResultPromise;
 };
+
+/**
+ * แสดงข้อผิดพลาดการเข้าสู่ระบบในแถบแจ้งเตือน — ใช้กับปุ่มเข้าสู่ระบบที่ไม่มีที่แสดงข้อความเอง
+ * (กันกรณี error หลุดเป็น "Uncaught (in promise)" แล้วผู้ใช้ไม่รู้ว่าเกิดอะไรขึ้น)
+ */
+export function notifyAuthError(e: unknown): void {
+  const code = String((e as { code?: string })?.code || '');
+  if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') return;
+  const msg = mapAuthError(e) || (e as Error)?.message;
+  if (!msg) return;
+  const conflict = e instanceof AccountExistsError;
+  notify({
+    title: conflict ? 'ใช้วิธีเข้าสู่ระบบเดิมของบัญชีนี้' : 'เข้าสู่ระบบไม่สำเร็จ',
+    description: msg,
+    variant: conflict ? 'warning' : 'error',
+    duration: conflict ? 15000 : undefined,
+    dedupeKey: 'auth-error',
+  });
+}
 
 /** ออกจากระบบ */
 export const signOutUser = async (): Promise<void> => {
@@ -873,6 +965,7 @@ function ensureAuthStoreStarted() {
       } catch (e: any) {
         const msg = mapAuthError(e) || e?.message;
         if (msg) patchAuthState((prev) => ({ ...prev, loading: false, error: msg }));
+        notifyAuthError(e);
       }
     })();
   }
