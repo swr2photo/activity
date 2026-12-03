@@ -23,6 +23,9 @@ export type OpenSignupForm = {
   idPrefixes: string[];
   /** รูปหัวฟอร์ม (null = ใช้กราฟิกตามโทนสี) */
   coverUrl: string | null;
+  eventStartsAt: string | null;
+  eventEndsAt: string | null;
+  eventLocation: string | null;
 };
 export type UpcomingSignupForm = { slug: string; title: string; opensAt: string | null; role: OpenSignupForm['role'] };
 

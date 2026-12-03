@@ -168,3 +168,13 @@ create table if not exists signup_form_covers (
 );
 
 insert into schema_migrations (version) values ('2026-12-03_signup_form_covers') on conflict do nothing;
+
+-- รายละเอียดงานแบบมีโครงสร้าง (วันเวลา / สถานที่ / การแต่งกาย / สิ่งที่ต้องเตรียม) — กรอกง่ายและแสดงผลเป็นระเบียบ
+alter table signup_forms add column if not exists event_starts_at timestamptz;
+alter table signup_forms add column if not exists event_ends_at timestamptz;
+alter table signup_forms add column if not exists event_location text;
+alter table signup_forms add column if not exists event_map_url text;
+alter table signup_forms add column if not exists event_dress text;
+alter table signup_forms add column if not exists event_bring text;
+
+insert into schema_migrations (version) values ('2026-12-03_signup_event_details') on conflict do nothing;

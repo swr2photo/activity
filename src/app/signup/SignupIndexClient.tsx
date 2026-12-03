@@ -2,11 +2,12 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { ArrowRight, CalendarClock, CheckCircle2, ClipboardPenLine, Clock3, Inbox, LogIn, ShieldCheck, Users } from 'lucide-react';
+import { ArrowRight, CalendarClock, CalendarDays, CheckCircle2, ClipboardPenLine, Clock3, Inbox, LogIn, MapPin, ShieldCheck, Users } from 'lucide-react';
 import Navbar from '@/components/Navbar';
 import Footer from '@/components/Footer';
 import AnnouncementList from '@/components/event/AnnouncementList';
 import FormCover from '@/components/event/FormCover';
+import { eventWhenShort } from '@/components/event/EventDetails';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/utils';
@@ -224,7 +225,24 @@ function FormCard({ form: f, status, index }: { form: OpenSignupForm; status?: M
       </div>
 
       <h2 className="mt-2 text-base font-bold leading-snug sm:text-lg">{f.title}</h2>
-      {f.description && <p className="mt-1 line-clamp-2 text-sm text-[var(--page-text-secondary)]">{f.description}</p>}
+      {f.eventStartsAt || f.eventLocation ? (
+        <p className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm font-semibold text-[var(--page-text)]">
+          {f.eventStartsAt && (
+            <span className="inline-flex items-center gap-1.5">
+              <CalendarDays className="signup-accent-text h-4 w-4" />
+              {eventWhenShort(f.eventStartsAt, f.eventEndsAt)}
+            </span>
+          )}
+          {f.eventLocation && (
+            <span className="inline-flex min-w-0 items-center gap-1.5">
+              <MapPin className="signup-accent-text h-4 w-4 shrink-0" />
+              <span className="truncate">{f.eventLocation}</span>
+            </span>
+          )}
+        </p>
+      ) : (
+        f.description && <p className="mt-1 line-clamp-2 text-sm text-[var(--page-text-secondary)]">{f.description}</p>
+      )}
 
       <ul className="mt-3 grid gap-1.5 text-xs text-[var(--page-text-secondary)] sm:grid-cols-2 sm:text-[13px]">
         <li className="flex items-center gap-1.5">

@@ -47,6 +47,12 @@ export const toPayload = (f: SignupForm) => ({
   confirmMessage: f.confirmMessage,
   accent: f.accent,
   contactInfo: f.contactInfo,
+  eventStartsAt: f.eventStartsAt,
+  eventEndsAt: f.eventEndsAt,
+  eventLocation: f.eventLocation,
+  eventMapUrl: f.eventMapUrl,
+  eventDress: f.eventDress,
+  eventBring: f.eventBring,
   clueQuestionIds: f.clueQuestionIds,
   form: f.form,
 });

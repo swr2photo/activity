@@ -5,6 +5,7 @@ import dynamic from 'next/dynamic';
 import {
   CalendarCheck,
   CalendarClock,
+  CalendarDays,
   Check,
   CheckCircle2,
   ClipboardPenLine,
@@ -34,7 +35,8 @@ import { cn } from '@/lib/utils';
 import { formatThai } from '@/lib/datetime';
 import { enqueueSnackbar } from '@/lib/toast';
 import { formatAnswerForDisplay } from '@/lib/surveyModel';
-import { ACCENT_OPTIONS, ACCENT_PALETTE } from '@/lib/signupTheme';
+import { ACCENT_OPTIONS, ACCENT_PALETTE, accentVars } from '@/lib/signupTheme';
+import EventDetails, { hasEventDetails } from '@/components/event/EventDetails';
 import { useRealtimeSignal } from '@/lib/useRealtimeSignal';
 import type { Eligibility, FormRole } from '@/lib/signup';
 import { useConfirm } from '@/components/providers/ConfirmDialogProvider';
@@ -649,10 +651,51 @@ function FormEditor({
                     })}
                   </div>
                 </Field>
-                <Field label="รายละเอียดงาน" className="sm:col-span-2">
-                  <Textarea rows={4} value={draft.description ?? ''} onChange={(e) => set('description', e.target.value)} placeholder="วัน เวลา สถานที่ สิ่งที่ต้องเตรียม ฯลฯ" />
+              </div>
+            </Group>
+
+            <Group icon={<CalendarDays className="h-5 w-5" />} title="รายละเอียดงาน" description="กรอกเป็นช่อง ๆ — ผู้สมัครจะเห็นเป็นรายการชัดเจน พร้อมปุ่มเพิ่มลงปฏิทินและเปิดแผนที่">
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field label="เริ่มงาน">
+                  <Input
+                    type="datetime-local"
+                    value={toLocalInput(draft.eventStartsAt)}
+                    onChange={(e) => {
+                      const start = fromLocalInput(e.target.value);
+                      setDraft((d) => ({
+                        ...d,
+                        eventStartsAt: start,
+                        // ยังไม่ได้ใส่เวลาสิ้นสุด → เติมให้ 3 ชั่วโมงหลังเริ่ม (แก้ได้)
+                        eventEndsAt: d.eventEndsAt || !start ? d.eventEndsAt : new Date(Date.parse(start) + 3 * 3600_000).toISOString(),
+                      }));
+                    }}
+                  />
+                </Field>
+                <Field label="สิ้นสุด">
+                  <Input type="datetime-local" value={toLocalInput(draft.eventEndsAt)} onChange={(e) => set('eventEndsAt', fromLocalInput(e.target.value))} />
+                </Field>
+                <Field label="สถานที่">
+                  <Input value={draft.eventLocation ?? ''} maxLength={200} onChange={(e) => set('eventLocation', e.target.value)} placeholder="เช่น อาคาร BSc 4" />
+                </Field>
+                <Field label="ลิงก์แผนที่" hint="ไม่บังคับ — คัดลอกจาก Google Maps">
+                  <Input value={draft.eventMapUrl ?? ''} maxLength={500} inputMode="url" onChange={(e) => set('eventMapUrl', e.target.value)} placeholder="https://maps.app.goo.gl/…" />
+                </Field>
+                <Field label="การแต่งกาย" hint="ไม่บังคับ">
+                  <Input value={draft.eventDress ?? ''} maxLength={200} onChange={(e) => set('eventDress', e.target.value)} placeholder="เช่น เสื้อชุมนุม / ชุดนักศึกษา" />
+                </Field>
+                <Field label="สิ่งที่ต้องเตรียม" hint="ไม่บังคับ">
+                  <Input value={draft.eventBring ?? ''} maxLength={500} onChange={(e) => set('eventBring', e.target.value)} placeholder="เช่น บัตรนักศึกษา ขวดน้ำ" />
+                </Field>
+                <Field label="รายละเอียดเพิ่มเติม" hint="ไม่บังคับ — กำหนดการ ข้อควรรู้ ฯลฯ (เว้นบรรทัดเพื่อขึ้นย่อหน้าใหม่)" className="sm:col-span-2">
+                  <Textarea rows={3} value={draft.description ?? ''} onChange={(e) => set('description', e.target.value)} />
                 </Field>
               </div>
+              {hasEventDetails(draft) && (
+                <div className="mt-4 rounded-2xl border border-dashed border-border p-4" style={accentVars(draft.accent)}>
+                  <p className="mb-3 text-[11px] font-semibold text-muted-foreground">ตัวอย่างที่ผู้สมัครเห็น</p>
+                  <EventDetails data={draft} />
+                </div>
+              )}
             </Group>
 
             <Group icon={<Network className="h-5 w-5" />} title="งานและบทบาท" description="ฟอร์มน้องและพี่ที่ใช้รหัสงานเดียวกันจะจับคู่พี่-น้องรหัสและใช้บัตรเข้างานร่วมกัน">

@@ -51,6 +51,13 @@ export type SignupForm = {
   exportToken: string | null;
   /** มีรูปหัวฟอร์ม → เวลาที่อัปโหลดล่าสุด (ใช้ทำ URL ที่ cache ได้) */
   coverVersion: number | null;
+  /** รายละเอียดงานแบบมีโครงสร้าง */
+  eventStartsAt: string | null;
+  eventEndsAt: string | null;
+  eventLocation: string | null;
+  eventMapUrl: string | null;
+  eventDress: string | null;
+  eventBring: string | null;
   form: SignupFormContent;
   createdAt: string;
   updatedAt: string;
@@ -102,6 +109,12 @@ export const mapForm = (r: any): SignupForm => ({
   clueQuestionIds: r.clue_question_ids ?? [],
   exportToken: r.export_token ?? null,
   coverVersion: r.cover_version != null ? Number(r.cover_version) : null,
+  eventStartsAt: iso(r.event_starts_at),
+  eventEndsAt: iso(r.event_ends_at),
+  eventLocation: r.event_location ?? null,
+  eventMapUrl: r.event_map_url ?? null,
+  eventDress: r.event_dress ?? null,
+  eventBring: r.event_bring ?? null,
   form: normalizeFormContent(r.form),
   createdAt: iso(r.created_at)!,
   updatedAt: iso(r.updated_at)!,
@@ -150,6 +163,12 @@ export const publicForm = (f: SignupForm) => ({
   accent: f.accent,
   contactInfo: f.contactInfo,
   coverUrl: coverUrlOf(f.slug, f.coverVersion),
+  eventStartsAt: f.eventStartsAt,
+  eventEndsAt: f.eventEndsAt,
+  eventLocation: f.eventLocation,
+  eventMapUrl: f.eventMapUrl,
+  eventDress: f.eventDress,
+  eventBring: f.eventBring,
   form: f.form,
 });
 

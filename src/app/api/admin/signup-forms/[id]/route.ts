@@ -51,6 +51,15 @@ export async function PUT(req: NextRequest, { params }: Ctx) {
     const opensAt = toTs(b.opensAt);
     const closesAt = toTs(b.closesAt);
     const editUntil = toTs(b.editUntil);
+    const eventStartsAt = toTs(b.eventStartsAt);
+    const eventEndsAt = toTs(b.eventEndsAt);
+    if (eventStartsAt && eventEndsAt && eventEndsAt < eventStartsAt) {
+      return NextResponse.json({ error: 'เวลาสิ้นสุดงานต้องอยู่หลังเวลาเริ่ม' }, { status: 422 });
+    }
+    const mapUrl = String(b.eventMapUrl ?? '').trim().slice(0, 500);
+    if (mapUrl && !/^https?:\/\/\S+$/i.test(mapUrl)) {
+      return NextResponse.json({ error: 'ลิงก์แผนที่ต้องขึ้นต้นด้วย https://' }, { status: 422 });
+    }
     if (opensAt && closesAt && opensAt >= closesAt) {
       return NextResponse.json({ error: 'เวลาปิดรับต้องอยู่หลังเวลาเปิดรับ' }, { status: 422 });
     }
@@ -75,6 +84,9 @@ export async function PUT(req: NextRequest, { params }: Ctx) {
         auto_approve = ${b.autoApprove === true}, show_count = ${b.showCount !== false},
         confirm_message = ${text(b.confirmMessage, 1000)}, accent = ${accent},
         contact_info = ${text(b.contactInfo, 300)}, clue_question_ids = ${clueIds},
+        event_starts_at = ${eventStartsAt}, event_ends_at = ${eventEndsAt},
+        event_location = ${text(b.eventLocation, 200)}, event_map_url = ${mapUrl || null},
+        event_dress = ${text(b.eventDress, 200)}, event_bring = ${text(b.eventBring, 500)},
         form = ${content}::jsonb, updated_at = now()
       where id = ${id}
       returning *

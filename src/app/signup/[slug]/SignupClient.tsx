@@ -31,6 +31,7 @@ import Navbar from '@/components/Navbar';
 import Footer from '@/components/Footer';
 import AnnouncementList from '@/components/event/AnnouncementList';
 import FormCover from '@/components/event/FormCover';
+import EventDetails, { hasEventDetails } from '@/components/event/EventDetails';
 import { SurveyFields } from '@/components/activity/SurveyFields';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -99,6 +100,12 @@ type FormInfo = {
   accent: string;
   contactInfo: string | null;
   coverUrl: string | null;
+  eventStartsAt: string | null;
+  eventEndsAt: string | null;
+  eventLocation: string | null;
+  eventMapUrl: string | null;
+  eventDress: string | null;
+  eventBring: string | null;
   form: { sections?: SurveySection[]; questions: SurveyQuestion[] };
 };
 type Match = {
@@ -369,7 +376,7 @@ export default function SignupClient({ slug }: { slug: string }) {
 
   // คอลัมน์หลักมีเนื้อหาไหม — ไม่มีก็แสดงคอลัมน์เดียว (ไม่ให้การ์ดลอยอยู่ข้างที่ว่าง)
   const hasMain = Boolean(
-    form && (form.description || showForm || (user && hasActiveApp && !editing && app?.attending && (questions.length > 0 || me?.match?.published)))
+    form && (hasEventDetails(form) || showForm || (user && hasActiveApp && !editing && app?.attending && (questions.length > 0 || me?.match?.published)))
   );
   const hasAside = Boolean(
     form &&
@@ -616,13 +623,13 @@ export default function SignupClient({ slug }: { slug: string }) {
 
               {/* คอลัมน์หลัก — รายละเอียดงาน / จับคู่ / คำตอบ / ฟอร์ม */}
               <div className={cn("min-w-0 space-y-4", !hasMain && "hidden", twoCol ? "lg:order-1" : showForm && "order-1")}>
-                {form.description && (
+                {hasEventDetails(form) && (
                   <Panel className="animate-fade-up">
-                    <h2 className="mb-2 flex items-center gap-2 font-bold">
+                    <h2 className="mb-4 flex items-center gap-2 font-bold">
                       <Info className="signup-accent-text h-5 w-5" />
                       รายละเอียดงาน
                     </h2>
-                    <p className="whitespace-pre-line break-words text-sm leading-relaxed text-[var(--page-text-secondary)]">{form.description}</p>
+                    <EventDetails data={form} />
                   </Panel>
                 )}
 
