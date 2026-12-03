@@ -6,7 +6,30 @@ import { ArrowRight, PartyPopper } from 'lucide-react';
 import { formatThai } from '@/lib/datetime';
 import { useRealtimeSignal } from '@/lib/useRealtimeSignal';
 
-type OpenForm = { slug: string; title: string; closesAt: string | null; capacity: number | null; active: number };
+type OpenForm = {
+  slug: string;
+  title: string;
+  closesAt: string | null;
+  capacity: number | null;
+  /** null = ฟอร์มตั้งค่าไม่แสดงจำนวนผู้สมัคร */
+  active: number | null;
+  role?: 'participant' | 'junior' | 'senior';
+};
+
+const ROLE_TAG: Record<string, string> = { junior: 'น้องใหม่', senior: 'รุ่นพี่' };
+
+/** บรรทัดรายละเอียดใต้ชื่อฟอร์ม — ข้ามส่วนที่ไม่มีข้อมูล (เช่น ซ่อนจำนวนผู้สมัคร) */
+function detailLine(f: OpenForm): string {
+  const parts: string[] = [];
+  if (f.role && ROLE_TAG[f.role]) parts.push(`สำหรับ${ROLE_TAG[f.role]}`);
+  if (typeof f.active === 'number') {
+    parts.push(`สมัครแล้ว ${f.active.toLocaleString('th-TH')}${f.capacity ? `/${f.capacity.toLocaleString('th-TH')}` : ''} คน`);
+  }
+  if (f.closesAt) {
+    parts.push(`ปิดรับ ${formatThai(new Date(f.closesAt), { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`);
+  }
+  return parts.join(' · ') || 'เปิดรับสมัครแล้ว';
+}
 
 /** แบนเนอร์ชวนสมัคร — แสดงเมื่อมีฟอร์มสมัครที่กำลังเปิดรับ (เช่น รับน้องปี 1) */
 export default function OpenSignupBanner() {
@@ -82,11 +105,7 @@ export default function OpenSignupBanner() {
           </span>
           <span className="relative min-w-0 flex-1">
             <span className="block truncate text-base font-extrabold sm:text-lg">{f.title}</span>
-            <span className="block truncate text-xs font-semibold text-white/80 sm:text-sm">
-              สมัครแล้ว {f.active.toLocaleString('th-TH')}
-              {f.capacity ? `/${f.capacity.toLocaleString('th-TH')}` : ''} คน
-              {f.closesAt ? ` · ปิดรับ ${formatThai(new Date(f.closesAt), { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}` : ''}
-            </span>
+            <span className="block truncate text-xs font-semibold text-white/80 sm:text-sm">{detailLine(f)}</span>
           </span>
           <span className="relative hidden items-center gap-1.5 rounded-full bg-white px-4 py-2 text-sm font-bold text-slate-900 sm:inline-flex">
             สมัครเลย
