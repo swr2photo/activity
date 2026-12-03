@@ -129,11 +129,11 @@ type Resp = {
   error?: string;
 };
 
-const STATUS_UI: Record<Status, { label: string; dot: string }> = {
-  open: { label: 'เปิดรับสมัคร', dot: 'bg-emerald-500' },
-  upcoming: { label: 'ยังไม่เปิดรับ', dot: 'bg-sky-500' },
-  closed: { label: 'ปิดรับสมัครแล้ว', dot: 'bg-slate-400' },
-  full: { label: 'เต็มแล้ว', dot: 'bg-amber-500' },
+const STATUS_UI: Record<Status, { label: string; tag: string }> = {
+  open: { label: 'เปิดรับสมัคร', tag: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300' },
+  upcoming: { label: 'ยังไม่เปิดรับ', tag: 'bg-sky-500/10 text-sky-700 dark:text-sky-300' },
+  closed: { label: 'ปิดรับแล้ว', tag: 'bg-slate-500/10 text-slate-600 dark:text-slate-300' },
+  full: { label: 'เต็มแล้ว', tag: 'bg-amber-500/10 text-amber-700 dark:text-amber-300' },
 };
 const APP_UI: Record<AppStatus, { label: string; cls: string }> = {
   submitted: { label: 'ส่งแล้ว · รอตรวจ', cls: 'text-sky-600 dark:text-sky-400' },
@@ -255,6 +255,11 @@ export default function SignupClient({ slug }: { slug: string }) {
       .filter((g) => g.qs.length > 0);
   }, [sections, questions]);
   const rsvp = Boolean(form?.rsvpEnabled);
+  // ความคืบหน้าข้อบังคับ (แสดงในแถบส่ง)
+  const requiredProgress = useMemo(() => {
+    const req = questions.filter((q) => q.required);
+    return { total: req.length, done: req.filter((q) => !validateSurveyQuestion(q, answers[q.id], other[q.id])).length };
+  }, [questions, answers, other]);
   // เมื่อเลือก “ไม่เข้าร่วม” ไม่ต้องกรอกคำถาม
   const needAnswers = !rsvp || attending === true;
 
@@ -366,6 +371,17 @@ export default function SignupClient({ slug }: { slug: string }) {
   const hasMain = Boolean(
     form && (form.description || showForm || (user && hasActiveApp && !editing && app?.attending && (questions.length > 0 || me?.match?.published)))
   );
+  const hasAside = Boolean(
+    form &&
+      ((!authLoading && !user) ||
+        (user && !me) ||
+        (user && me && !me.eligible) ||
+        (user && me?.eligible && hasActiveApp && !editing) ||
+        (user && me?.eligible && !hasActiveApp && data?.status !== 'open' && !canDeclineWhenFull) ||
+        form.contactInfo)
+  );
+  // สองคอลัมน์เมื่อทั้งสองฝั่งมีเนื้อหาและไม่ได้กำลังกรอกฟอร์ม — นอกนั้นจัดกลางคอลัมน์เดียว
+  const twoCol = hasMain && hasAside && !showForm;
   const pct = form?.capacity && data?.activeCount != null ? Math.min(100, Math.round((data.activeCount / form.capacity) * 100)) : null;
 
   return (
@@ -398,10 +414,7 @@ export default function SignupClient({ slug }: { slug: string }) {
               <FormCover coverUrl={form.coverUrl} accent={form.accent} alt={form.title} priority className="aspect-[16/7] w-full sm:aspect-[16/5]" />
               <div className="p-5 sm:p-6">
                 <div className="flex flex-wrap items-center gap-2 text-xs font-bold">
-                  <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--page-bg)] px-2.5 py-1 text-[var(--page-text)]">
-                    <span className={cn('h-2 w-2 rounded-full', STATUS_UI[data.status].dot)} />
-                    {STATUS_UI[data.status].label}
-                  </span>
+                  <span className={cn('rounded-full px-2.5 py-1', STATUS_UI[data.status].tag)}>{STATUS_UI[data.status].label}</span>
                   {ROLE_LABEL[form.role] && (
                     <span className="signup-accent-text rounded-full bg-[color-mix(in_oklab,var(--acc-a)_10%,transparent)] px-2.5 py-1">{ROLE_LABEL[form.role]}</span>
                   )}
@@ -439,9 +452,9 @@ export default function SignupClient({ slug }: { slug: string }) {
 
             <AnnouncementList formSlug={form.slug} className="mt-4" />
 
-            <div className={cn("mt-4 grid items-start gap-4", hasMain ? "lg:grid-cols-[minmax(0,1fr)_360px]" : "mx-auto max-w-xl")}>
+            <div className={cn("mt-4 grid items-start gap-4", twoCol ? "lg:grid-cols-[minmax(0,1fr)_360px]" : hasMain ? "mx-auto w-full max-w-3xl" : "mx-auto w-full max-w-xl")}>
               {/* คอลัมน์ขวา (มือถือ: ขึ้นก่อน) — สถานะของฉัน + บัตร */}
-              <aside className={cn("min-w-0 space-y-4 lg:order-2", hasMain && "lg:sticky lg:top-24")}>
+              <aside className={cn("min-w-0 space-y-4", !hasAside && "hidden", twoCol ? "lg:order-2 lg:sticky lg:top-24" : showForm && "order-2")}>
                 {!authLoading && !user && (
                   <Panel className="animate-fade-up">
                     <p className="font-bold">เข้าสู่ระบบเพื่อสมัคร</p>
@@ -602,7 +615,7 @@ export default function SignupClient({ slug }: { slug: string }) {
               </aside>
 
               {/* คอลัมน์หลัก — รายละเอียดงาน / จับคู่ / คำตอบ / ฟอร์ม */}
-              <div className="min-w-0 space-y-4 lg:order-1">
+              <div className={cn("min-w-0 space-y-4", !hasMain && "hidden", twoCol ? "lg:order-1" : showForm && "order-1")}>
                 {form.description && (
                   <Panel className="animate-fade-up">
                     <h2 className="mb-2 flex items-center gap-2 font-bold">
@@ -634,144 +647,159 @@ export default function SignupClient({ slug }: { slug: string }) {
                   </Panel>
                 )}
 
-                {/* ฟอร์มสมัคร */}
+                {/* ฟอร์มสมัคร — แบ่งเป็นขั้น ๆ + แถบส่งติดขอบล่างจอ */}
                 {showForm && (
-                  <Panel className="animate-fade-up scroll-mt-24 [animation-delay:100ms]" id="signup-form">
-                    <h2 className="mb-4 text-lg font-extrabold">{editing ? 'แก้ไขใบสมัคร' : rsvp ? 'ตอบรับและกรอกข้อมูล' : 'กรอกใบสมัคร'}</h2>
+                  <section
+                    id="signup-form"
+                    className="animate-fade-up scroll-mt-24 rounded-3xl border border-[var(--page-border)] bg-[var(--page-card-solid)] shadow-[var(--page-shadow)]"
+                  >
+                    <div className="border-b border-[var(--page-border)] px-5 py-4 sm:px-7">
+                      <h2 className="text-lg font-extrabold">{editing ? 'แก้ไขใบสมัคร' : 'ใบสมัคร'}</h2>
+                      <p className="text-xs text-muted-foreground">ช่องที่มี * ต้องกรอก</p>
+                    </div>
 
-                    {/* ข้อมูลผู้สมัคร */}
-                    <div className="mb-6 rounded-2xl border border-border bg-muted/30 p-4">
-                      <p className="mb-3 flex items-center gap-2 text-sm font-bold">
-                        <UserRound className="h-4 w-4" />
-                        ข้อมูลผู้สมัคร
-                      </p>
-                      {me?.roster ? (
-                        <div className="grid gap-1 text-sm">
-                          <p>
-                            <span className="text-muted-foreground">ชื่อ-นามสกุล: </span>
-                            <span className="font-semibold">
-                              {me.roster.title ?? ''}
-                              {me.roster.firstName} {me.roster.lastName}
+                    <div className="space-y-8 px-5 py-6 sm:px-7">
+                      <FormStep n={1} title="ผู้สมัคร">
+                        {me?.roster ? (
+                          <div className="flex items-center gap-3 rounded-2xl bg-[var(--page-bg)] p-3">
+                            <span className="signup-accent-bg flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-sm font-bold text-white">
+                              {(me.roster.firstName || '?').slice(0, 1)}
                             </span>
-                          </p>
-                          <p>
-                            <span className="text-muted-foreground">รหัสนักศึกษา: </span>
-                            <span className="font-mono font-semibold">{me.roster.studentId}</span>
-                          </p>
-                          <p className="text-xs text-muted-foreground">ข้อมูลจากรายชื่อนักศึกษา — หากไม่ถูกต้องโปรดแจ้งผู้ดูแล</p>
-                        </div>
-                      ) : (
-                        <div className="grid gap-3 sm:grid-cols-[7rem_1fr_1fr]">
-                          <div className="space-y-1">
-                            <Label className="text-xs">คำนำหน้า</Label>
-                            <Input value={profile.title} onChange={(e) => setProfile((p) => ({ ...p, title: e.target.value }))} placeholder="นาย/นางสาว" />
+                            <div className="min-w-0">
+                              <p className="truncate font-semibold">
+                                {me.roster.title ?? ''}
+                                {me.roster.firstName} {me.roster.lastName}
+                              </p>
+                              <p className="font-mono text-xs text-muted-foreground">{me.roster.studentId}</p>
+                            </div>
+                            <span className="ml-auto hidden shrink-0 text-[11px] text-muted-foreground sm:block">จากรายชื่อนักศึกษา</span>
                           </div>
-                          <div className="space-y-1">
-                            <Label className="text-xs">ชื่อ *</Label>
-                            <Input value={profile.firstName} onChange={(e) => setProfile((p) => ({ ...p, firstName: e.target.value }))} />
+                        ) : (
+                          <div className="grid gap-3 sm:grid-cols-[7rem_1fr_1fr]">
+                            <div className="space-y-1">
+                              <Label className="text-xs">คำนำหน้า</Label>
+                              <Input value={profile.title} onChange={(e) => setProfile((p) => ({ ...p, title: e.target.value }))} placeholder="นาย/นางสาว" />
+                            </div>
+                            <div className="space-y-1">
+                              <Label className="text-xs">ชื่อ *</Label>
+                              <Input value={profile.firstName} onChange={(e) => setProfile((p) => ({ ...p, firstName: e.target.value }))} />
+                            </div>
+                            <div className="space-y-1">
+                              <Label className="text-xs">นามสกุล *</Label>
+                              <Input value={profile.lastName} onChange={(e) => setProfile((p) => ({ ...p, lastName: e.target.value }))} />
+                            </div>
+                            {me?.studentId && (
+                              <p className="text-xs text-muted-foreground sm:col-span-3">
+                                รหัสนักศึกษา <span className="font-mono font-semibold text-foreground">{me.studentId}</span>
+                              </p>
+                            )}
                           </div>
-                          <div className="space-y-1">
-                            <Label className="text-xs">นามสกุล *</Label>
-                            <Input value={profile.lastName} onChange={(e) => setProfile((p) => ({ ...p, lastName: e.target.value }))} />
+                        )}
+                      </FormStep>
+
+                      {rsvp && (
+                        <FormStep n={2} title={form.rsvpQuestion || 'จะเข้าร่วมงานหรือไม่?'} required id="rsvp-choice">
+                          <div role="radiogroup" className="grid gap-2 sm:grid-cols-2">
+                            {(
+                              [
+                                { v: true, icon: PartyPopper, title: 'เข้าร่วม', desc: 'กรอกข้อมูลต่อด้านล่าง', disabled: canDeclineWhenFull && !app?.attending },
+                                { v: false, icon: HeartHandshake, title: 'ไม่เข้าร่วม', desc: 'ไม่ต้องกรอกข้อมูลเพิ่ม', disabled: false },
+                              ] as const
+                            ).map((o) => {
+                              const on = attending === o.v;
+                              return (
+                                <button
+                                  key={String(o.v)}
+                                  type="button"
+                                  role="radio"
+                                  aria-checked={on}
+                                  disabled={o.disabled || submitting}
+                                  onClick={() => setAttending(o.v)}
+                                  className={cn(
+                                    'motion-trigger flex items-center gap-3 rounded-2xl border-2 p-3.5 text-left transition-[border-color,background-color,box-shadow] duration-200 disabled:cursor-not-allowed disabled:opacity-50',
+                                    on
+                                      ? o.v
+                                        ? 'signup-accent-ring'
+                                        : 'border-slate-400/60 bg-slate-500/8'
+                                      : 'border-[var(--page-border)] hover:border-[color-mix(in_oklab,var(--acc-a)_35%,transparent)]'
+                                  )}
+                                >
+                                  <span
+                                    className={cn(
+                                      'flex h-9 w-9 shrink-0 items-center justify-center rounded-xl transition-colors',
+                                      on && o.v ? 'signup-accent-bg text-white' : on ? 'bg-slate-500 text-white' : 'bg-[var(--page-bg)] text-muted-foreground'
+                                    )}
+                                  >
+                                    <o.icon className="mi mi-wiggle h-5 w-5" />
+                                  </span>
+                                  <span className="min-w-0">
+                                    <span className="block font-bold">{o.title}</span>
+                                    <span className="block text-xs text-muted-foreground">{o.disabled ? 'ที่นั่งเต็มแล้ว' : o.desc}</span>
+                                  </span>
+                                  {on && <CheckCircle2 className="ml-auto h-5 w-5 shrink-0 animate-pop-in text-emerald-500" />}
+                                </button>
+                              );
+                            })}
                           </div>
-                          {me?.studentId && (
-                            <p className="text-xs text-muted-foreground sm:col-span-3">
-                              รหัสนักศึกษา <span className="font-mono font-semibold text-foreground">{me.studentId}</span> (จากบัญชี PSU)
-                            </p>
-                          )}
-                        </div>
+                        </FormStep>
+                      )}
+
+                      {needAnswers && questions.length > 0 && (
+                        <FormStep n={rsvp ? 3 : 2} title="ข้อมูลเพิ่มเติม">
+                          <div className="space-y-6">
+                            {sectionGroups.map(({ sec, qs, start }) => (
+                              <SurveyFields
+                                key={sec.id}
+                                questions={qs}
+                                sectionLabel={sections.length > 1 ? sec.label : undefined}
+                                answers={answers}
+                                otherAnswers={other}
+                                onChange={(id, value) => {
+                                  setAnswers((a) => {
+                                    const n = { ...a };
+                                    if (value === undefined) delete n[id];
+                                    else n[id] = value;
+                                    return n;
+                                  });
+                                  setMissing((m) => m.filter((x) => x !== id));
+                                }}
+                                onOtherChange={(id, v) => setOther((o) => ({ ...o, [id]: v }))}
+                                disabled={submitting}
+                                missingIds={missing}
+                                startIndex={start}
+                              />
+                            ))}
+                          </div>
+                        </FormStep>
                       )}
                     </div>
 
-                    {/* ตอบรับเข้าร่วม */}
-                    {rsvp && (
-                      <div id="rsvp-choice" className="mb-6 scroll-mt-24">
-                        <p className="mb-3 text-sm font-bold">
-                          {form.rsvpQuestion || 'จะเข้าร่วมงานหรือไม่?'} <span className="text-rose-500">*</span>
-                        </p>
-                        <div role="radiogroup" className="grid gap-2 sm:grid-cols-2">
-                          {(
-                            [
-                              { v: true, icon: PartyPopper, title: 'เข้าร่วม', desc: 'ไปแน่นอน! กรอกข้อมูลต่อด้านล่าง', disabled: canDeclineWhenFull && !app?.attending },
-                              { v: false, icon: HeartHandshake, title: 'ไม่เข้าร่วม', desc: 'ไม่ต้องกรอกข้อมูลเพิ่มเติม', disabled: false },
-                            ] as const
-                          ).map((o) => {
-                            const on = attending === o.v;
-                            return (
-                              <button
-                                key={String(o.v)}
-                                type="button"
-                                role="radio"
-                                aria-checked={on}
-                                disabled={o.disabled || submitting}
-                                onClick={() => setAttending(o.v)}
-                                className={cn(
-                                  'motion-trigger flex items-center gap-3 rounded-2xl border-2 p-4 text-left transition-[border-color,background-color,box-shadow] duration-200 disabled:cursor-not-allowed disabled:opacity-50',
-                                  on ? (o.v ? 'signup-accent-ring' : 'border-slate-400/60 bg-slate-500/8') : 'border-border hover:border-[color-mix(in_oklab,var(--acc-a)_35%,transparent)]'
-                                )}
-                              >
-                                <span
-                                  className={cn(
-                                    'flex h-10 w-10 shrink-0 items-center justify-center rounded-xl transition-colors',
-                                    on && o.v ? 'signup-accent-bg text-white' : on ? 'bg-slate-500 text-white' : 'bg-muted text-muted-foreground'
-                                  )}
-                                >
-                                  <o.icon className="mi mi-wiggle h-5 w-5" />
-                                </span>
-                                <span className="min-w-0">
-                                  <span className="block font-bold">{o.title}</span>
-                                  <span className="block text-xs text-muted-foreground">{o.disabled ? 'ที่นั่งเต็มแล้ว' : o.desc}</span>
-                                </span>
-                                {on && <CheckCircle2 className="ml-auto h-5 w-5 shrink-0 animate-pop-in text-emerald-500" />}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    )}
-
-                    {/* คำถามที่แอดมินตั้งไว้ */}
-                    {needAnswers && questions.length > 0 && (
-                      <div className="animate-fade-up space-y-6">
-                        {sectionGroups.map(({ sec, qs, start }) => {
-                          return (
-                            <SurveyFields
-                              key={sec.id}
-                              questions={qs}
-                              sectionLabel={sections.length > 1 ? sec.label : undefined}
-                              answers={answers}
-                              otherAnswers={other}
-                              onChange={(id, value) => {
-                                setAnswers((a) => {
-                                  const n = { ...a };
-                                  if (value === undefined) delete n[id];
-                                  else n[id] = value;
-                                  return n;
-                                });
-                                setMissing((m) => m.filter((x) => x !== id));
-                              }}
-                              onOtherChange={(id, v) => setOther((o) => ({ ...o, [id]: v }))}
-                              disabled={submitting}
-                              missingIds={missing}
-                              startIndex={start}
-                            />
-                          );
-                        })}
-                      </div>
-                    )}
-
-                    <div className="mt-6 flex flex-col-reverse gap-2 border-t border-border pt-5 sm:flex-row sm:justify-end">
+                    {/* แถบส่ง: ติดขอบล่างจอระหว่างกรอก (มือถือเว้นที่ให้แถบเมนูล่าง) */}
+                    <div className="sticky bottom-[calc(5.75rem+env(safe-area-inset-bottom))] z-10 flex items-center gap-2 rounded-b-3xl border-t border-[var(--page-border)] bg-[color-mix(in_srgb,var(--page-card-solid)_94%,transparent)] px-5 py-3 backdrop-blur-md sm:px-7 lg:bottom-0">
+                      <p className="min-w-0 flex-1 text-xs text-muted-foreground">
+                        {needAnswers && requiredProgress.total > 0 ? (
+                          <>
+                            ตอบแล้ว{' '}
+                            <b className={cn(requiredProgress.done === requiredProgress.total ? 'text-emerald-600 dark:text-emerald-400' : 'text-[var(--page-text)]')}>
+                              {requiredProgress.done}/{requiredProgress.total}
+                            </b>{' '}
+                            ข้อบังคับ
+                          </>
+                        ) : rsvp && attending === false ? (
+                          'ไม่ต้องกรอกข้อมูลเพิ่ม'
+                        ) : null}
+                      </p>
                       {editing && (
-                        <Button variant="ghost" onClick={() => setEditing(false)} disabled={submitting}>
-                          ยกเลิกการแก้ไข
+                        <Button variant="ghost" size="sm" onClick={() => setEditing(false)} disabled={submitting}>
+                          ยกเลิก
                         </Button>
                       )}
-                      <Button onClick={() => void submit()} disabled={submitting || (rsvp && attending === null)} className="motion-trigger shine h-11 px-6">
+                      <Button onClick={() => void submit()} disabled={submitting || (rsvp && attending === null)} className="motion-trigger h-11 px-5">
                         <Send className="mi mi-nudge h-4 w-4" />
                         {submitting
                           ? 'กำลังส่ง…'
                           : editing
-                            ? 'บันทึกการแก้ไข'
+                            ? 'บันทึก'
                             : rsvp && attending === false
                               ? 'ยืนยันไม่เข้าร่วม'
                               : rsvp
@@ -779,7 +807,7 @@ export default function SignupClient({ slug }: { slug: string }) {
                                 : 'ส่งใบสมัคร'}
                       </Button>
                     </div>
-                  </Panel>
+                  </section>
                 )}
               </div>
             </div>
@@ -865,6 +893,22 @@ function MatchPanel({ match }: { match: Match }) {
         )}
       </div>
     </Panel>
+  );
+}
+
+/** หัวข้อแต่ละขั้นของฟอร์ม (เลขขั้น + ชื่อ) */
+function FormStep({ n, title, required, id, children }: { n: number; title: string; required?: boolean; id?: string; children: React.ReactNode }) {
+  return (
+    <div id={id} className="scroll-mt-28">
+      <div className="mb-3 flex items-start gap-2.5">
+        <span className="signup-accent-bg mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold text-white">{n}</span>
+        <h3 className="font-bold leading-snug">
+          {title}
+          {required && <span className="text-rose-500"> *</span>}
+        </h3>
+      </div>
+      {children}
+    </div>
   );
 }
 

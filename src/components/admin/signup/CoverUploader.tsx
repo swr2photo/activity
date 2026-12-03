@@ -1,14 +1,17 @@
 'use client';
 
 import React, { useRef, useState } from 'react';
-import { ImagePlus, Trash2 } from 'lucide-react';
+import { ImagePlus, RotateCcw, Trash2 } from 'lucide-react';
 import { enqueueSnackbar } from '@/lib/toast';
 import { Button } from '@/components/ui/button';
 import FormCover from '@/components/event/FormCover';
-import { api, type AdminForm } from './shared';
+import type { AdminForm } from './shared';
 
 const MAX_WIDTH = 1600;
 const TARGET_BYTES = 380 * 1024;
+
+/** รูปที่เลือกไว้แต่ยังไม่บันทึก — อัปโหลด/ลบจริงตอนกด “บันทึก” ของฟอร์ม */
+export type PendingCover = { kind: 'upload'; dataUrl: string } | { kind: 'remove' } | null;
 
 /** ย่อรูปในเบราว์เซอร์ → WebP (หรือ JPEG ถ้าเบราว์เซอร์ทำ WebP ไม่ได้) ให้ไฟล์เล็กก่อนอัปโหลด */
 async function compress(file: File): Promise<string> {
@@ -30,46 +33,47 @@ async function compress(file: File): Promise<string> {
   return canvas.toDataURL('image/jpeg', 0.4);
 }
 
-/** อัปโหลด/เปลี่ยน/ลบรูปหัวฟอร์ม (บันทึกทันที ไม่ต้องกดบันทึกฟอร์ม) */
-export default function CoverUploader({ form, onFormChange }: { form: AdminForm; onFormChange: (f: AdminForm) => void }) {
+/** เลือก/เปลี่ยน/ลบรูปหัวฟอร์ม — แสดงตัวอย่างทันที แต่บันทึกพร้อมการกด “บันทึก” ของฟอร์ม */
+export default function CoverUploader({
+  form,
+  pending,
+  onPendingChange,
+}: {
+  form: AdminForm;
+  pending: PendingCover;
+  onPendingChange: (p: PendingCover) => void;
+}) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
-  const coverUrl = form.coverVersion ? `/api/signup-cover/${form.slug}?v=${form.coverVersion}` : null;
+  const savedUrl = form.coverVersion ? `/api/signup-cover/${form.slug}?v=${form.coverVersion}` : null;
+  const shownUrl = pending?.kind === 'upload' ? pending.dataUrl : pending?.kind === 'remove' ? null : savedUrl;
 
-  const upload = async (file: File) => {
+  const pick = async (file: File) => {
     if (!file.type.startsWith('image/')) {
       enqueueSnackbar('กรุณาเลือกไฟล์รูปภาพ', { variant: 'warning' });
       return;
     }
     setBusy(true);
     try {
-      const dataUrl = await compress(file);
-      const res = await api<{ form: AdminForm }>(`/api/admin/signup-forms/${form.id}/cover`, { method: 'POST', body: JSON.stringify({ dataUrl }) });
-      onFormChange({ ...form, coverVersion: res.form.coverVersion });
-      enqueueSnackbar('อัปโหลดรูปหัวฟอร์มแล้ว', { variant: 'success' });
-    } catch (e: any) {
-      enqueueSnackbar(e?.message || 'อัปโหลดรูปไม่สำเร็จ (ลองใช้ไฟล์ JPG/PNG)', { variant: 'error' });
+      onPendingChange({ kind: 'upload', dataUrl: await compress(file) });
+    } catch {
+      enqueueSnackbar('อ่านรูปไม่ได้ — ลองใช้ไฟล์ JPG หรือ PNG', { variant: 'error' });
     } finally {
       setBusy(false);
       if (inputRef.current) inputRef.current.value = '';
     }
   };
 
-  const remove = async () => {
-    setBusy(true);
-    try {
-      const res = await api<{ form: AdminForm }>(`/api/admin/signup-forms/${form.id}/cover`, { method: 'DELETE' });
-      onFormChange({ ...form, coverVersion: res.form.coverVersion });
-    } catch (e: any) {
-      enqueueSnackbar(e?.message || 'ลบรูปไม่สำเร็จ', { variant: 'error' });
-    } finally {
-      setBusy(false);
-    }
-  };
-
   return (
     <div className="space-y-2">
-      <FormCover coverUrl={coverUrl} accent={form.accent} alt={form.title} className="aspect-[16/6] w-full rounded-xl border border-border" />
+      <div className="relative">
+        <FormCover coverUrl={shownUrl} accent={form.accent} alt={form.title} className="aspect-[16/6] w-full rounded-xl border border-border" />
+        {pending && (
+          <span className="absolute left-2 top-2 rounded-full bg-amber-500 px-2.5 py-1 text-[11px] font-bold text-white shadow">
+            {pending.kind === 'upload' ? 'รูปใหม่ — ยังไม่บันทึก' : 'จะลบรูปเมื่อกดบันทึก'}
+          </span>
+        )}
+      </div>
       <div className="flex flex-wrap items-center gap-2">
         <input
           ref={inputRef}
@@ -78,20 +82,33 @@ export default function CoverUploader({ form, onFormChange }: { form: AdminForm;
           className="hidden"
           onChange={(e) => {
             const f = e.target.files?.[0];
-            if (f) void upload(f);
+            if (f) void pick(f);
           }}
         />
         <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => inputRef.current?.click()} className="motion-trigger">
           <ImagePlus className="mi mi-pop h-4 w-4" />
-          {busy ? 'กำลังอัปโหลด…' : coverUrl ? 'เปลี่ยนรูป' : 'อัปโหลดรูป'}
+          {busy ? 'กำลังเตรียมรูป…' : shownUrl ? 'เปลี่ยนรูป' : 'เลือกรูป'}
         </Button>
-        {coverUrl && (
-          <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => void remove()} className="text-rose-600 hover:bg-rose-500/10 hover:text-rose-600">
+        {shownUrl && (
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            disabled={busy}
+            onClick={() => onPendingChange(savedUrl ? { kind: 'remove' } : null)}
+            className="text-rose-600 hover:bg-rose-500/10 hover:text-rose-600"
+          >
             <Trash2 className="h-4 w-4" />
             ลบรูป
           </Button>
         )}
-        <span className="text-[11px] text-muted-foreground">แนวนอน (เช่น 1600×600) · ย่อให้อัตโนมัติ · ไม่มีรูปจะใช้กราฟิกตามโทนสี</span>
+        {pending && (
+          <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => onPendingChange(null)}>
+            <RotateCcw className="h-4 w-4" />
+            ยกเลิก
+          </Button>
+        )}
+        <span className="text-[11px] text-muted-foreground">แนวนอน เช่น 1600×600 · ย่อให้อัตโนมัติ · กด “บันทึก” ด้านบนเพื่อใช้รูป</span>
       </div>
     </div>
   );

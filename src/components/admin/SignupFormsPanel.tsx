@@ -67,6 +67,7 @@ import {
   type AppStatus,
   type FormStatus,
 } from './signup/shared';
+import type { PendingCover } from './signup/CoverUploader';
 
 const SurveyBuilder = dynamic(() => import('./SurveyBuilder'), { ssr: false, loading: () => <Skeleton className="h-64 rounded-2xl" /> });
 const SheetsShare = dynamic(() => import('./signup/SheetsShare'), { ssr: false, loading: () => <Skeleton className="h-80 rounded-2xl" /> });
@@ -465,7 +466,12 @@ function FormEditor({
   const [draft, setDraft] = useState<AdminForm>(form);
   const [prefixText, setPrefixText] = useState(form.idPrefixes.join(', '));
   const [saving, setSaving] = useState(false);
-  const dirty = useMemo(() => JSON.stringify(toPayload(draft)) !== JSON.stringify(toPayload(form)), [draft, form]);
+  // รูปหัวฟอร์มที่เลือกไว้แต่ยังไม่บันทึก — บันทึกพร้อมปุ่ม “บันทึก” (อัปโหลดรูปก่อน แล้วค่อยบันทึกการตั้งค่า)
+  const [pendingCover, setPendingCover] = useState<PendingCover>(null);
+  const dirty = useMemo(
+    () => pendingCover !== null || JSON.stringify(toPayload(draft)) !== JSON.stringify(toPayload(form)),
+    [draft, form, pendingCover]
+  );
 
   // ข้อมูลสดเข้ามา (จำนวนผู้สมัคร/สถานะ หรือแอดมินคนอื่นแก้) — ถ้ายังไม่ได้แก้อะไรให้ใช้ค่าล่าสุดทั้งหมด
   // ถ้ากำลังแก้อยู่ อัปเดตเฉพาะตัวเลขสด ไม่ทับสิ่งที่พิมพ์ค้างไว้
@@ -490,6 +496,15 @@ function FormEditor({
   const save = async () => {
     setSaving(true);
     try {
+      // 1) รูปหัวฟอร์มก่อน — ถ้าอัปโหลดไม่สำเร็จจะหยุด ไม่บันทึกส่วนอื่นค้างครึ่ง ๆ
+      if (pendingCover) {
+        await api(`/api/admin/signup-forms/${form.id}/cover`, {
+          method: pendingCover.kind === 'upload' ? 'POST' : 'DELETE',
+          ...(pendingCover.kind === 'upload' ? { body: JSON.stringify({ dataUrl: pendingCover.dataUrl }) } : {}),
+        });
+        setPendingCover(null);
+      }
+      // 2) การตั้งค่าและคำถาม (คำตอบมี cover_version ล่าสุดอยู่แล้ว)
       const res = await api<{ form: AdminForm }>(`/api/admin/signup-forms/${form.id}`, { method: 'PUT', body: JSON.stringify(toPayload(draft)) });
       const next = { ...form, ...res.form };
       setDraft(next);
@@ -604,13 +619,7 @@ function FormEditor({
             <Group icon={<FileText className="h-5 w-5" />} title="ข้อมูลฟอร์ม">
               <div className="grid gap-4 sm:grid-cols-2">
                 <Field label="รูปหัวฟอร์ม" className="sm:col-span-2">
-                  <CoverUploader
-                    form={form}
-                    onFormChange={(f) => {
-                      onFormChange(f);
-                      setDraft((d) => ({ ...d, coverVersion: f.coverVersion }));
-                    }}
-                  />
+                  <CoverUploader form={form} pending={pendingCover} onPendingChange={setPendingCover} />
                 </Field>
                 <Field label="ชื่อฟอร์ม" className="sm:col-span-2">
                   <Input value={draft.title} onChange={(e) => set('title', e.target.value)} maxLength={150} />

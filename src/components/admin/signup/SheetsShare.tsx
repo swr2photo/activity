@@ -7,7 +7,7 @@ import { useConfirm } from '@/components/providers/ConfirmDialogProvider';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
-import { api, downloadCsv, Group, ToggleRow, type AdminApplication, type AdminForm } from './shared';
+import { api, downloadCsv, Group, Segmented, ToggleRow, type AdminApplication, type AdminForm } from './shared';
 import { formatAnswerForDisplay } from '@/lib/surveyModel';
 import { formatThai } from '@/lib/datetime';
 
@@ -42,6 +42,68 @@ function parseCsv(text: string, maxRows: number) {
   return rows;
 }
 
+/**
+ * Apps Script สำหรับ Google Sheets: ดึง CSV จากลิงก์ลับทุก 1 นาที แล้วเขียนลงชีต “ผู้สมัคร”
+ * (IMPORTDATA ถูก Google แคชราว 1 ชม. — สคริปต์นี้ทำให้การแก้ไขขึ้นในชีตแทบทันที)
+ */
+function appsScript(url: string) {
+  return `// วางใน ส่วนขยาย › Apps Script แล้วกด Run ที่ฟังก์ชัน setup ครั้งเดียว
+const DATA_URL = '${url}';
+const SHEET_NAME = 'ผู้สมัคร';
+
+function syncSignups() {
+  const res = UrlFetchApp.fetch(DATA_URL, { muteHttpExceptions: true });
+  if (res.getResponseCode() !== 200) throw new Error('ดึงข้อมูลไม่สำเร็จ (HTTP ' + res.getResponseCode() + ')');
+  const rows = Utilities.parseCsv(res.getContentText('UTF-8'));
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sheet = ss.getSheetByName(SHEET_NAME) || ss.insertSheet(SHEET_NAME);
+  sheet.clearContents();
+  if (!rows.length) return;
+  const width = Math.max.apply(null, rows.map(function (r) { return r.length; }));
+  const data = rows.map(function (r) { return r.concat(new Array(width - r.length).fill('')); });
+  const range = sheet.getRange(1, 1, data.length, width);
+  range.setNumberFormat('@'); // เก็บเป็นข้อความ — เบอร์โทรไม่หาย 0 ข้างหน้า
+  range.setValues(data);
+  sheet.setFrozenRows(1);
+  sheet.getRange(1, width + 2).setValue('อัปเดตล่าสุด ' + new Date().toLocaleString('th-TH'));
+}
+
+function setup() {
+  ScriptApp.getProjectTriggers().forEach(function (t) { ScriptApp.deleteTrigger(t); });
+  ScriptApp.newTrigger('syncSignups').timeBased().everyMinutes(1).create();
+  syncSignups();
+}
+
+function onOpen() {
+  SpreadsheetApp.getUi().createMenu('ผู้สมัคร').addItem('รีเฟรชตอนนี้', 'syncSignups').addToUi();
+}
+`;
+}
+
+function CodeBox({ code }: { code: string }) {
+  return (
+    <div className="overflow-hidden rounded-xl border border-border">
+      <div className="flex items-center justify-between border-b border-border bg-muted/50 px-3 py-2">
+        <span className="text-xs font-semibold text-muted-foreground">Apps Script</span>
+        <Button
+          size="sm"
+          className="motion-trigger h-8"
+          onClick={async () => {
+            await navigator.clipboard.writeText(code).catch(() => {});
+            enqueueSnackbar('คัดลอกโค้ดแล้ว', { variant: 'success', autoHideDuration: 1800 });
+          }}
+        >
+          <Copy className="mi mi-pop h-3.5 w-3.5" />
+          คัดลอกโค้ด
+        </Button>
+      </div>
+      <pre className="max-h-64 overflow-auto bg-background p-3 text-[11px] leading-relaxed">
+        <code>{code}</code>
+      </pre>
+    </div>
+  );
+}
+
 function CopyBox({ label, value, mono = true, primary = false }: { label: string; value: string; mono?: boolean; primary?: boolean }) {
   return (
     <div className="space-y-1.5">
@@ -69,6 +131,7 @@ export default function SheetsShare({ form, onFormChange }: { form: AdminForm; o
   const confirm = useConfirm();
   const [busy, setBusy] = useState(false);
   const [includeCancelled, setIncludeCancelled] = useState(false);
+  const [mode, setMode] = useState<'script' | 'formula'>('script');
   const [preview, setPreview] = useState<string[][] | null>(null);
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
 
@@ -167,25 +230,48 @@ export default function SheetsShare({ form, onFormChange }: { form: AdminForm; o
           </div>
         ) : (
           <div className="space-y-4">
-            <ol className="grid gap-2 text-sm sm:grid-cols-3">
-              {[
-                <>
-                  เปิด{' '}
-                  <a href="https://sheets.new" target="_blank" rel="noopener noreferrer" className="font-semibold text-primary underline-offset-2 hover:underline">
-                    Google Sheets ใหม่
-                  </a>
-                </>,
-                <>คัดลอกสูตรด้านล่าง วางที่ช่อง A1</>,
-                <>เสร็จ! ข้อมูลรีเฟรชเองประมาณทุก 1 ชม.</>,
-              ].map((s, i) => (
-                <li key={i} className="flex items-start gap-2 rounded-xl bg-muted/50 p-3">
-                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-emerald-500 text-xs font-bold text-white">{i + 1}</span>
-                  <span className="leading-snug">{s}</span>
-                </li>
-              ))}
-            </ol>
+            <Segmented
+              value={mode}
+              onChange={setMode}
+              options={[
+                { value: 'script', label: 'อัปเดตทุก 1 นาที (แนะนำ)' },
+                { value: 'formula', label: 'สูตร IMPORTDATA' },
+              ]}
+            />
 
-            <CopyBox label="สูตรสำหรับ Google Sheets" value={formula} primary />
+            {mode === 'script' ? (
+              <>
+                <ol className="grid gap-2 text-sm sm:grid-cols-2">
+                  {[
+                    <>
+                      เปิด{' '}
+                      <a href="https://sheets.new" target="_blank" rel="noopener noreferrer" className="font-semibold text-primary underline-offset-2 hover:underline">
+                        Google Sheets ใหม่
+                      </a>{' '}
+                      → เมนู <b>ส่วนขยาย › Apps Script</b>
+                    </>,
+                    <>ลบโค้ดเดิม วางโค้ดด้านล่าง แล้วกดบันทึก</>,
+                    <>
+                      เลือกฟังก์ชัน <b>setup</b> แล้วกด <b>Run</b> (อนุญาตสิทธิ์ครั้งแรก)
+                    </>,
+                    <>เสร็จ — ชีต “ผู้สมัคร” อัปเดตเองทุก 1 นาที และมีเมนู “รีเฟรชตอนนี้”</>,
+                  ].map((st, i) => (
+                    <li key={i} className="flex items-start gap-2 rounded-xl bg-muted/50 p-3">
+                      <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-emerald-500 text-xs font-bold text-white">{i + 1}</span>
+                      <span className="leading-snug">{st}</span>
+                    </li>
+                  ))}
+                </ol>
+                <CodeBox code={appsScript(url)} />
+              </>
+            ) : (
+              <>
+                <p className="rounded-xl bg-muted/50 p-3 text-sm">
+                  วางสูตรนี้ที่ช่อง A1 ของชีตใหม่ — <b>Google รีเฟรชเองราว 1 ชั่วโมงครั้ง</b> การแก้ไขล่าสุดจึงอาจยังไม่ขึ้นทันที (ถ้าต้องการให้ทันใจ ใช้แบบ “อัปเดตทุก 1 นาที”)
+                </p>
+                <CopyBox label="สูตรสำหรับ Google Sheets" value={formula} primary />
+              </>
+            )}
             <CopyBox label="ลิงก์ข้อมูล (CSV)" value={url} />
             <ToggleRow title="รวมผู้ที่ยกเลิกการสมัคร" description="ปิดไว้ = เฉพาะผู้สมัครที่ยังอยู่" checked={includeCancelled} onChange={setIncludeCancelled} />
 
