@@ -15,6 +15,7 @@ import {
   GraduationCap,
   Inbox,
   Lightbulb,
+  Megaphone,
   MessageSquareHeart,
   Network,
   PartyPopper,
@@ -59,6 +60,8 @@ import {
   toLocalInput,
   toPayload,
   ToggleRow,
+  firstYearCohort,
+  yearLabel,
   type AdminApplication,
   type AdminForm,
   type AppStatus,
@@ -68,6 +71,7 @@ import {
 const SurveyBuilder = dynamic(() => import('./SurveyBuilder'), { ssr: false, loading: () => <Skeleton className="h-64 rounded-2xl" /> });
 const SheetsShare = dynamic(() => import('./signup/SheetsShare'), { ssr: false, loading: () => <Skeleton className="h-80 rounded-2xl" /> });
 const EventMatchPanel = dynamic(() => import('./signup/EventMatchPanel'), { ssr: false, loading: () => <Skeleton className="h-96 rounded-2xl" /> });
+const AnnouncementsPanel = dynamic(() => import('./signup/AnnouncementsPanel'), { ssr: false, loading: () => <Skeleton className="h-64 rounded-2xl" /> });
 const EventCardDesigner = dynamic(() => import('./signup/EventCardDesigner'), { ssr: false, loading: () => <Skeleton className="h-[32rem] rounded-2xl" /> });
 
 type NotApplied = { student_id: string; title: string | null; first_name: string; last_name: string; linked: boolean };
@@ -85,15 +89,15 @@ const APP_STATUS: Record<AppStatus, { label: string; cls: string }> = {
   cancelled: { label: 'ยกเลิกเอง', cls: 'bg-muted text-muted-foreground' },
 };
 const ELIGIBILITY_LABEL: Record<Eligibility, string> = {
-  roster: 'เฉพาะนักศึกษาในรายชื่อ (รายชื่อปี 1)',
+  roster: 'เฉพาะนักศึกษาในรายชื่อที่นำเข้า',
   prefix: 'รหัสนักศึกษาขึ้นต้นด้วย… (เช่น รุ่นพี่รหัส 68)',
   psu: 'บัญชี ม.อ. (@psu.ac.th) ทุกคน',
   anyone: 'ทุกคนที่เข้าสู่ระบบ',
 };
 const ROLE_UI: Record<FormRole, { label: string; cls: string }> = {
   participant: { label: 'ทั่วไป', cls: 'bg-slate-500/12 text-slate-700 dark:text-slate-300' },
-  junior: { label: 'น้องใหม่', cls: 'bg-sky-500/12 text-sky-700 dark:text-sky-300' },
-  senior: { label: 'รุ่นพี่', cls: 'bg-violet-500/12 text-violet-700 dark:text-violet-300' },
+  junior: { label: 'น้องรหัส', cls: 'bg-sky-500/12 text-sky-700 dark:text-sky-300' },
+  senior: { label: 'พี่รหัส', cls: 'bg-violet-500/12 text-violet-700 dark:text-violet-300' },
 };
 const DEFAULT_RSVP = 'จะเข้าร่วมงานรับน้องหรือไม่?';
 
@@ -103,6 +107,7 @@ export default function SignupFormsPanel() {
   const [configured, setConfigured] = useState(true);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
+  const [view, setView] = useState<'forms' | 'announcements'>('forms');
 
   const loadForms = useCallback(async () => {
     try {
@@ -130,15 +135,43 @@ export default function SignupFormsPanel() {
     <div className="w-full min-w-0 space-y-5">
       <PageHeader
         title="สมัครเข้าร่วมงาน"
-        subtitle="ฟอร์มน้องใหม่และรุ่นพี่ ตั้งค่าได้ละเอียด แชร์ Google Sheets สุ่มจับคู่พี่-น้องรหัส และออกบัตรเข้างาน"
+        subtitle="ฟอร์มน้องรหัส–พี่รหัสได้ทุกชั้นปี ตั้งค่าละเอียด แชร์ Google Sheets จับคู่สายรหัส ออกบัตรเข้างาน และประกาศข่าว"
         icon={<ClipboardPenLine className="h-6 w-6" />}
         actions={
-          <Button onClick={() => setCreateOpen(true)} disabled={!configured} className="motion-trigger shine">
-            <Plus className="mi mi-spin h-4 w-4" />
-            สร้างฟอร์ม
-          </Button>
+          view === 'forms' ? (
+            <Button onClick={() => setCreateOpen(true)} disabled={!configured} className="motion-trigger shine">
+              <Plus className="mi mi-spin h-4 w-4" />
+              สร้างฟอร์ม
+            </Button>
+          ) : undefined
         }
       />
+
+      <div role="tablist" aria-label="มุมมอง" className="inline-flex gap-1 rounded-2xl border border-border bg-muted/40 p-1">
+        {(
+          [
+            { k: 'forms', label: 'ฟอร์มสมัคร', icon: ClipboardPenLine },
+            { k: 'announcements', label: 'ประกาศ', icon: Megaphone },
+          ] as const
+        ).map((t) => (
+          <button
+            key={t.k}
+            type="button"
+            role="tab"
+            aria-selected={view === t.k}
+            onClick={() => setView(t.k)}
+            className={cn(
+              'motion-trigger inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-sm font-semibold transition-colors',
+              view === t.k ? 'bg-background text-primary shadow-sm' : 'text-muted-foreground hover:text-foreground'
+            )}
+          >
+            <t.icon className="mi mi-wiggle h-4 w-4" />
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {view === 'announcements' && configured && <AnnouncementsPanel forms={forms ?? []} eventKeys={eventKeys} />}
 
       <CreateFormDialog
         open={createOpen}
@@ -157,7 +190,7 @@ export default function SignupFormsPanel() {
         </Card>
       )}
 
-      {forms === null ? (
+      {view !== 'forms' ? null : forms === null ? (
         <div className="grid gap-4 lg:grid-cols-[18rem_1fr]">
           <Skeleton className="h-60 rounded-2xl" />
           <Skeleton className="h-96 rounded-2xl" />
@@ -233,8 +266,8 @@ export default function SignupFormsPanel() {
 
 type Preset = 'junior' | 'senior' | 'general';
 const PRESETS: Record<Preset, { icon: React.ElementType; title: string; desc: string; cohort: number | null }> = {
-  junior: { icon: PartyPopper, title: 'น้องใหม่', desc: 'นักศึกษาปี 1 จากรายชื่อ — ตอบรับเข้าร่วม + ข้อมูลน้อง', cohort: 69 },
-  senior: { icon: GraduationCap, title: 'รุ่นพี่', desc: 'รหัสขึ้นต้นตามรุ่น — ตอบรับเข้าร่วม + คำใบ้ให้น้องรหัส', cohort: 68 },
+  junior: { icon: PartyPopper, title: 'น้องรหัส', desc: 'รุ่นน้อง ชั้นปีใดก็ได้ — ตอบรับเข้าร่วม + ข้อมูลน้อง', cohort: firstYearCohort() },
+  senior: { icon: GraduationCap, title: 'พี่รหัส', desc: 'รุ่นพี่ ชั้นปีใดก็ได้ — ตอบรับเข้าร่วม + คำใบ้ให้น้องรหัส', cohort: firstYearCohort() - 1 },
   general: { icon: FileText, title: 'ทั่วไป', desc: 'ฟอร์มว่างสำหรับงานอื่น ๆ', cohort: null },
 };
 
@@ -252,7 +285,9 @@ function CreateFormDialog({
   onCreated: (id: string) => Promise<void>;
 }) {
   const [preset, setPreset] = useState<Preset>('senior');
-  const [cohort, setCohort] = useState(68);
+  const [cohort, setCohort] = useState(firstYearCohort() - 1);
+  // น้องรหัสปี 1 ตรวจจากรายชื่อที่นำเข้าได้ / ชั้นปีอื่นตรวจจากรหัสนักศึกษาที่ขึ้นต้นตามรุ่น
+  const [useRoster, setUseRoster] = useState(false);
   const [eventKey, setEventKey] = useState('');
   const [linkId, setLinkId] = useState('');
   const [busy, setBusy] = useState(false);
@@ -262,11 +297,12 @@ function CreateFormDialog({
 
   useEffect(() => {
     if (!open) return;
-    setEventKey((k) => k || eventKeys[0] || 'rubnong-69');
+    setEventKey((k) => k || eventKeys[0] || `sairahat-${firstYearCohort()}`);
     const guess = linkable.find((f) => f.cohort === 69 || /รับน้อง/.test(f.title));
     setLinkId(guess?.id ?? '');
   }, [open, eventKeys, linkable]);
   useEffect(() => setCohort(PRESETS[preset].cohort ?? 0), [preset]);
+  useEffect(() => setUseRoster(preset === 'junior' && cohort === firstYearCohort()), [preset, cohort]);
 
   const create = async () => {
     setBusy(true);
@@ -275,9 +311,24 @@ function CreateFormDialog({
       const key = eventKey.trim().toLowerCase().replace(/[^a-z0-9-]/g, '') || null;
       const body =
         preset === 'junior'
-          ? { title: `สมัครเข้าร่วมงานรับน้อง (น้องใหม่ รหัส ${cohort})`, slug: `rubnong-${cohort}-${rand}`, eligibility: 'roster', cohort, role: 'junior', eventKey: key, rsvpEnabled: true }
+          ? {
+              title: `น้องรหัส ${cohort} (${yearLabel(cohort)}) ลงทะเบียนเข้าร่วมงาน`,
+              slug: `nong-${cohort}-${rand}`,
+              ...(useRoster ? { eligibility: 'roster', cohort } : { eligibility: 'prefix', idPrefixes: [String(cohort)] }),
+              role: 'junior',
+              eventKey: key,
+              rsvpEnabled: true,
+            }
           : preset === 'senior'
-            ? { title: `รุ่นพี่รหัส ${cohort} ลงทะเบียนงานรับน้อง`, slug: `pee-${cohort}-${rand}`, eligibility: 'prefix', idPrefixes: [String(cohort)], role: 'senior', eventKey: key, rsvpEnabled: true }
+            ? {
+                title: `พี่รหัส ${cohort} (${yearLabel(cohort)}) ลงทะเบียนเข้าร่วมงาน`,
+                slug: `pee-${cohort}-${rand}`,
+                eligibility: 'prefix',
+                idPrefixes: [String(cohort)],
+                role: 'senior',
+                eventKey: key,
+                rsvpEnabled: true,
+              }
             : { title: 'ฟอร์มสมัครใหม่', slug: `signup-${Date.now().toString(36)}`, eligibility: 'psu', role: 'participant' };
       const res = await api<{ form: AdminForm }>('/api/admin/signup-forms', { method: 'POST', body: JSON.stringify(body) });
 
@@ -335,7 +386,10 @@ function CreateFormDialog({
 
         {preset !== 'general' && (
           <div className="grid gap-3 sm:grid-cols-2">
-            <Field label={preset === 'senior' ? 'รหัสรุ่นพี่ (ขึ้นต้น)' : 'รุ่นน้อง (2 หลักแรกของรหัส)'}>
+            <Field
+              label={preset === 'senior' ? 'รุ่นพี่รหัส (2 หลักแรกของรหัส)' : 'รุ่นน้องรหัส (2 หลักแรกของรหัส)'}
+              hint={cohort >= 50 ? `รหัส ${cohort} = ${yearLabel(cohort)}` : undefined}
+            >
               <Input type="number" min={50} max={99} value={cohort} onChange={(e) => setCohort(Number(e.target.value) || 0)} />
             </Field>
             <Field label="รหัสงาน" hint="ฟอร์มน้องและพี่ที่ใช้รหัสงานเดียวกันจะจับคู่และใช้บัตรร่วมกัน">
@@ -346,9 +400,18 @@ function CreateFormDialog({
                 ))}
               </datalist>
             </Field>
+            {preset === 'junior' && (
+              <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-border p-3 text-sm sm:col-span-2">
+                <input type="checkbox" checked={useRoster} onChange={(e) => setUseRoster(e.target.checked)} className="mt-0.5 h-4 w-4 accent-[hsl(var(--primary))]" />
+                <span>
+                  <span className="block font-semibold">ตรวจสิทธิ์จากรายชื่อนักศึกษาที่นำเข้า</span>
+                  <span className="block text-xs text-muted-foreground">ปิดไว้ = รับทุกคนที่รหัสขึ้นต้นด้วย {cohort || '…'} (ใช้กับชั้นปีที่ยังไม่ได้นำเข้ารายชื่อ)</span>
+                </span>
+              </label>
+            )}
             {linkable.length > 0 && (
               <Field
-                label={`เชื่อมฟอร์มเดิมเป็นฟอร์ม${preset === 'senior' ? 'น้องใหม่' : 'รุ่นพี่'}ของงานนี้`}
+                label={`เชื่อมฟอร์มเดิมเป็นฟอร์ม${preset === 'senior' ? 'น้องรหัส' : 'พี่รหัส'}ของงานนี้`}
                 hint="ฟอร์มที่เลือกจะถูกตั้งบทบาทและรหัสงาน และเปิดตัวเลือกตอบรับเข้าร่วม (ข้อมูลผู้สมัครเดิมอยู่ครบ)"
                 className="sm:col-span-2"
               >
@@ -581,8 +644,8 @@ function FormEditor({
                     onChange={(v) => set('role', v)}
                     options={[
                       { value: 'participant', label: 'ทั่วไป' },
-                      { value: 'junior', label: 'น้องใหม่' },
-                      { value: 'senior', label: 'รุ่นพี่' },
+                      { value: 'junior', label: 'น้องรหัส' },
+                      { value: 'senior', label: 'พี่รหัส' },
                     ]}
                   />
                 </Field>
@@ -614,7 +677,7 @@ function FormEditor({
                   </select>
                 </Field>
                 {draft.eligibility === 'roster' && (
-                  <Field label="รุ่น (2 หลักแรกของรหัส)" hint="เช่น 69 = นักศึกษาปี 1">
+                  <Field label="รุ่น (2 หลักแรกของรหัส)" hint={draft.cohort ? `รหัส ${draft.cohort} = ${yearLabel(draft.cohort)}` : "เช่น 69"}>
                     <Input type="number" min={50} max={99} value={draft.cohort ?? ''} onChange={(e) => set('cohort', e.target.value ? Number(e.target.value) : null)} />
                   </Field>
                 )}

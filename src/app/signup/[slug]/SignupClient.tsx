@@ -27,6 +27,7 @@ import {
 } from 'lucide-react';
 import Navbar from '@/components/Navbar';
 import Footer from '@/components/Footer';
+import AnnouncementList from '@/components/event/AnnouncementList';
 import { SurveyFields } from '@/components/activity/SurveyFields';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -136,7 +137,7 @@ const APP_UI: Record<AppStatus, { label: string; cls: string }> = {
   rejected: { label: 'ไม่ผ่านการคัดเลือก', cls: 'text-rose-600 dark:text-rose-400' },
   cancelled: { label: 'ยกเลิกแล้ว', cls: 'text-muted-foreground' },
 };
-const ROLE_LABEL: Record<Role, string | null> = { participant: null, junior: 'น้องใหม่', senior: 'รุ่นพี่' };
+const ROLE_LABEL: Record<Role, string | null> = { participant: null, junior: 'น้องรหัส', senior: 'พี่รหัส' };
 
 /** เวลาที่เหลือแบบอ่านง่าย */
 const remaining = (iso: string | null | undefined) => {
@@ -437,6 +438,9 @@ export default function SignupClient({ slug }: { slug: string }) {
                 </div>
               )}
             </section>
+
+            {/* ประกาศ (ทุกคน / ตามชั้นปี / ของฟอร์ม-งานนี้) */}
+            <AnnouncementList formSlug={form.slug} />
 
             {/* ยังไม่เข้าสู่ระบบ */}
             {!authLoading && !user && (
@@ -771,23 +775,8 @@ export default function SignupClient({ slug }: { slug: string }) {
 
 /** ผลจับคู่สายรหัส: น้องเห็นคำใบ้ (และชื่อเมื่อถึงเวลาเฉลย) / พี่เห็นรายชื่อน้อง */
 function MatchPanel({ match }: { match: Match }) {
-  if (!match.published) {
-    return (
-      <Panel className="animate-fade-up [animation-delay:80ms]">
-        <div className="flex items-center gap-4">
-          <span className="signup-accent-bg flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl text-white">
-            <Sparkles className="mi mi-pulse mi-loop h-6 w-6" />
-          </span>
-          <div>
-            <p className="font-bold">{match.role === 'junior' ? 'พี่รหัสของคุณกำลังจะมา…' : 'รอประกาศรายชื่อน้องรหัส'}</p>
-            <p className="text-sm text-muted-foreground">
-              {match.role === 'junior' ? 'เมื่อประกาศผล คุณจะเห็นคำใบ้จากพี่ที่นี่ — ลองเดาให้ได้ว่าเป็นใคร!' : 'ทีมงานจะประกาศผลจับคู่เร็ว ๆ นี้ หน้านี้อัปเดตให้อัตโนมัติ'}
-            </p>
-          </div>
-        </div>
-      </Panel>
-    );
-  }
+  // ยังไม่ประกาศผล → ไม่แสดงอะไรเลย (ส่วนจับคู่จะโผล่เองเมื่อแอดมินประกาศ — หน้าอัปเดตสด)
+  if (!match.published) return null;
 
   if (match.role === 'senior') {
     const list = match.juniors ?? [];

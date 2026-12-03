@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { ArrowRight, CalendarClock, CheckCircle2, ClipboardPenLine, Clock3, Inbox, LogIn, ShieldCheck, Users } from 'lucide-react';
 import Navbar from '@/components/Navbar';
 import Footer from '@/components/Footer';
+import AnnouncementList from '@/components/event/AnnouncementList';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/utils';
@@ -103,6 +104,8 @@ export default function SignupIndexClient() {
             <p className="mt-1 text-sm text-[var(--page-text-secondary)]">เลือกงานที่ตรงกับคุณแล้วกดสมัคร — ระบบกรอกชื่อและรหัสนักศึกษาให้อัตโนมัติ</p>
           </div>
         </header>
+
+        <AnnouncementList className="mb-4" />
 
         {!authLoading && !user && forms.length > 0 && (
           <div className="mb-4 flex animate-fade-up flex-col gap-3 rounded-2xl border border-dashed border-[var(--page-border)] p-4 sm:flex-row sm:items-center">

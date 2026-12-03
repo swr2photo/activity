@@ -79,6 +79,6 @@ export type CardHolder = {
 
 export const ROLE_LABEL: Record<CardHolder['role'], string> = {
   participant: 'ผู้เข้าร่วม',
-  junior: 'น้องใหม่',
-  senior: 'รุ่นพี่',
+  junior: 'น้องรหัส',
+  senior: 'พี่รหัส',
 };

@@ -42,7 +42,7 @@ export async function GET(req: NextRequest) {
 
 const SENIOR_STARTER = {
   sections: [
-    { id: 'general', label: 'ข้อมูลรุ่นพี่', order: 0 },
+    { id: 'general', label: 'ข้อมูลพี่รหัส', order: 0 },
     { id: 'clues', label: 'คำใบ้ให้น้องรหัส', description: 'น้องจะเห็นคำใบ้เหล่านี้ (ไม่เห็นชื่อ) จนกว่าจะถึงเวลาเฉลย', order: 1 },
   ],
   questions: [
@@ -54,7 +54,7 @@ const SENIOR_STARTER = {
   ],
 };
 const JUNIOR_STARTER = {
-  sections: [{ id: 'general', label: 'ข้อมูลน้องใหม่', order: 0 }],
+  sections: [{ id: 'general', label: 'ข้อมูลน้องรหัส', order: 0 }],
   questions: [
     { id: 'nickname', type: 'text', question: 'ชื่อเล่น', required: true, sectionId: 'general' },
     { id: 'phone', type: 'tel', question: 'เบอร์โทรศัพท์', required: true, sectionId: 'general' },

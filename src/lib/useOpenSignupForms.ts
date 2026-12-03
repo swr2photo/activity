@@ -26,8 +26,8 @@ export type UpcomingSignupForm = { slug: string; title: string; opensAt: string 
 
 export const SIGNUP_ROLE_LABEL: Record<OpenSignupForm['role'], string> = {
   participant: 'ทั่วไป',
-  junior: 'น้องใหม่',
-  senior: 'รุ่นพี่',
+  junior: 'น้องรหัส',
+  senior: 'พี่รหัส',
 };
 
 /** ใครสมัครได้ (ข้อความสั้น) */

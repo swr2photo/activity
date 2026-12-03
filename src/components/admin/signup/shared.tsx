@@ -66,6 +66,20 @@ export const downloadCsv = (name: string, rows: unknown[][]) => {
   URL.revokeObjectURL(url);
 };
 
+/**
+ * รุ่นของนักศึกษาปี 1 ในปีการศึกษาปัจจุบัน (2 หลักท้ายของปี พ.ศ.) — ปีการศึกษาเริ่มราวเดือนมิถุนายน
+ * เช่น ธ.ค. 2569 → 69, มี.ค. 2570 → 69
+ */
+export function firstYearCohort(now = new Date()): number {
+  const be = now.getFullYear() + 543;
+  return (now.getMonth() >= 5 ? be : be - 1) % 100;
+}
+/** รุ่น → ชั้นปี เช่น 69 → "ปี 1", 67 → "ปี 3" (นอกช่วงปี 1–8 แสดงเป็นรุ่น) */
+export function yearLabel(cohort: number): string {
+  const y = firstYearCohort() - cohort + 1;
+  return y >= 1 && y <= 8 ? `ปี ${y}` : `รุ่น ${cohort}`;
+}
+
 /** datetime-local ↔ ISO (ตามเวลาเครื่อง) */
 export const toLocalInput = (iso: string | null) => {
   if (!iso) return '';

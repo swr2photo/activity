@@ -136,3 +136,23 @@ create table if not exists event_card_designs (
 );
 
 insert into schema_migrations (version) values ('2026-12-02_event_rsvp_match_cards') on conflict do nothing;
+
+-- ประกาศข่าวในระบบสมัคร — ส่งถึงทุกคน / ตามชั้นปี (รหัสขึ้นต้น) / ตามงาน (event_key) / ตามฟอร์ม
+create table if not exists signup_announcements (
+  id           bigserial primary key,
+  title        text not null check (length(title) between 1 and 150),
+  body         text,
+  audience     text not null default 'all' check (audience in ('all', 'years', 'event', 'form')),
+  id_prefixes  text[] not null default '{}',
+  event_key    text,
+  form_id      uuid references signup_forms (id) on delete cascade,
+  pinned       boolean not null default false,
+  published    boolean not null default true,
+  created_by   text,
+  created_at   timestamptz not null default now(),
+  updated_at   timestamptz not null default now()
+);
+
+create index if not exists signup_announcements_feed_idx on signup_announcements (published, pinned desc, created_at desc);
+
+insert into schema_migrations (version) values ('2026-12-03_signup_announcements') on conflict do nothing;

@@ -115,7 +115,7 @@ const MENU_ITEMS: NavEntry[] = [
   {
     id: 'signup-forms',
     label: 'สมัครเข้าร่วมงาน',
-    description: 'ฟอร์มสมัคร เช่น รับน้องปี 1',
+    description: 'ฟอร์มสมัคร สายรหัส และประกาศ',
     icon: <ClipboardPenLine className="mi mi-wiggle h-5 w-5" />,
     permission: 'manage_activities',
   },
