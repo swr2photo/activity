@@ -428,7 +428,7 @@ const Navbar: React.FC = () => {
             ? cn(glassNavBarClass, 'bottom-0 top-auto rounded-t-[1.35rem] border-t pb-[env(safe-area-inset-bottom)]')
             : cn(
                 'top-0 border-b',
-                overHero ? 'border-transparent bg-transparent text-white' : glassNavBarClass,
+                overHero ? 'border-transparent bg-transparent text-[var(--page-text)] dark:text-white' : glassNavBarClass,
                 hideBar && '-translate-y-full'
               )
         )}
@@ -453,10 +453,10 @@ const Navbar: React.FC = () => {
                     <FlaskConical className="mi mi-wiggle h-5 w-5" />
                   </div>
                   <div className="flex min-w-0 flex-col leading-none">
-                    <span className={cn('text-[1.05rem] font-black tracking-tight transition-colors', overHero ? 'text-white' : 'text-[var(--page-text)]')}>
+                    <span className={cn('text-[1.05rem] font-black tracking-tight transition-colors', overHero ? 'text-[var(--page-text)] dark:text-white' : 'text-[var(--page-text)]')}>
                       PSU REGISTER
                     </span>
-                    <span className={cn('mt-1 text-[0.68rem] font-semibold tracking-wide transition-colors', overHero ? 'text-white/55' : 'text-muted-foreground')}>
+                    <span className={cn('mt-1 text-[0.68rem] font-semibold tracking-wide transition-colors', overHero ? 'text-[var(--page-text-secondary)] dark:text-white/55' : 'text-muted-foreground')}>
                       Faculty of Science
                     </span>
                   </div>
@@ -469,7 +469,7 @@ const Navbar: React.FC = () => {
                     className={cn(
                       'relative inline-flex items-center gap-0.5 rounded-2xl border p-1 transition-colors duration-500',
                       overHero
-                        ? 'border-white/12 bg-white/[0.06]'
+                        ? 'border-[var(--page-border)] bg-white/60 dark:border-white/12 dark:bg-white/[0.06]'
                         : 'border-[var(--page-border)] bg-[color-mix(in_srgb,var(--page-bg)_70%,transparent)]'
                     )}
                   >
@@ -478,7 +478,7 @@ const Navbar: React.FC = () => {
                         aria-hidden
                         className={cn(
                           'absolute bottom-1 left-0 top-1 rounded-xl transition-[translate,width,background-color] duration-500 ease-[cubic-bezier(0.34,1.25,0.64,1)]',
-                          overHero ? 'bg-white/15' : 'bg-[var(--page-card-solid)] shadow-[0_1px_3px_rgba(15,23,42,0.08),0_6px_16px_-8px_rgba(10,107,207,0.45)]'
+                          overHero ? 'bg-white shadow-[0_1px_3px_rgba(15,23,42,0.08)] dark:bg-white/15 dark:shadow-none' : 'bg-[var(--page-card-solid)] shadow-[0_1px_3px_rgba(15,23,42,0.08),0_6px_16px_-8px_rgba(10,107,207,0.45)]'
                         )}
                         style={{ width: indicator.w, translate: `${indicator.x}px 0` }}
                       />
@@ -496,10 +496,10 @@ const Navbar: React.FC = () => {
                             'motion-trigger relative z-[1] flex h-9 items-center gap-1.5 rounded-xl px-3.5 text-sm font-bold no-underline transition-colors duration-300',
                             active
                               ? overHero
-                                ? 'text-white'
+                                ? 'text-primary dark:text-white'
                                 : 'text-primary'
                               : overHero
-                                ? 'text-white/60 hover:text-white'
+                                ? 'text-[var(--page-text-secondary)] hover:text-[var(--page-text)] dark:text-white/60 dark:hover:text-white'
                                 : 'text-muted-foreground hover:text-[var(--page-text)]'
                           )}
                         >
@@ -515,19 +515,19 @@ const Navbar: React.FC = () => {
                 <div
                   className={cn(
                     'flex shrink-0 items-center gap-1.5',
-                    overHero && 'text-white [&_.text-muted-foreground]:text-white/60'
+                    overHero && 'dark:text-white dark:[&_.text-muted-foreground]:text-white/60'
                   )}
                 >
                   <div
                     className={cn(
                       'flex items-center gap-0.5 rounded-2xl border p-1 transition-colors duration-500',
                       overHero
-                        ? 'border-white/12 bg-white/[0.06]'
+                        ? 'border-[var(--page-border)] bg-white/60 dark:border-white/12 dark:bg-white/[0.06]'
                         : 'border-[var(--page-border)] bg-[color-mix(in_srgb,var(--page-bg)_70%,transparent)]'
                     )}
                   >
                     <ThemeToggle />
-                    <NotificationCenter className={cn('h-9 w-9', overHero && 'text-white/80 hover:bg-white/10 hover:text-white')} />
+                    <NotificationCenter className={cn('h-9 w-9', overHero && 'dark:text-white/80 dark:hover:bg-white/10 dark:hover:text-white')} />
                   </div>
 
                   {authLoading ? (
@@ -544,7 +544,7 @@ const Navbar: React.FC = () => {
                       disabled={loginBusy}
                       className={cn(
                         'motion-trigger h-10 rounded-xl px-5 font-bold',
-                        overHero && 'bg-white text-slate-900 shadow-none hover:bg-white/90'
+                        overHero && 'dark:bg-white dark:text-slate-900 dark:shadow-none dark:hover:bg-white/90'
                       )}
                     >
                       <LogIn className="mi mi-nudge h-4 w-4" />

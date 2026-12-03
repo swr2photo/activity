@@ -791,3 +791,38 @@ html.dark .shadow-slate-200\/50 { --tw-shadow-color: rgb(0 0 0 / 0.4); }
   .signup-hero::before,
   .signup-hero::after { animation: none; }
 }
+
+/* ---------- หน้าแรก: hero ตามธีม (สว่าง = ฟ้าอ่อนสะอาดตา / มืด = น้ำเงินเข้มลึก) ---------- */
+.home-shell {
+  background: #e9f0f8;
+}
+.dark .home-shell {
+  background: #050914;
+}
+.home-hero {
+  --hero-base: #e9f0f8;
+  --hero-ink: #0f172a;
+  --hero-muted: #475569;
+  --hero-chip-bg: rgba(255, 255, 255, 0.72);
+  --hero-chip-border: rgba(15, 23, 42, 0.08);
+  --hero-atom-glow: rgba(14, 165, 233, 0.14);
+  color: var(--hero-ink);
+  background:
+    radial-gradient(55% 65% at 74% 46%, rgba(14, 165, 233, 0.16) 0%, transparent 70%),
+    radial-gradient(45% 55% at 12% 18%, rgba(10, 107, 207, 0.1) 0%, transparent 70%),
+    radial-gradient(40% 40% at 30% 95%, rgba(16, 185, 129, 0.1) 0%, transparent 70%),
+    linear-gradient(180deg, #f8fbfe 0%, #eef4fa 55%, #e9f0f8 100%);
+}
+.dark .home-hero {
+  --hero-base: #050914;
+  --hero-ink: #ffffff;
+  --hero-muted: rgba(255, 255, 255, 0.66);
+  --hero-chip-bg: rgba(255, 255, 255, 0.06);
+  --hero-chip-border: rgba(255, 255, 255, 0.12);
+  --hero-atom-glow: rgba(56, 189, 248, 0.16);
+  background:
+    radial-gradient(55% 65% at 74% 46%, rgba(14, 116, 144, 0.34) 0%, transparent 70%),
+    radial-gradient(45% 55% at 12% 18%, rgba(10, 107, 207, 0.28) 0%, transparent 70%),
+    radial-gradient(40% 40% at 30% 95%, rgba(16, 185, 129, 0.14) 0%, transparent 70%),
+    linear-gradient(180deg, #050914 0%, #07122a 55%, #050914 100%);
+}

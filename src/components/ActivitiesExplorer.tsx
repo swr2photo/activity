@@ -474,50 +474,38 @@ const HomePage: React.FC<ActivitiesExplorerProps> = ({ initialActivities, initia
     <div
       className={cn(
         "flex min-h-screen flex-col",
-        isActivitiesPage ? "bg-[var(--page-bg)]" : "bg-[#050914]"
+        isActivitiesPage ? "bg-[var(--page-bg)]" : "home-shell"
       )}
     >
       <DeferredNavbar />
 
       {/* ===================== Hero — เฉพาะหน้าแรก ===================== */}
       {!isActivitiesPage && (
-      <section className="relative z-[1] isolate overflow-hidden bg-[#050914] text-white">
-        {/* พื้นหลัง: แสงไล่เฉดนุ่ม ๆ (ไม่มีกริด/จุด) */}
-        <div
-          aria-hidden
-          className="absolute inset-0 -z-[3]"
-          style={{
-            background: `
-              radial-gradient(55% 65% at 74% 46%, rgba(14,116,144,0.38) 0%, transparent 70%),
-              radial-gradient(45% 55% at 12% 18%, rgba(10,107,207,0.32) 0%, transparent 70%),
-              radial-gradient(40% 40% at 30% 95%, rgba(16,185,129,0.16) 0%, transparent 70%),
-              linear-gradient(180deg, #050914 0%, #07122a 55%, #050914 100%)
-            `,
-          }}
-        />
+      <section className="home-hero relative z-[1] isolate overflow-hidden">
+        {/* พื้นหลัง: แสงไล่เฉดนุ่ม ๆ ตามธีม (สว่าง = ฟ้าอ่อน / มืด = น้ำเงินเข้ม) — ดู .home-hero ใน globals.css */}
 
         {/* วิดีโอพื้นหลัง (ไม่บังคับ) — เปิดได้ด้วย NEXT_PUBLIC_HERO_VIDEO_URL */}
         {HERO_VIDEO ? (
           <>
             <DeferredHeroVideo src={HERO_VIDEO} poster={HERO_POSTER} />
-            <div aria-hidden className="absolute inset-0 -z-[1] bg-[#050914]/80" />
+            <div aria-hidden className="absolute inset-0 -z-[1] bg-[var(--hero-base)]/85" />
           </>
         ) : null}
 
         <Link
           href="/"
           aria-label="PSU REGISTER หน้าแรก"
-          className="motion-trigger absolute left-4 top-4 z-10 inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/10 px-3 py-2 text-xs font-black tracking-wide text-white backdrop-blur-md lg:hidden"
+          className="motion-trigger absolute left-4 top-4 z-10 inline-flex items-center gap-2 rounded-full border border-[var(--hero-chip-border)] bg-[var(--hero-chip-bg)] px-3 py-2 text-xs font-black tracking-wide text-[var(--hero-ink)] backdrop-blur-md lg:hidden"
         >
-          <FlaskConical className="mi mi-wiggle h-3.5 w-3.5 text-cyan-300" />
+          <FlaskConical className="mi mi-wiggle h-3.5 w-3.5 text-cyan-600 dark:text-cyan-300" />
           PSU REGISTER
         </Link>
 
         <div className="mx-auto grid min-h-[80svh] w-full max-w-6xl grid-cols-1 items-center gap-2 px-5 pb-24 pt-16 md:min-h-[86svh] md:grid-cols-[1fr_1.05fr] md:gap-8 md:pb-28 md:pt-10 lg:pt-24">
           {/* ข้อความ — สั้น กระชับ */}
           <div className="order-2 text-center md:order-1 md:text-left">
-            <p className="mb-5 inline-flex animate-fade-down items-center gap-2 rounded-full border border-white/12 bg-white/[0.06] px-3.5 py-1.5 text-[0.8rem] font-semibold text-white/80 backdrop-blur-md">
-              <CalendarCheck className="mi mi-pulse mi-loop h-4 w-4 text-emerald-300" />
+            <p className="mb-5 inline-flex animate-fade-down items-center gap-2 rounded-full border border-[var(--hero-chip-border)] bg-[var(--hero-chip-bg)] px-3.5 py-1.5 text-[0.8rem] font-semibold text-[var(--hero-muted)] backdrop-blur-md">
+              <CalendarCheck className="mi mi-pulse mi-loop h-4 w-4 text-emerald-600 dark:text-emerald-300" />
               {loading
                 ? "กำลังโหลดกิจกรรม"
                 : counts.active > 0
@@ -534,7 +522,7 @@ const HomePage: React.FC<ActivitiesExplorerProps> = ({ initialActivities, initia
               <span className="text-gradient-brand animate-gradient-x">ที่คุณชอบ</span>
             </h1>
 
-            <p className="mx-auto mt-4 max-w-md animate-fade-up text-base text-white/65 [animation-delay:150ms] md:mx-0 md:text-lg">
+            <p className="mx-auto mt-4 max-w-md animate-fade-up text-base text-[var(--hero-muted)] [animation-delay:150ms] md:mx-0 md:text-lg">
               ลงทะเบียนกิจกรรมคณะวิทยาศาสตร์ ม.อ. ในไม่กี่คลิก
             </p>
 
@@ -542,7 +530,7 @@ const HomePage: React.FC<ActivitiesExplorerProps> = ({ initialActivities, initia
               <Button
                 type="button"
                 onClick={scrollToActivities}
-                className="motion-trigger shine h-auto rounded-full bg-white px-8 py-3.5 text-base font-bold text-slate-900 shadow-[0_12px_32px_rgba(255,255,255,0.16)] hover:-translate-y-0.5 hover:bg-white hover:shadow-[0_18px_44px_rgba(34,211,238,0.35)]"
+                className="motion-trigger shine h-auto rounded-full bg-slate-900 px-8 py-3.5 text-base font-bold text-white shadow-[0_12px_28px_-10px_rgba(15,23,42,0.45)] hover:-translate-y-0.5 hover:bg-slate-800 hover:shadow-[0_18px_36px_-12px_rgba(10,107,207,0.45)] dark:bg-white dark:text-slate-900 dark:shadow-[0_12px_32px_rgba(255,255,255,0.14)] dark:hover:bg-white dark:hover:shadow-[0_18px_44px_rgba(34,211,238,0.3)]"
               >
                 ดูกิจกรรม
                 <ArrowDown className="mi mi-bounce h-4 w-4" />
@@ -555,7 +543,7 @@ const HomePage: React.FC<ActivitiesExplorerProps> = ({ initialActivities, initia
             <div
               aria-hidden
               className="absolute inset-[14%] rounded-full"
-              style={{ background: "radial-gradient(closest-side, rgba(56,189,248,0.18), transparent)" }}
+              style={{ background: "radial-gradient(closest-side, var(--hero-atom-glow), transparent)" }}
             />
             <PhysicsAtom className="absolute inset-0" />
           </div>
@@ -615,7 +603,7 @@ const HomePage: React.FC<ActivitiesExplorerProps> = ({ initialActivities, initia
 
             {/* Right Content */}
             <div className="col-span-12 md:col-span-9 lg:col-span-9">
-              {/* ฟอร์มสมัครที่กำลังเปิดรับ (เช่น รับน้องปี 1) */}
+              {/* ฟอร์มสมัครที่กำลังเปิดรับ (ทุกชั้นปี) */}
               <OpenSignupBanner />
 
               {/* Floating Search Bar + Quick Filter Pills */}
@@ -699,44 +687,17 @@ const HomePage: React.FC<ActivitiesExplorerProps> = ({ initialActivities, initia
                         <CalendarCheck className="h-5 w-5" />
                         เปิดรับสมัคร: <CountUp value={counts.active} />
                       </Badge>
-                      <span
-                        role="status"
-                        title={
-                          liveStatus === "live"
-                            ? "ข้อมูลอัปเดตอัตโนมัติแบบเรียลไทม์"
-                            : liveStatus === "connecting"
-                              ? "กำลังเชื่อมต่อการอัปเดตสด"
-                              : "ไม่ได้เชื่อมต่อการอัปเดตสด — กดรีเฟรชเพื่อดึงข้อมูลล่าสุด"
-                        }
-                        className={cn(
-                          "hidden h-12 items-center gap-2 rounded-xl border px-3 text-xs font-bold sm:inline-flex",
-                          liveStatus === "live"
-                            ? "border-emerald-500/25 text-emerald-700 dark:text-emerald-400"
-                            : liveStatus === "connecting"
-                              ? "border-[var(--page-border)] text-[var(--page-text-secondary)]"
-                              : "border-amber-500/30 text-amber-700 dark:text-amber-400"
-                        )}
-                      >
-                        <span className="relative flex h-2.5 w-2.5">
-                          {liveStatus === "live" && (
-                            <span className="absolute inset-0 animate-ping rounded-full bg-emerald-500 opacity-60" />
-                          )}
-                          <span
-                            className={cn(
-                              "relative h-2.5 w-2.5 rounded-full",
-                              liveStatus === "live" ? "bg-emerald-500" : liveStatus === "connecting" ? "animate-blink bg-slate-400" : "bg-amber-500"
-                            )}
-                          />
-                        </span>
-                        {liveStatus === "live" ? "สด" : liveStatus === "connecting" ? "กำลังเชื่อม" : "ออฟไลน์"}
-                      </span>
                       <Button
                         variant="outline"
                         size="icon"
                         onClick={handleRefresh}
                         disabled={refreshing}
                         aria-label="รีเฟรชรายการกิจกรรม"
-                        title="รีเฟรชรายการกิจกรรม"
+                        title={
+                          liveStatus === "offline"
+                            ? "ไม่ได้เชื่อมต่อการอัปเดตอัตโนมัติ — กดเพื่อดึงข้อมูลล่าสุด"
+                            : "รีเฟรชรายการกิจกรรม"
+                        }
                         className="group h-12 w-12 rounded-xl border-[var(--page-border)] bg-[var(--page-card-solid)] text-[var(--page-text)] hover:bg-[var(--page-bg)] hover:text-primary"
                       >
                         <RefreshCw

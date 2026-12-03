@@ -13,6 +13,7 @@ import { cn } from "@/lib/utils";
  * - นิวเคลียสประกอบจากโปรตอน/นิวตรอนทรงกลมแรเงาตามทิศแสง สั่นเล็กน้อยแบบความร้อน
  * - มุมกล้องตามตำแหน่งเมาส์ด้วยสปริงหน่วง (damped spring) ไม่กระตุก
  * - หยุดวาดเมื่อเลื่อนพ้นจอ/สลับแท็บ และแสดงภาพนิ่งเมื่อผู้ใช้ตั้งค่าลดการเคลื่อนไหว
+ * - สีตามธีม: โหมดมืดใช้แสงเรืองแบบบวกสี (lighter) / โหมดสว่างใช้เส้นสีเข้มขึ้นแบบปกติ (มองเห็นบนพื้นขาว)
  */
 
 type Vec3 = [number, number, number];
@@ -157,6 +158,9 @@ export default function PhysicsAtom({ className }: { className?: string }) {
       return { x: w / 2 + q[0] * scale * s, y: h / 2 + q[1] * scale * s, z: q[2], s };
     };
 
+    // ธีม: อ่านจาก <html class="dark"> (สลับธีมแล้ววาดเฟรมถัดไปด้วยสีใหม่ทันที)
+    let dark = document.documentElement.classList.contains("dark");
+
     const drawSphere = (x: number, y: number, r: number, light: string, mid: string, dark: string, alpha: number) => {
       const g = ctx.createRadialGradient(x - r * 0.38, y - r * 0.42, r * 0.08, x, y, r);
       g.addColorStop(0, light);
@@ -210,8 +214,8 @@ export default function PhysicsAtom({ className }: { className?: string }) {
 
       // แสงเรืองรอบนิวเคลียส
       const halo = ctx.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, scale * 0.9);
-      halo.addColorStop(0, "rgba(56,189,248,0.22)");
-      halo.addColorStop(0.35, "rgba(14,116,144,0.08)");
+      halo.addColorStop(0, dark ? "rgba(56,189,248,0.18)" : "rgba(14,165,233,0.12)");
+      halo.addColorStop(0.35, dark ? "rgba(14,116,144,0.07)" : "rgba(14,116,144,0.04)");
       halo.addColorStop(1, "rgba(0,0,0,0)");
       ctx.globalAlpha = 1;
       ctx.fillStyle = halo;
@@ -223,8 +227,8 @@ export default function PhysicsAtom({ className }: { className?: string }) {
         const pts = orbitPaths[o].map((p) => project(p, spin));
         for (let i = 1; i < pts.length; i++) {
           const z = (pts[i].z + pts[i - 1].z) / 2;
-          ctx.globalAlpha = 0.08 + 0.22 * (1 - (z + 1) / 2);
-          ctx.strokeStyle = `hsl(${electrons[o].hue} 90% 72%)`;
+          ctx.globalAlpha = (dark ? 0.08 : 0.1) + (dark ? 0.22 : 0.26) * (1 - (z + 1) / 2);
+          ctx.strokeStyle = dark ? `hsl(${electrons[o].hue} 90% 72%)` : `hsl(${electrons[o].hue} 70% 42%)`;
           ctx.beginPath();
           ctx.moveTo(pts[i - 1].x, pts[i - 1].y);
           ctx.lineTo(pts[i].x, pts[i].y);
@@ -259,12 +263,12 @@ export default function PhysicsAtom({ className }: { className?: string }) {
           z: head.z,
           draw: () => {
             // หางแสง: บางและจางลงตามอายุ
-            ctx.globalCompositeOperation = "lighter";
+            ctx.globalCompositeOperation = dark ? "lighter" : "source-over";
             const tr = el.trail.map((p) => project(p, spin));
             for (let i = 1; i < tr.length; i++) {
               const f = i / tr.length;
-              ctx.globalAlpha = f * f * 0.55;
-              ctx.strokeStyle = `hsl(${el.hue} 95% 68%)`;
+              ctx.globalAlpha = f * f * (dark ? 0.5 : 0.45);
+              ctx.strokeStyle = dark ? `hsl(${el.hue} 95% 68%)` : `hsl(${el.hue} 85% 45%)`;
               ctx.lineWidth = 0.5 + f * 2.6 * tr[i].s;
               ctx.beginPath();
               ctx.moveTo(tr[i - 1].x, tr[i - 1].y);
@@ -273,16 +277,17 @@ export default function PhysicsAtom({ className }: { className?: string }) {
             }
             const depth = 0.55 + 0.45 * (1 - (head.z + 1) / 2);
             const r = 0.026 * scale * head.s;
-            const glow = ctx.createRadialGradient(head.x, head.y, 0, head.x, head.y, r * 5);
-            glow.addColorStop(0, `hsla(${el.hue}, 100%, 75%, ${0.75 * depth})`);
+            const gr = r * (dark ? 4 : 3);
+            const glow = ctx.createRadialGradient(head.x, head.y, 0, head.x, head.y, gr);
+            glow.addColorStop(0, dark ? `hsla(${el.hue}, 100%, 75%, ${0.6 * depth})` : `hsla(${el.hue}, 90%, 55%, ${0.3 * depth})`);
             glow.addColorStop(1, `hsla(${el.hue}, 100%, 60%, 0)`);
             ctx.globalAlpha = 1;
             ctx.fillStyle = glow;
             ctx.beginPath();
-            ctx.arc(head.x, head.y, r * 5, 0, Math.PI * 2);
+            ctx.arc(head.x, head.y, gr, 0, Math.PI * 2);
             ctx.fill();
             ctx.globalCompositeOperation = "source-over";
-            drawSphere(head.x, head.y, r, "#ffffff", `hsl(${el.hue} 95% 70%)`, `hsl(${el.hue} 80% 35%)`, depth);
+            drawSphere(head.x, head.y, r, "#ffffff", dark ? `hsl(${el.hue} 95% 70%)` : `hsl(${el.hue} 90% 52%)`, `hsl(${el.hue} 80% ${dark ? 35 : 28}%)`, depth);
           },
         });
       }
@@ -315,6 +320,12 @@ export default function PhysicsAtom({ className }: { className?: string }) {
       frame(performance.now());
     }
 
+    const themeObserver = new MutationObserver(() => {
+      dark = document.documentElement.classList.contains("dark");
+      if (!running) frame(performance.now());
+    });
+    themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+
     let visible = true;
     const sync = () => (visible && document.visibilityState === "visible" ? start() : stop());
     const io = new IntersectionObserver(([entry]) => {
@@ -326,6 +337,7 @@ export default function PhysicsAtom({ className }: { className?: string }) {
 
     return () => {
       stop();
+      themeObserver.disconnect();
       io.disconnect();
       ro.disconnect();
       document.removeEventListener("visibilitychange", sync);
