@@ -17,6 +17,7 @@ import {
   GraduationCap,
   UserRound,
   CalendarDays,
+  ClipboardPenLine,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
@@ -220,6 +221,14 @@ const Navbar: React.FC = () => {
       motion: 'flip',
       match: (p: string) =>
         p === '/activities' || p.startsWith('/register') || p.startsWith('/r/'),
+    },
+    {
+      label: 'สมัครงาน',
+      path: '/signup',
+      icon: ClipboardPenLine,
+      activeIcon: ClipboardPenLine,
+      motion: 'wiggle',
+      match: (p: string) => p.startsWith('/signup') || p.startsWith('/card/'),
     },
     ...(user
       ? [

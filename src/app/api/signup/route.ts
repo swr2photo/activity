@@ -4,14 +4,15 @@ import { getSql, isDbConfigured } from '@/lib/db';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-/** GET /api/signup — ฟอร์มที่กำลังเปิดรับสมัคร (ใช้แสดงแบนเนอร์บนหน้าแรก) */
+/** GET /api/signup — ฟอร์มที่กำลังเปิดรับสมัคร + ที่จะเปิดเร็ว ๆ นี้ (การ์ดหน้าแรก และหน้า /signup) */
 export async function GET() {
-  if (!isDbConfigured()) return NextResponse.json({ forms: [] });
+  if (!isDbConfigured()) return NextResponse.json({ forms: [], upcoming: [] });
   try {
     const sql = getSql();
-    const [rows, [next]] = await Promise.all([
+    const [rows, upcoming] = await Promise.all([
       sql`
-        select f.slug, f.title, f.closes_at, f.capacity, f.eligibility, f.cohort, f.show_count, f.role, f.accent,
+        select f.slug, f.title, f.description, f.closes_at, f.capacity, f.eligibility, f.cohort, f.id_prefixes,
+               f.show_count, f.role, f.accent,
                (select count(*)::int from signup_applications a
                  where a.form_id = f.id and a.status <> 'cancelled' and a.attending) as active
         from signup_forms f
@@ -19,30 +20,39 @@ export async function GET() {
           and (f.opens_at is null or f.opens_at <= now())
           and (f.closes_at is null or f.closes_at > now())
         order by f.closes_at nulls last, f.created_at desc
+        limit 20
+      `,
+      // ฟอร์มที่จะเปิดรับ — แสดง “เร็ว ๆ นี้” และให้หน้าเว็บดึงใหม่ตรงเวลาเปิดพอดี
+      sql`
+        select slug, title, opens_at, role from signup_forms
+        where is_open and opens_at > now()
+        order by opens_at
         limit 5
       `,
-      // ฟอร์มถัดไปที่จะเปิดรับ — ให้หน้าเว็บดึงใหม่ตรงเวลาเปิดพอดี
-      sql`select min(opens_at) as at from signup_forms where is_open and opens_at > now()`,
     ]);
+    const iso = (v: unknown) => (v ? new Date(v as string).toISOString() : null);
     return NextResponse.json(
       {
-        nextOpensAt: next?.at ? new Date(next.at).toISOString() : null,
+        nextOpensAt: iso(upcoming[0]?.opens_at),
         forms: rows.map((r: any) => ({
           slug: r.slug,
           title: r.title,
-          closesAt: r.closes_at ? new Date(r.closes_at).toISOString() : null,
+          description: r.description ? String(r.description).slice(0, 220) : null,
+          closesAt: iso(r.closes_at),
           capacity: r.capacity,
           active: r.show_count === false ? null : r.active,
           role: r.role,
           accent: r.accent,
           eligibility: r.eligibility,
           cohort: r.cohort,
+          idPrefixes: r.id_prefixes ?? [],
         })),
+        upcoming: upcoming.map((r: any) => ({ slug: r.slug, title: r.title, opensAt: iso(r.opens_at), role: r.role })),
       },
       { headers: { 'Cache-Control': 'public, max-age=0, s-maxage=30, stale-while-revalidate=60' } }
     );
   } catch (err) {
     console.error('[api/signup]', err);
-    return NextResponse.json({ forms: [] });
+    return NextResponse.json({ forms: [], upcoming: [] });
   }
 }

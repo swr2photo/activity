@@ -1,0 +1,268 @@
+'use client';
+
+import React, { useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
+import { ArrowRight, CalendarClock, CheckCircle2, ClipboardPenLine, Clock3, Inbox, LogIn, ShieldCheck, Users } from 'lucide-react';
+import Navbar from '@/components/Navbar';
+import Footer from '@/components/Footer';
+import { Button } from '@/components/ui/button';
+import { Skeleton } from '@/components/ui/skeleton';
+import { cn } from '@/lib/utils';
+import { formatThai } from '@/lib/datetime';
+import { accentVars } from '@/lib/signupTheme';
+import { auth } from '@/lib/firebase';
+import { notifyAuthError, useAuth } from '@/lib/firebaseAuth';
+import { eligibilityText, SIGNUP_ROLE_LABEL, useOpenSignupForms, type OpenSignupForm } from '@/lib/useOpenSignupForms';
+
+type MyStatus =
+  | { kind: 'applied'; approved: boolean; rejected: boolean }
+  | { kind: 'declined' }
+  | { kind: 'eligible' }
+  | { kind: 'ineligible'; reason: string | null };
+
+type RoleFilter = 'all' | OpenSignupForm['role'];
+
+const remaining = (iso: string) => {
+  const ms = Date.parse(iso) - Date.now();
+  if (ms <= 0) return null;
+  const d = Math.floor(ms / 86_400_000);
+  const h = Math.floor((ms % 86_400_000) / 3_600_000);
+  const m = Math.floor((ms % 3_600_000) / 60_000);
+  return d > 0 ? `${d} วัน ${h} ชม.` : h > 0 ? `${h} ชม. ${m} นาที` : `${Math.max(1, m)} นาที`;
+};
+const shortDate = (iso: string) => formatThai(new Date(iso), { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+
+/** สถานะของผู้ใช้ในแต่ละฟอร์ม (เฉพาะเมื่อเข้าสู่ระบบแล้ว) — ดึงพร้อมกันทุกฟอร์ม */
+function useMyStatuses(forms: OpenSignupForm[], enabled: boolean) {
+  const [map, setMap] = useState<Record<string, MyStatus>>({});
+  const key = forms.map((f) => f.slug).join('|');
+
+  useEffect(() => {
+    if (!enabled || !key) return;
+    let alive = true;
+    (async () => {
+      const token = await auth.currentUser?.getIdToken().catch(() => undefined);
+      if (!token) return;
+      const entries = await Promise.all(
+        key.split('|').map(async (slug) => {
+          try {
+            const res = await fetch(`/api/signup/${encodeURIComponent(slug)}`, { headers: { Authorization: `Bearer ${token}` }, cache: 'no-store' });
+            if (!res.ok) return null;
+            const me = (await res.json())?.me;
+            if (!me) return null;
+            const app = me.application && me.application.status !== 'cancelled' ? me.application : null;
+            const status: MyStatus = app
+              ? app.attending === false
+                ? { kind: 'declined' }
+                : { kind: 'applied', approved: app.status === 'approved', rejected: app.status === 'rejected' }
+              : me.eligible
+                ? { kind: 'eligible' }
+                : { kind: 'ineligible', reason: me.reason ?? null };
+            return [slug, status] as const;
+          } catch {
+            return null;
+          }
+        })
+      );
+      if (alive) setMap(Object.fromEntries(entries.filter((e): e is readonly [string, MyStatus] => e !== null)));
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [key, enabled]);
+
+  return enabled ? map : {};
+}
+
+export default function SignupIndexClient() {
+  const { user, loading: authLoading, login } = useAuth();
+  const { forms, upcoming, loaded } = useOpenSignupForms();
+  const statuses = useMyStatuses(forms, Boolean(user) && !authLoading);
+  const [filter, setFilter] = useState<RoleFilter>('all');
+
+  const roles = useMemo(() => [...new Set(forms.map((f) => f.role))], [forms]);
+  const list = useMemo(() => {
+    const rank = (f: OpenSignupForm) => {
+      const s = statuses[f.slug];
+      if (!s) return 1;
+      return s.kind === 'eligible' ? 0 : s.kind === 'ineligible' ? 3 : 2;
+    };
+    return forms.filter((f) => filter === 'all' || f.role === filter).sort((a, b) => rank(a) - rank(b));
+  }, [forms, filter, statuses]);
+
+  return (
+    <div className="relative flex min-h-screen flex-col bg-[var(--page-bg)] text-[var(--page-text)]">
+      <Navbar />
+      <main className="mx-auto w-full max-w-3xl flex-1 px-4 pb-28 pt-6 lg:pb-12">
+        <header className="mb-5 flex animate-fade-up items-start gap-3">
+          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
+            <ClipboardPenLine className="h-5 w-5" />
+          </span>
+          <div>
+            <h1 className="text-2xl font-extrabold leading-tight sm:text-3xl">สมัครเข้าร่วมงาน</h1>
+            <p className="mt-1 text-sm text-[var(--page-text-secondary)]">เลือกงานที่ตรงกับคุณแล้วกดสมัคร — ระบบกรอกชื่อและรหัสนักศึกษาให้อัตโนมัติ</p>
+          </div>
+        </header>
+
+        {!authLoading && !user && forms.length > 0 && (
+          <div className="mb-4 flex animate-fade-up flex-col gap-3 rounded-2xl border border-dashed border-[var(--page-border)] p-4 sm:flex-row sm:items-center">
+            <p className="flex-1 text-sm text-[var(--page-text-secondary)]">เข้าสู่ระบบเพื่อดูว่างานไหนที่คุณสมัครได้ และงานที่สมัครไปแล้ว</p>
+            <Button size="sm" variant="outline" onClick={() => login().catch(notifyAuthError)} className="motion-trigger shrink-0">
+              <LogIn className="mi mi-nudge h-4 w-4" />
+              เข้าสู่ระบบด้วย PSU Microsoft
+            </Button>
+          </div>
+        )}
+
+        {roles.length > 1 && (
+          <div role="tablist" aria-label="กรองตามกลุ่ม" className="mb-4 flex flex-wrap gap-1.5">
+            {(['all', ...roles] as RoleFilter[]).map((r) => (
+              <button
+                key={r}
+                type="button"
+                role="tab"
+                aria-selected={filter === r}
+                onClick={() => setFilter(r)}
+                className={cn(
+                  'rounded-full border px-3.5 py-1.5 text-sm font-semibold transition-colors',
+                  filter === r
+                    ? 'border-primary/40 bg-primary/10 text-primary'
+                    : 'border-[var(--page-border)] text-[var(--page-text-secondary)] hover:text-[var(--page-text)]'
+                )}
+              >
+                {r === 'all' ? `ทั้งหมด (${forms.length})` : `${SIGNUP_ROLE_LABEL[r]} (${forms.filter((f) => f.role === r).length})`}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {!loaded ? (
+          <div className="space-y-3">
+            <Skeleton className="h-40 rounded-2xl" />
+            <Skeleton className="h-40 rounded-2xl" />
+          </div>
+        ) : forms.length === 0 ? (
+          <div className="rounded-2xl border border-dashed border-[var(--page-border)] py-14 text-center text-sm text-[var(--page-text-secondary)]">
+            <Inbox className="mx-auto mb-3 h-9 w-9 opacity-50" />
+            ตอนนี้ยังไม่มีงานที่เปิดรับสมัคร
+          </div>
+        ) : (
+          <div className="stagger space-y-3">
+            {list.map((f, i) => (
+              <FormCard key={f.slug} form={f} status={statuses[f.slug]} index={i} />
+            ))}
+          </div>
+        )}
+
+        {upcoming.length > 0 && (
+          <section className="mt-8">
+            <h2 className="mb-2 text-sm font-bold text-[var(--page-text-secondary)]">เร็ว ๆ นี้</h2>
+            <ul className="divide-y divide-[var(--page-border)] overflow-hidden rounded-2xl border border-[var(--page-border)] bg-[var(--page-card-solid)]">
+              {upcoming.map((u) => (
+                <li key={u.slug} className="flex items-center gap-3 px-4 py-3 text-sm">
+                  <Clock3 className="h-4 w-4 shrink-0 text-[var(--page-text-secondary)]" />
+                  <span className="min-w-0 flex-1 truncate font-semibold">{u.title}</span>
+                  {u.opensAt && <span className="shrink-0 text-xs text-[var(--page-text-secondary)]">เปิดรับ {shortDate(u.opensAt)}</span>}
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+      </main>
+      <Footer />
+    </div>
+  );
+}
+
+function StatusChip({ status }: { status?: MyStatus }) {
+  if (!status) return null;
+  const ui =
+    status.kind === 'applied'
+      ? status.rejected
+        ? { text: 'ไม่ผ่านการคัดเลือก', cls: 'bg-rose-500/10 text-rose-700 dark:text-rose-300' }
+        : { text: status.approved ? 'สมัครแล้ว · อนุมัติ' : 'สมัครแล้ว', cls: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300' }
+      : status.kind === 'declined'
+        ? { text: 'แจ้งไม่เข้าร่วม', cls: 'bg-slate-500/10 text-slate-600 dark:text-slate-300' }
+        : status.kind === 'eligible'
+          ? { text: 'คุณสมัครได้', cls: 'bg-primary/10 text-primary' }
+          : { text: 'ไม่ตรงเงื่อนไข', cls: 'bg-slate-500/10 text-slate-500 dark:text-slate-400' };
+  return (
+    <span className={cn('inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-semibold', ui.cls)}>
+      {status.kind === 'applied' && !status.rejected && <CheckCircle2 className="h-3.5 w-3.5" />}
+      {ui.text}
+    </span>
+  );
+}
+
+function FormCard({ form: f, status, index }: { form: OpenSignupForm; status?: MyStatus; index: number }) {
+  const pct = f.capacity && f.active != null ? Math.min(100, Math.round((f.active / f.capacity) * 100)) : null;
+  const left = f.closesAt ? remaining(f.closesAt) : null;
+  const cta =
+    status?.kind === 'applied' ? 'ดูใบสมัคร' : status?.kind === 'declined' ? 'ดูรายละเอียด' : status?.kind === 'ineligible' ? 'ดูรายละเอียด' : 'สมัคร';
+  const primary = !status || status.kind === 'eligible';
+  const muted = status?.kind === 'ineligible';
+
+  return (
+    <article
+      style={{ ...accentVars(f.accent), '--i': index } as React.CSSProperties}
+      className={cn(
+        'relative overflow-hidden rounded-2xl border border-[var(--page-border)] bg-[var(--page-card-solid)] p-4 pl-5 shadow-[var(--page-shadow)] transition-[border-color,opacity] hover:border-[color-mix(in_oklab,var(--acc-a)_35%,var(--page-border))] sm:p-5 sm:pl-6',
+        muted && 'opacity-75'
+      )}
+    >
+      <span aria-hidden className="absolute inset-y-0 left-0 w-1 bg-[var(--acc-a)] opacity-60" />
+      <div className="flex flex-wrap items-center gap-1.5 text-xs">
+        <span className="rounded-md bg-[var(--page-bg)] px-2 py-0.5 font-semibold text-[var(--page-text-secondary)]">
+          {f.role === 'participant' ? 'ทั่วไป' : `สำหรับ${SIGNUP_ROLE_LABEL[f.role]}`}
+        </span>
+        <StatusChip status={status} />
+      </div>
+
+      <h2 className="mt-2 text-base font-bold leading-snug sm:text-lg">{f.title}</h2>
+      {f.description && <p className="mt-1 line-clamp-2 text-sm text-[var(--page-text-secondary)]">{f.description}</p>}
+
+      <ul className="mt-3 grid gap-1.5 text-xs text-[var(--page-text-secondary)] sm:grid-cols-2 sm:text-[13px]">
+        <li className="flex items-center gap-1.5">
+          <ShieldCheck className="h-4 w-4 shrink-0" />
+          {eligibilityText(f)}
+        </li>
+        {f.closesAt && (
+          <li className="flex items-center gap-1.5">
+            <CalendarClock className="h-4 w-4 shrink-0" />
+            ปิดรับ {shortDate(f.closesAt)}
+            {left && <span className="font-semibold text-[var(--page-text)]">· เหลือ {left}</span>}
+          </li>
+        )}
+        {f.active != null && (
+          <li className="flex items-center gap-1.5">
+            <Users className="h-4 w-4 shrink-0" />
+            สมัครแล้ว {f.active.toLocaleString('th-TH')}
+            {f.capacity ? ` / ${f.capacity.toLocaleString('th-TH')}` : ''} คน
+          </li>
+        )}
+      </ul>
+      {pct !== null && (
+        <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[var(--page-bg)]">
+          <div className="h-full rounded-full bg-[var(--acc-a)] opacity-60" style={{ width: `${pct}%` }} />
+        </div>
+      )}
+
+      <div className="mt-4 flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-between">
+        <p className="min-w-0 text-xs text-[var(--page-text-secondary)]">
+          {status?.kind === 'ineligible' && status.reason ? status.reason : ''}
+        </p>
+        <Button
+          asChild
+          size="sm"
+          variant="outline"
+          className={cn('motion-trigger shrink-0', primary && 'border-primary/25 bg-primary/10 text-primary hover:bg-primary/15 hover:text-primary')}
+        >
+          <Link href={`/signup/${f.slug}`}>
+            {cta}
+            <ArrowRight className="mi mi-nudge h-4 w-4" />
+          </Link>
+        </Button>
+      </div>
+    </article>
+  );
+}

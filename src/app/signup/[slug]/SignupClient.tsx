@@ -367,9 +367,9 @@ export default function SignupClient({ slug }: { slug: string }) {
       />
 
       <main className="relative mx-auto w-full max-w-2xl flex-1 px-4 pb-28 pt-6 lg:pb-12">
-        <Link href="/" className="mb-4 inline-flex items-center gap-1.5 text-sm font-semibold text-muted-foreground hover:text-foreground">
+        <Link href="/signup" className="mb-4 inline-flex items-center gap-1.5 text-sm font-semibold text-muted-foreground hover:text-foreground">
           <ArrowLeft className="h-4 w-4" />
-          หน้าแรก
+          งานที่เปิดรับสมัคร
         </Link>
 
         {notFound ? (
