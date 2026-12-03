@@ -1212,7 +1212,10 @@ function Applicants({ form }: { form: AdminForm }) {
 
       {filter === 'not_applied' ? (
         notAppliedList.length === 0 ? (
-          <EmptyState text="ทุกคนในรายชื่อสมัครแล้ว 🎉" />
+          <EmptyState
+            icon={<PartyPopper className="mx-auto mb-2 h-8 w-8 text-emerald-500" />}
+            text="ทุกคนในรายชื่อสมัครครบแล้ว"
+          />
         ) : (
           <div className="overflow-hidden rounded-2xl border border-border">
             <div className="max-h-[60vh] divide-y divide-border overflow-y-auto">
@@ -1527,10 +1530,10 @@ function EditApplicationDialog({
   );
 }
 
-function EmptyState({ text }: { text: string }) {
+function EmptyState({ text, icon }: { text: string; icon?: React.ReactNode }) {
   return (
     <div className="rounded-2xl border border-dashed border-border py-10 text-center text-sm text-muted-foreground">
-      <Inbox className="mx-auto mb-2 h-8 w-8 animate-float opacity-50" />
+      {icon ?? <Inbox className="mx-auto mb-2 h-8 w-8 animate-float opacity-50" />}
       {text}
     </div>
   );

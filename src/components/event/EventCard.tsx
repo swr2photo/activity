@@ -177,14 +177,27 @@ export const EventCardSvg = forwardRef<SVGSVGElement, Props>(function EventCardS
 
         {/* ท้ายบัตร: วัน เวลา สถานที่ */}
         {design.dateText && (
-          <text x={56} y={888} fill="#fff" fontFamily={FONT} fontSize={26} fontWeight={700}>
-            📅 {fit(design.dateText, 30)}
-          </text>
+          <g>
+            <g transform="translate(56 866)" fill="none" stroke="#fff" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+              <path d="M8 2v4M16 2v4" />
+              <rect width="18" height="18" x="3" y="4" rx="2" />
+              <path d="M3 10h18" />
+            </g>
+            <text x={90} y={888} fill="#fff" fontFamily={FONT} fontSize={26} fontWeight={700}>
+              {fit(design.dateText, 30)}
+            </text>
+          </g>
         )}
         {design.location && (
-          <text x={56} y={926} fill="#fff" fillOpacity={0.9} fontFamily={FONT} fontSize={22} fontWeight={600}>
-            📍 {fit(design.location, 36)}
-          </text>
+          <g>
+            <g transform="translate(57 906) scale(0.9)" fill="none" stroke="#fff" strokeOpacity={0.9} strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+              <path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0" />
+              <circle cx="12" cy="10" r="3" />
+            </g>
+            <text x={90} y={926} fill="#fff" fillOpacity={0.9} fontFamily={FONT} fontSize={22} fontWeight={600}>
+              {fit(design.location, 36)}
+            </text>
+          </g>
         )}
         <text x={56} y={966} fill="#fff" fillOpacity={0.75} fontFamily={FONT} fontSize={18}>
           {fit(design.footerNote, 48)}

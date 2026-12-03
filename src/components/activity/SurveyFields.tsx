@@ -6,11 +6,13 @@ import {
   Check,
   ChevronDown,
   Hash,
+  Heart,
   Info,
   Mail,
   Phone,
   RotateCcw,
   Search,
+  Star,
   X,
 } from 'lucide-react';
 import { Input } from '@/components/ui/input';
@@ -653,11 +655,11 @@ export function SurveyFields({
                   >
                     {likertOptions.map((o) => {
                       const isSelected = selected.includes(o.value);
-                      const symbol =
+                      const ShapeIcon =
                         likertConfig.shape === 'star'
-                          ? '★'
+                          ? Star
                           : likertConfig.shape === 'heart'
-                            ? '♥'
+                            ? Heart
                             : null;
                       return (
                         <label
@@ -689,11 +691,12 @@ export function SurveyFields({
                             onChange={() => onChange(q.id, o.value)}
                             className="sr-only"
                           />
-                          {symbol ? (
+                          {ShapeIcon ? (
                             <>
-                              <span aria-hidden className="text-sm sm:text-base leading-none">
-                                {symbol}
-                              </span>
+                              <ShapeIcon
+                                aria-hidden
+                                className={cn('size-3.5 sm:size-4 shrink-0', isSelected && 'fill-current')}
+                              />
                               <span className="mt-0.5 font-mono text-[10px] font-bold leading-none">
                                 {o.value}
                               </span>

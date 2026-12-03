@@ -4,10 +4,12 @@ import React, { useMemo, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
+  Circle,
   Copy,
   FlaskConical,
   Folder,
   GripVertical,
+  Heart,
   Info,
   Layers,
   ListChecks,
@@ -16,6 +18,7 @@ import {
   Plus,
   Smartphone,
   Sparkles,
+  Star,
   Tablet,
   Trash2,
 } from 'lucide-react';
@@ -918,9 +921,9 @@ export default function SurveyBuilder({ value, onChange, mode = 'survey' }: Surv
                           })
                         }
                         options={[
-                          { value: 'circle', label: 'วงกลมตัวเลข (Circle)' },
-                          { value: 'star', label: 'ดาว (Star ★)' },
-                          { value: 'heart', label: 'หัวใจ (Heart ♥)' },
+                          { value: 'circle', label: 'วงกลมตัวเลข (Circle)', icon: <Circle className="size-3.5" /> },
+                          { value: 'star', label: 'ดาว (Star)', icon: <Star className="size-3.5" /> },
+                          { value: 'heart', label: 'หัวใจ (Heart)', icon: <Heart className="size-3.5" /> },
                         ]}
                       />
                     </div>

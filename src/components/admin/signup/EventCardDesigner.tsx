@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { BadgeCheck, IdCard, Palette, Save, ScanLine, Type } from 'lucide-react';
+import { Atom, BadgeCheck, FlaskConical, Heart, IdCard, Palette, Save, ScanLine, Star, Type } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { enqueueSnackbar } from '@/lib/toast';
 import { Button } from '@/components/ui/button';
@@ -128,10 +128,10 @@ export default function EventCardDesigner({ eventKey, form }: { eventKey: string
                 value={design.emblem}
                 onChange={(v) => set('emblem', v)}
                 options={[
-                  { value: 'atom', label: '⚛ อะตอม' },
-                  { value: 'flask', label: '⚗ ขวดทดลอง' },
-                  { value: 'star', label: '★ ดาว' },
-                  { value: 'heart', label: '♥ หัวใจ' },
+                  { value: 'atom', label: <><Atom className="h-3.5 w-3.5 shrink-0" /><span>อะตอม</span></> },
+                  { value: 'flask', label: <><FlaskConical className="h-3.5 w-3.5 shrink-0" /><span>ขวดทดลอง</span></> },
+                  { value: 'star', label: <><Star className="h-3.5 w-3.5 shrink-0" /><span>ดาว</span></> },
+                  { value: 'heart', label: <><Heart className="h-3.5 w-3.5 shrink-0" /><span>หัวใจ</span></> },
                   { value: 'none', label: 'ไม่มี' },
                 ]}
               />

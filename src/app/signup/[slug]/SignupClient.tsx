@@ -399,7 +399,7 @@ export default function SignupClient({ slug }: { slug: string }) {
         throw new Error(json.error || 'ส่งใบสมัครไม่สำเร็จ');
       }
       enqueueSnackbar(
-        json.updated ? 'บันทึกการแก้ไขแล้ว' : rsvp && attending === false ? 'แจ้งไม่เข้าร่วมเรียบร้อย ขอบคุณที่ตอบกลับ' : 'สมัครเรียบร้อย! 🎉',
+        json.updated ? 'บันทึกการแก้ไขแล้ว' : rsvp && attending === false ? 'แจ้งไม่เข้าร่วมเรียบร้อย ขอบคุณที่ตอบกลับ' : 'สมัครเรียบร้อยแล้ว',
         { variant: 'success' }
       );
       if (applyDraftKey) clearLocalDraft(applyDraftKey);
@@ -1007,7 +1007,10 @@ function MatchPanel({ match }: { match: Match }) {
             ))}
           </ul>
         )}
-        <p className="mt-3 text-xs text-muted-foreground">น้องเห็นคำใบ้ที่พี่กรอกไว้ — อย่าเพิ่งบอกใบ้เกินไปนะ 😉</p>
+        <p className="mt-3 flex items-center gap-1.5 text-xs text-muted-foreground">
+          <Info className="h-3.5 w-3.5 shrink-0 text-amber-500" />
+          <span>น้องเห็นคำใบ้ที่พี่กรอกไว้ — อย่าเพิ่งบอกใบ้เกินไปนะ</span>
+        </p>
       </Panel>
     );
   }
@@ -1047,8 +1050,11 @@ function MatchPanel({ match }: { match: Match }) {
             {senior.studentId && <p className="font-mono text-xs text-muted-foreground">{senior.studentId}</p>}
           </div>
         ) : (
-          <p className="text-sm text-muted-foreground">
-            🔒 ชื่อพี่จะเฉลย{match.revealAt ? ` ${dt(match.revealAt)}${remaining(match.revealAt) ? ` (อีก ${remaining(match.revealAt)})` : ''}` : 'เร็ว ๆ นี้'}
+          <p className="inline-flex items-center justify-center gap-1.5 text-sm text-muted-foreground">
+            <Lock className="h-4 w-4 shrink-0" />
+            <span>
+              ชื่อพี่จะเฉลย{match.revealAt ? ` ${dt(match.revealAt)}${remaining(match.revealAt) ? ` (อีก ${remaining(match.revealAt)})` : ''}` : 'เร็ว ๆ นี้'}
+            </span>
           </p>
         )}
       </div>

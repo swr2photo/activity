@@ -121,7 +121,7 @@ export const createDefaultAdminSettings = async (): Promise<AdminSettings> => {
     
     await setDoc(docRef, cleanedSettings);
     
-    console.log('✅ สร้างการตั้งค่าผู้ดูแลระบบเริ่มต้นสำเร็จ');
+    console.log('สร้างการตั้งค่าผู้ดูแลระบบเริ่มต้นสำเร็จ');
     return defaultSettings;
   } catch (error) {
     console.error('Error creating default admin settings:', error);
@@ -147,7 +147,7 @@ export const updateAdminSettings = async (settings: Partial<AdminSettings>): Pro
     }
     
     await updateDoc(docRef, cleanedSettings);
-    console.log('✅ อัพเดทการตั้งค่าผู้ดูแลระบบสำเร็จ');
+    console.log('อัพเดทการตั้งค่าผู้ดูแลระบบสำเร็จ');
   } catch (error) {
     console.error('Error updating admin settings:', error);
     throw error;
@@ -171,7 +171,7 @@ export const resetAdminSettings = async (): Promise<AdminSettings> => {
     });
     
     await setDoc(docRef, cleanedSettings);
-    console.log('✅ รีเซ็ตการตั้งค่าสำเร็จ');
+    console.log('รีเซ็ตการตั้งค่าสำเร็จ');
     
     return defaultSettings;
   } catch (error) {
@@ -197,7 +197,7 @@ export const saveActivityRecord = async (record: Omit<ActivityRecord, 'id' | 'ti
     
     const docRef = await addDoc(collection(db, 'activityRecords'), cleanedRecord);
     
-    console.log('✅ บันทึกข้อมูลกิจกรรมสำเร็จ ID:', docRef.id);
+    console.log('บันทึกข้อมูลกิจกรรมสำเร็จ ID:', docRef.id);
     return docRef.id;
   } catch (error) {
     console.error('Error saving activity record:', error);
@@ -307,7 +307,7 @@ export const createDepartment = async (name: string): Promise<void> => {
     
     await setDoc(docRef, departmentData);
     
-    console.log('✅ สร้างสาขาใหม่สำเร็จ:', name);
+    console.log('สร้างสาขาใหม่สำเร็จ:', name);
   } catch (error) {
     console.error('Error creating department:', error);
     throw error;
@@ -340,7 +340,7 @@ export const initializeDefaultDepartments = async (): Promise<void> => {
     for (const deptName of defaultDepartments) {
       await createDepartment(deptName);
     }
-    console.log('✅ สร้างสาขาเริ่มต้นทั้งหมดสำเร็จ');
+    console.log('สร้างสาขาเริ่มต้นทั้งหมดสำเร็จ');
   } catch (error) {
     console.error('Error initializing departments:', error);
     throw error;
@@ -354,7 +354,7 @@ export const deleteActivityRecord = async (recordId: string): Promise<void> => {
   try {
     const docRef = doc(db, 'activityRecords', recordId);
     await deleteDoc(docRef);
-    console.log('✅ ลบข้อมูลการลงทะเบียนสำเร็จ:', recordId);
+    console.log('ลบข้อมูลการลงทะเบียนสำเร็จ:', recordId);
   } catch (error) {
     console.error('Error deleting activity record:', error);
     throw error;
@@ -484,10 +484,10 @@ export const testFirebaseConnection = async (): Promise<boolean> => {
   try {
     const testDoc = doc(db, 'test', 'connection');
     await getDoc(testDoc);
-    console.log('✅ การเชื่อมต่อ Firebase สำเร็จ');
+    console.log('การเชื่อมต่อ Firebase สำเร็จ');
     return true;
   } catch (error) {
-    console.error('❌ การเชื่อมต่อ Firebase ล้มเหลว:', error);
+    console.error('การเชื่อมต่อ Firebase ล้มเหลว:', error);
     return false;
   }
 };

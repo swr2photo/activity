@@ -1778,7 +1778,7 @@ export default function ShortLinkDynamicQRPanel({ currentAdmin }: Props) {
                     <div>
                       <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider mb-4 flex items-center gap-1.5">
                         <MapPin className="h-4 w-4 text-rose-500 shrink-0" />
-                        📍 5 จังหวัดสูงสุด
+                        5 จังหวัดสูงสุด
                       </h4>
                       <div className="space-y-3.5">
                         {sortedProvinces.map(([name, count]) => {
@@ -1804,7 +1804,7 @@ export default function ShortLinkDynamicQRPanel({ currentAdmin }: Props) {
                     <div>
                       <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider mb-4 flex items-center gap-1.5">
                         <Smartphone className="h-4 w-4 text-purple-600 shrink-0" />
-                        📱 อุปกรณ์ที่ใช้สแกน
+                        อุปกรณ์ที่ใช้สแกน
                       </h4>
                       <div className="space-y-3.5">
                         {Object.entries(devices).map(([name, count]) => {
@@ -1834,7 +1834,7 @@ export default function ShortLinkDynamicQRPanel({ currentAdmin }: Props) {
                     <div>
                       <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider mb-4 flex items-center gap-1.5">
                         <Cpu className="h-4 w-4 text-blue-600 shrink-0" />
-                        💻 ระบบปฏิบัติการ (OS)
+                        ระบบปฏิบัติการ (OS)
                       </h4>
                       <div className="space-y-3.5">
                         {Object.entries(platforms).map(([name, count]) => {
@@ -1860,7 +1860,7 @@ export default function ShortLinkDynamicQRPanel({ currentAdmin }: Props) {
                     <div>
                       <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider mb-4 flex items-center gap-1.5">
                         <Globe className="h-4 w-4 text-amber-500 shrink-0" />
-                        🌐 อินเทอร์เน็ตบราวเซอร์
+                        อินเทอร์เน็ตบราวเซอร์
                       </h4>
                       <div className="space-y-3.5">
                         {Object.entries(browsers).map(([name, count]) => {
