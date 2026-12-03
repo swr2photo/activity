@@ -35,7 +35,8 @@ import {
 import { cn } from '@/lib/utils';
 import { formatThai } from '@/lib/datetime';
 import { enqueueSnackbar } from '@/lib/toast';
-import { formatAnswerForDisplay } from '@/lib/surveyModel';
+import { formatAnswerForDisplay, type SurveyAnswerValue } from '@/lib/surveyModel';
+import { SurveyFields } from '@/components/activity/SurveyFields';
 import { clearLocalDraft, formatDraftTime, loadLocalDraft, saveLocalDraft } from '@/lib/formDraft';
 import { ACCENT_OPTIONS, ACCENT_PALETTE, accentVars } from '@/lib/signupTheme';
 import EventDetails, { hasEventDetails } from '@/components/event/EventDetails';
@@ -962,12 +963,14 @@ function FormEditor({
 type Filter = 'all' | AppStatus | 'not_applied' | 'attending' | 'declined';
 
 function Applicants({ form }: { form: AdminForm }) {
+  const confirm = useConfirm();
   const [apps, setApps] = useState<AdminApplication[] | null>(null);
   const [notApplied, setNotApplied] = useState<NotApplied[]>([]);
   const [filter, setFilter] = useState<Filter>('all');
   const [q, setQ] = useState('');
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [expanded, setExpanded] = useState<number | null>(null);
+  const [editingApp, setEditingApp] = useState<AdminApplication | null>(null);
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(
@@ -1029,6 +1032,40 @@ function Applicants({ form }: { form: AdminForm }) {
       await load(true);
     } catch (e: any) {
       enqueueSnackbar(e?.message || 'อัปเดตไม่สำเร็จ', { variant: 'error' });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const deleteApps = async (ids: number[], label?: string) => {
+    if (!ids.length) return;
+    const ok = await confirm({
+      title: ids.length === 1 ? 'ลบข้อมูลผู้สมัครนี้?' : `ลบข้อมูลผู้สมัคร ${ids.length} รายการ?`,
+      description:
+        ids.length === 1 && label
+          ? `ข้อมูลใบสมัครและคำตอบของ "${label}" จะถูกลบถาวร (รวมถึงผลจับคู่สายรหัสที่เกี่ยวข้อง) ผู้สมัครสามารถสมัครใหม่ได้หากฟอร์มยังเปิดรับ`
+          : `ใบสมัครที่เลือกทั้ง ${ids.length} รายการจะถูกลบถาวร (รวมถึงผลจับคู่สายรหัสที่เกี่ยวข้อง) ไม่สามารถกู้คืนได้`,
+      confirmText: 'ลบถาวร',
+      cancelText: 'ยกเลิก',
+      variant: 'destructive',
+    });
+    if (!ok) return;
+    setBusy(true);
+    try {
+      const res = await api<{ deletedCount: number }>(`/api/admin/signup-forms/${form.id}/applications`, {
+        method: 'DELETE',
+        body: JSON.stringify({ ids }),
+      });
+      enqueueSnackbar(`ลบข้อมูลผู้สมัครแล้ว ${res.deletedCount} รายการ`, { variant: 'success' });
+      setSelected((prev) => {
+        const next = new Set(prev);
+        ids.forEach((x) => next.delete(x));
+        return next;
+      });
+      if (expanded !== null && ids.includes(expanded)) setExpanded(null);
+      await load(true);
+    } catch (e: any) {
+      enqueueSnackbar(e?.message || 'ลบข้อมูลไม่สำเร็จ', { variant: 'error' });
     } finally {
       setBusy(false);
     }
@@ -1158,7 +1195,16 @@ function Applicants({ form }: { form: AdminForm }) {
           <Button size="sm" variant="ghost" disabled={busy} onClick={() => void setStatus([...selected], 'submitted')}>
             คืนเป็นรอตรวจ
           </Button>
-          <button type="button" className="ml-auto px-2 text-xs text-muted-foreground hover:underline" onClick={() => setSelected(new Set())}>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={busy}
+            onClick={() => void deleteApps([...selected])}
+            className="border-rose-500/30 text-rose-600 hover:bg-rose-500/10 hover:text-rose-600 dark:text-rose-400"
+          >
+            <Trash2 className="h-3.5 w-3.5" /> ลบ ({selected.size})
+          </Button>
+          <button type="button" className="ml-auto px-2 text-xs text-muted-foreground hover:underline cursor-pointer" onClick={() => setSelected(new Set())}>
             ล้างการเลือก
           </button>
         </div>
@@ -1188,9 +1234,25 @@ function Applicants({ form }: { form: AdminForm }) {
         <EmptyState text="ยังไม่มีผู้สมัครในหมวดนี้" />
       ) : (
         <div className="overflow-hidden rounded-2xl border border-border">
+          <div className="flex items-center justify-between gap-2 border-b border-border bg-muted/30 px-4 py-2 text-xs text-muted-foreground">
+            <label className="inline-flex items-center gap-2.5 cursor-pointer select-none font-medium">
+              <input
+                type="checkbox"
+                checked={list.length > 0 && list.every((a) => selected.has(a.id))}
+                onChange={(e) => {
+                  if (e.target.checked) setSelected(new Set(list.map((a) => a.id)));
+                  else setSelected(new Set());
+                }}
+                className="h-4 w-4 accent-[hsl(var(--primary))]"
+              />
+              <span>เลือกทั้งหมด ({list.length})</span>
+            </label>
+            <span>คลิกที่รายชื่อเพื่อดู แก้ไข หรือลบข้อมูล</span>
+          </div>
           <div className="max-h-[65vh] divide-y divide-border overflow-y-auto">
             {list.map((a) => {
               const open = expanded === a.id;
+              const fullName = `${a.title ?? ''}${a.firstName ?? ''} ${a.lastName ?? ''}`.trim() || a.email || `#${a.id}`;
               return (
                 <div key={a.id} className={cn('text-sm [contain-intrinsic-size:auto_56px] [content-visibility:auto]', open && 'bg-primary/[0.03]')}>
                   <div className="flex items-center gap-3 px-4 py-2.5">
@@ -1208,7 +1270,7 @@ function Applicants({ form }: { form: AdminForm }) {
                       }
                       className="h-4 w-4 accent-[hsl(var(--primary))]"
                     />
-                    <button type="button" onClick={() => setExpanded(open ? null : a.id)} className="flex min-w-0 flex-1 items-center gap-3 text-left">
+                    <button type="button" onClick={() => setExpanded(open ? null : a.id)} className="flex min-w-0 flex-1 items-center gap-3 text-left cursor-pointer">
                       <span className="min-w-0 flex-1">
                         <span className="flex items-center gap-1.5 truncate font-semibold">
                           {a.title ?? ''}
@@ -1227,7 +1289,7 @@ function Applicants({ form }: { form: AdminForm }) {
                     </button>
                   </div>
                   {open && (
-                    <div className="animate-fade-down space-y-2 border-t border-border px-4 py-3 pl-11">
+                    <div className="animate-fade-down space-y-3 border-t border-border px-4 py-3 pl-11">
                       {form.form.questions.length === 0 ? (
                         <p className="text-xs text-muted-foreground">ฟอร์มนี้ไม่มีคำถามเพิ่มเติม</p>
                       ) : (
@@ -1240,12 +1302,30 @@ function Applicants({ form }: { form: AdminForm }) {
                           ))}
                         </dl>
                       )}
-                      <div className="flex flex-wrap gap-2 pt-1">
+                      {a.adminNote && (
+                        <p className="rounded-xl bg-muted/50 px-3 py-2 text-xs text-muted-foreground">
+                          <span className="font-semibold text-foreground">หมายเหตุแอดมิน: </span>
+                          {a.adminNote}
+                        </p>
+                      )}
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
                         <Button size="sm" disabled={busy || a.status === 'approved'} onClick={() => void setStatus([a.id], 'approved')} className="h-8 bg-emerald-600 text-white hover:bg-emerald-700">
                           <Check className="h-3.5 w-3.5" /> อนุมัติ
                         </Button>
                         <Button size="sm" variant="outline" disabled={busy || a.status === 'rejected'} onClick={() => void setStatus([a.id], 'rejected')} className="h-8">
                           <X className="h-3.5 w-3.5" /> ไม่ผ่าน
+                        </Button>
+                        <Button size="sm" variant="outline" disabled={busy} onClick={() => setEditingApp(a)} className="h-8">
+                          <Pencil className="h-3.5 w-3.5" /> แก้ไขข้อมูล
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={busy}
+                          onClick={() => void deleteApps([a.id], fullName)}
+                          className="ml-auto h-8 text-rose-600 hover:bg-rose-500/10 hover:text-rose-600 dark:text-rose-400"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" /> ลบ
                         </Button>
                       </div>
                     </div>
@@ -1256,7 +1336,194 @@ function Applicants({ form }: { form: AdminForm }) {
           </div>
         </div>
       )}
+
+      {editingApp && (
+        <EditApplicationDialog
+          form={form}
+          application={editingApp}
+          onClose={() => setEditingApp(null)}
+          onSaved={async () => {
+            setEditingApp(null);
+            await load(true);
+          }}
+        />
+      )}
     </div>
+  );
+}
+
+function EditApplicationDialog({
+  form,
+  application,
+  onClose,
+  onSaved,
+}: {
+  form: AdminForm;
+  application: AdminApplication;
+  onClose: () => void;
+  onSaved: () => Promise<void>;
+}) {
+  const [title, setTitle] = useState(application.title ?? '');
+  const [firstName, setFirstName] = useState(application.firstName ?? '');
+  const [lastName, setLastName] = useState(application.lastName ?? '');
+  const [studentId, setStudentId] = useState(application.studentId ?? '');
+  const [email, setEmail] = useState(application.email ?? '');
+  const [status, setStatus] = useState<AppStatus>(application.status);
+  const [attending, setAttending] = useState<boolean>(application.attending);
+  const [checkedIn, setCheckedIn] = useState<boolean>(Boolean(application.checkedInAt));
+  const [adminNote, setAdminNote] = useState(application.adminNote ?? '');
+  const [answers, setAnswers] = useState<Record<string, SurveyAnswerValue>>(() => ({ ...(application.answers || {}) }));
+  const [otherAnswers, setOtherAnswers] = useState<Record<string, string>>(() => ({ ...(application.otherAnswers || {}) }));
+  const [saving, setSaving] = useState(false);
+
+  const handleSave = async () => {
+    if (!firstName.trim()) {
+      enqueueSnackbar('กรุณากรอกชื่อผู้สมัคร', { variant: 'warning' });
+      return;
+    }
+    setSaving(true);
+    try {
+      await api(`/api/admin/signup-forms/${form.id}/applications`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          applicationId: application.id,
+          title,
+          firstName,
+          lastName,
+          studentId,
+          email,
+          status,
+          attending,
+          checkedIn,
+          adminNote,
+          answers,
+          otherAnswers,
+        }),
+      });
+      enqueueSnackbar('บันทึกการแก้ไขข้อมูลผู้สมัครแล้ว', { variant: 'success' });
+      await onSaved();
+    } catch (e: any) {
+      enqueueSnackbar(e?.message || 'บันทึกการแก้ไขไม่สำเร็จ', { variant: 'error' });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Dialog open onOpenChange={(o) => !o && !saving && onClose()}>
+      <DialogContent className="max-w-2xl max-h-[88vh] flex flex-col overflow-hidden p-0 gap-0 rounded-3xl">
+        <DialogHeader className="border-b border-border px-6 py-4">
+          <DialogTitle>แก้ไขข้อมูลผู้สมัคร</DialogTitle>
+          <DialogDescription>
+            แก้ไขข้อมูลส่วนตัว สถานะใบสมัคร และคำตอบในฟอร์มได้โดยตรง — อัปเดตทันที
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="flex-1 overflow-y-auto px-6 py-5 space-y-5">
+          {/* ข้อมูลส่วนตัว */}
+          <div className="space-y-3">
+            <p className="text-xs font-bold uppercase tracking-wide text-muted-foreground">ข้อมูลผู้สมัคร</p>
+            <div className="grid gap-3 sm:grid-cols-12">
+              <Field label="คำนำหน้า" className="sm:col-span-3">
+                <Input value={title} maxLength={30} onChange={(e) => setTitle(e.target.value)} placeholder="นาย/นางสาว" />
+              </Field>
+              <Field label="ชื่อ *" className="sm:col-span-4">
+                <Input value={firstName} maxLength={100} onChange={(e) => setFirstName(e.target.value)} />
+              </Field>
+              <Field label="นามสกุล" className="sm:col-span-5">
+                <Input value={lastName} maxLength={100} onChange={(e) => setLastName(e.target.value)} />
+              </Field>
+              <Field label="รหัสนักศึกษา" className="sm:col-span-5">
+                <Input value={studentId} maxLength={30} onChange={(e) => setStudentId(e.target.value)} placeholder="6710210000" />
+              </Field>
+              <Field label="อีเมล" className="sm:col-span-7">
+                <Input type="email" value={email} maxLength={160} onChange={(e) => setEmail(e.target.value)} placeholder="name@psu.ac.th" />
+              </Field>
+            </div>
+          </div>
+
+          {/* สถานะ & RSVP & เช็กอิน */}
+          <div className="space-y-3 rounded-2xl border border-border bg-muted/25 p-4">
+            <p className="text-xs font-bold uppercase tracking-wide text-muted-foreground">สถานะและการเข้าร่วม</p>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="สถานะใบสมัคร">
+                <CustomSelect
+                  portal={false}
+                  size="sm"
+                  value={status}
+                  onChange={(v) => setStatus(v as AppStatus)}
+                  options={(Object.keys(APP_STATUS) as AppStatus[]).map((k) => ({
+                    value: k,
+                    label: APP_STATUS[k].label,
+                  }))}
+                />
+              </Field>
+              {form.rsvpEnabled && (
+                <Field label="การตอบรับเข้าร่วม (RSVP)">
+                  <Segmented<'yes' | 'no'>
+                    value={attending ? 'yes' : 'no'}
+                    onChange={(v) => setAttending(v === 'yes')}
+                    options={[
+                      { value: 'yes', label: 'เข้าร่วม' },
+                      { value: 'no', label: 'ไม่เข้าร่วม' },
+                    ]}
+                  />
+                </Field>
+              )}
+            </div>
+            <ToggleRow
+              title="เช็กอินหน้างานแล้ว"
+              description={application.checkedInAt ? `เช็กอินเมื่อ ${formatThai(new Date(application.checkedInAt), { dateStyle: 'medium', timeStyle: 'short' })}` : 'เปิดเพื่อบันทึกเวลาเช็กอินหน้างาน'}
+              checked={checkedIn}
+              onChange={setCheckedIn}
+            />
+            <Field label="หมายเหตุแอดมิน (เห็นเฉพาะแอดมิน)">
+              <Input
+                value={adminNote}
+                maxLength={500}
+                onChange={(e) => setAdminNote(e.target.value)}
+                placeholder="บันทึกช่วยจำเกี่ยวกับผู้สมัครคนนี้..."
+                className="bg-background"
+              />
+            </Field>
+          </div>
+
+          {/* คำตอบในฟอร์ม */}
+          {form.form.questions.length > 0 && (
+            <div className="space-y-3">
+              <p className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
+                คำตอบในฟอร์ม ({form.form.questions.length} ข้อ)
+              </p>
+              <SurveyFields
+                questions={form.form.questions}
+                answers={answers}
+                otherAnswers={otherAnswers}
+                onChange={(qId, val) => {
+                  setAnswers((prev) => {
+                    const next = { ...prev };
+                    if (val === undefined) delete next[qId];
+                    else next[qId] = val;
+                    return next;
+                  });
+                }}
+                onOtherChange={(qId, val) => setOtherAnswers((prev) => ({ ...prev, [qId]: val }))}
+                disabled={saving}
+              />
+            </div>
+          )}
+        </div>
+
+        <DialogFooter className="border-t border-border px-6 py-4">
+          <Button variant="ghost" onClick={onClose} disabled={saving}>
+            ยกเลิก
+          </Button>
+          <Button onClick={() => void handleSave()} disabled={saving || !firstName.trim()} className="motion-trigger">
+            <Save className="h-4 w-4" />
+            {saving ? 'กำลังบันทึก…' : 'บันทึกการแก้ไข'}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 
