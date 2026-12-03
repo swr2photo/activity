@@ -26,6 +26,7 @@ import {
   BarChart3,
   ClipboardPenLine,
 } from 'lucide-react';
+import { BrandLogo } from '@/components/BrandMark';
 import NotificationStatusBar from '@/components/notifications/NotificationStatusBar';
 import AdminCommandPalette, { type PaletteCommand } from './AdminCommandPalette';
 
@@ -327,14 +328,14 @@ function SidebarContent({
           compact ? 'justify-center px-2' : ''
         )}
       >
-        <div className="group relative flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand-gradient shadow-[0_8px_22px_-8px_rgba(6,182,212,0.8)]">
-          <FlaskConical className="h-5 w-5 text-white transition-transform duration-500 group-hover:rotate-[-12deg]" />
+        <div className="group relative flex h-10 w-10 shrink-0 items-center justify-center">
+          <BrandLogo size={36} tone="light" className="transition-transform duration-500 group-hover:rotate-[-8deg]" />
           <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full border-2 border-slate-950 bg-emerald-400" />
         </div>
         {!compact && (
           <div className="min-w-0 flex-1 animate-fade-in overflow-hidden">
             <h2 className="whitespace-nowrap text-sm font-extrabold tracking-tight text-white">
-              PSU Admin
+              SCC Admin
             </h2>
             <p className="max-w-[160px] truncate text-[11px] text-slate-400">
               {DEPARTMENT_LABELS[liveAdmin.department]}

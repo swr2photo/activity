@@ -8,6 +8,7 @@ import type { ActivityListItem } from "@/lib/activitiesList";
 import DeferredNavbar from "@/components/DeferredNavbar";
 import Footer from "@/components/Footer";
 import ActivityCard from "@/components/ActivityCard";
+import { BrandLogo } from "@/components/BrandMark";
 import DeferredHeroVideo from "@/components/DeferredHeroVideo";
 import OpenSignupBanner from "@/components/OpenSignupBanner";
 import dynamic from "next/dynamic";
@@ -494,11 +495,11 @@ const HomePage: React.FC<ActivitiesExplorerProps> = ({ initialActivities, initia
 
         <Link
           href="/"
-          aria-label="PSU REGISTER หน้าแรก"
+          aria-label="SCC Event หน้าแรก"
           className="motion-trigger absolute left-4 top-4 z-10 inline-flex items-center gap-2 rounded-full border border-[var(--hero-chip-border)] bg-[var(--hero-chip-bg)] px-3 py-2 text-xs font-black tracking-wide text-[var(--hero-ink)] backdrop-blur-md lg:hidden"
         >
-          <FlaskConical className="mi mi-wiggle h-3.5 w-3.5 text-cyan-600 dark:text-cyan-300" />
-          PSU REGISTER
+          <BrandLogo size={18} />
+          SCC EVENT
         </Link>
 
         <div className="mx-auto grid min-h-[80svh] w-full max-w-6xl grid-cols-1 items-center gap-2 px-5 pb-24 pt-16 md:min-h-[86svh] md:grid-cols-[1fr_1.05fr] md:gap-8 md:pb-28 md:pt-10 lg:pt-24">
@@ -521,7 +522,7 @@ const HomePage: React.FC<ActivitiesExplorerProps> = ({ initialActivities, initia
             </h1>
 
             <p className="mx-auto mt-4 max-w-md animate-fade-up text-base text-[var(--hero-muted)] [animation-delay:150ms] md:mx-0 md:text-lg">
-              ลงทะเบียนกิจกรรมคณะวิทยาศาสตร์ ม.อ. ในไม่กี่คลิก
+              ลงทะเบียนกิจกรรมชุมนุมคอมพิวเตอร์ ม.อ. ในไม่กี่คลิก
             </p>
 
             <div className="mt-8 flex animate-fade-up justify-center [animation-delay:260ms] md:justify-start">

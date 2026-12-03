@@ -10,14 +10,14 @@ type Props = { params: Promise<{ slug: string }> };
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { slug } = await params;
   try {
-    if (!isDbConfigured()) return { title: 'สมัครเข้าร่วมงาน | คณะวิทยาศาสตร์ ม.อ.' };
+    if (!isDbConfigured()) return { title: 'สมัครเข้าร่วมงาน | SCC Event' };
     const form = await getFormBySlug(slug);
     return {
-      title: form ? `${form.title} | คณะวิทยาศาสตร์ ม.อ.` : 'ไม่พบฟอร์มสมัคร',
+      title: form ? `${form.title} | SCC Event` : 'ไม่พบฟอร์มสมัคร',
       description: form?.description?.slice(0, 160) || 'สมัครเข้าร่วมงานออนไลน์',
     };
   } catch {
-    return { title: 'สมัครเข้าร่วมงาน | คณะวิทยาศาสตร์ ม.อ.' };
+    return { title: 'สมัครเข้าร่วมงาน | SCC Event' };
   }
 }
 

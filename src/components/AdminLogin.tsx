@@ -3,6 +3,7 @@
 
 import React, { useState } from 'react';
 import { BarChart3, CalendarCheck2, Lock, QrCode, ShieldCheck } from 'lucide-react';
+import { BrandLogo } from '@/components/BrandMark';
 import { useSnackbar } from '@/lib/toast';
 
 import { adminAuth as auth } from '@/lib/firebaseAdminClient';
@@ -94,12 +95,10 @@ const AdminLogin: React.FC<Props> = ({ onLoginSuccess }) => {
         <div className="absolute -left-20 bottom-24 h-64 w-64 animate-spin-slower rounded-full border border-dashed border-white/15" />
 
         <div className="relative flex animate-fade-down items-center gap-3">
-          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-brand-gradient shadow-[0_10px_24px_-8px_rgba(6,182,212,0.8)]">
-            <ShieldCheck className="h-5 w-5" />
-          </div>
+          <BrandLogo size={44} tone="light" />
           <div>
-            <p className="text-sm font-extrabold tracking-tight">PSU REGISTER</p>
-            <p className="text-xs text-white/60">Admin Console · Faculty of Science</p>
+            <p className="text-sm font-extrabold tracking-[0.08em]">SCC EVENT</p>
+            <p className="text-xs text-white/60">Admin Console · ชุมนุมคอมพิวเตอร์ ม.อ.</p>
           </div>
         </div>
 

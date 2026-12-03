@@ -13,7 +13,7 @@ import CheckinPanel from './CheckinPanel';
 export const dynamic = 'force-dynamic';
 
 export const metadata: Metadata = {
-  title: 'ตรวจสอบบัตรเข้างาน | คณะวิทยาศาสตร์ ม.อ.',
+  title: 'ตรวจสอบบัตรเข้างาน | SCC Event',
   robots: { index: false, follow: false },
 };
 

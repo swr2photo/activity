@@ -28,8 +28,19 @@ const notoThai = Noto_Sans_Thai({
 });
 
 export const metadata: Metadata = {
-  title: "ระบบลงทะเบียนกิจกรรม | คณะวิทยาศาสตร์ ม.อ.",
-  description: "ระบบลงทะเบียนกิจกรรมออนไลน์ คณะวิทยาศาสตร์ มหาวิทยาลัยสงขลานครินทร์",
+  title: "SCC Event — ลงทะเบียนกิจกรรม ชุมนุมคอมพิวเตอร์ ม.อ.",
+  description: "ระบบลงทะเบียนกิจกรรมออนไลน์ของชุมนุมคอมพิวเตอร์ คณะวิทยาศาสตร์ มหาวิทยาลัยสงขลานครินทร์ (PSU SCC)",
+  applicationName: "SCC Event",
+  manifest: "/manifest.json",
+  icons: {
+    icon: [
+      { url: "/favicon.png", sizes: "any" },
+      { url: "/icon-192.png", sizes: "192x192", type: "image/png" },
+      { url: "/icon-512.png", sizes: "512x512", type: "image/png" },
+    ],
+    apple: [{ url: "/apple-icon-180.png", sizes: "180x180", type: "image/png" }],
+  },
+  openGraph: { siteName: "SCC Event", images: ["/logo.png"] },
 };
 
 export const viewport: Viewport = {

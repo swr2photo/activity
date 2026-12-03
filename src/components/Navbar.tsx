@@ -20,6 +20,7 @@ import {
   ClipboardPenLine,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { BrandLogo, BrandWordmark } from '@/components/BrandMark';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import {
   Dialog,
@@ -447,19 +448,10 @@ const Navbar: React.FC = () => {
                 <Link
                   href="/"
                   className="motion-trigger group flex min-w-0 shrink-0 items-center gap-3 no-underline"
-                  aria-label="PSU REGISTER หน้าแรก"
+                  aria-label="SCC Event หน้าแรก"
                 >
-                  <div className="relative flex h-11 w-11 items-center justify-center rounded-xl bg-brand-gradient text-white shadow-[0_8px_20px_-8px_rgba(10,107,207,0.7)] transition-[rotate,scale] duration-500 ease-[cubic-bezier(0.34,1.56,0.64,1)] group-hover:rotate-[-8deg] group-hover:scale-105">
-                    <FlaskConical className="mi mi-wiggle h-5 w-5" />
-                  </div>
-                  <div className="flex min-w-0 flex-col leading-none">
-                    <span className={cn('text-[1.05rem] font-black tracking-tight transition-colors', overHero ? 'text-[var(--page-text)] dark:text-white' : 'text-[var(--page-text)]')}>
-                      PSU REGISTER
-                    </span>
-                    <span className={cn('mt-1 text-[0.68rem] font-semibold tracking-wide transition-colors', overHero ? 'text-[var(--page-text-secondary)] dark:text-white/55' : 'text-muted-foreground')}>
-                      Faculty of Science
-                    </span>
-                  </div>
+                  <BrandLogo size={40} priority className="transition-[filter,rotate] duration-500 group-hover:rotate-[-6deg]" />
+                  <BrandWordmark textClassName={cn('transition-colors', overHero ? 'text-[var(--page-text)] dark:text-white' : 'text-[var(--page-text)]')} />
                 </Link>
 
                 {/* Zone B — Primary navigation (ไฮไลต์เลื่อนตามหน้าที่เลือก) */}

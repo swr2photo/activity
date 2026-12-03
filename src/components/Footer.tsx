@@ -1,6 +1,7 @@
 import React from 'react';
 import Link from 'next/link';
-import { FlaskConical, Mail, Phone } from 'lucide-react';
+import { Mail, Phone } from 'lucide-react';
+import { BrandLogo, BrandWordmark } from '@/components/BrandMark';
 
 const FacebookIcon = ({ className }: { className?: string }) => (
   <svg className={className} viewBox="0 0 24 24" fill="currentColor" aria-hidden>
@@ -50,13 +51,11 @@ const Footer: React.FC = () => {
           <div className="flex flex-col justify-between gap-8 md:flex-row md:items-center">
             {/* Brand Section */}
             <div className="flex flex-col items-center gap-3 md:flex-row md:items-center">
-              <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-brand-gradient text-white shadow-[0_10px_24px_-10px_rgba(10,107,207,0.7)]">
-                <FlaskConical className="h-6 w-6" />
-              </div>
-              <div className="text-center md:text-left">
-                <h2 className="text-lg font-black tracking-tight text-foreground">PSU REGISTER</h2>
-                <p className="max-w-80 text-sm leading-relaxed text-muted-foreground">
-                  ระบบลงทะเบียนกิจกรรม คณะวิทยาศาสตร์ มหาวิทยาลัยสงขลานครินทร์
+              <BrandLogo size={48} />
+              <div className="flex flex-col items-center gap-2 md:items-start">
+                <BrandWordmark textClassName="text-foreground" />
+                <p className="max-w-80 text-center text-sm leading-relaxed text-muted-foreground md:text-left">
+                  ระบบลงทะเบียนกิจกรรม ชุมนุมคอมพิวเตอร์ คณะวิทยาศาสตร์ มหาวิทยาลัยสงขลานครินทร์
                 </p>
               </div>
             </div>
@@ -84,7 +83,7 @@ const Footer: React.FC = () => {
           {/* Bottom Bar */}
           <div className="flex flex-col items-center justify-between gap-2 sm:flex-row">
             <p className="order-2 text-xs text-muted-foreground/80 sm:order-1">
-              © {new Date().getFullYear()} Prince of Songkla University.
+              © {new Date().getFullYear()} ชุมนุมคอมพิวเตอร์ คณะวิทยาศาสตร์ ม.อ. (PSU SCC)
             </p>
 
             <div className="order-1 flex gap-6 sm:order-2">

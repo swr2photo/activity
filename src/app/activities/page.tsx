@@ -5,7 +5,7 @@ import { getInitialActivities } from "@/lib/activitiesServer";
 export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
-  title: "กิจกรรมทั้งหมด | คณะวิทยาศาสตร์ ม.อ.",
+  title: "กิจกรรมทั้งหมด | SCC Event",
   description: "ค้นหาและเรียกดูกิจกรรมที่เปิดรับสมัครทั้งหมด",
 };
 
