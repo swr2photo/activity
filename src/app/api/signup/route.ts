@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getSql, isDbConfigured } from '@/lib/db';
+import { coverUrlOf } from '@/lib/signup';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -12,7 +13,7 @@ export async function GET() {
     const [rows, upcoming] = await Promise.all([
       sql`
         select f.slug, f.title, f.description, f.closes_at, f.capacity, f.eligibility, f.cohort, f.id_prefixes,
-               f.show_count, f.role, f.accent,
+               f.show_count, f.role, f.accent, f.cover_version,
                (select count(*)::int from signup_applications a
                  where a.form_id = f.id and a.status <> 'cancelled' and a.attending) as active
         from signup_forms f
@@ -46,6 +47,7 @@ export async function GET() {
           eligibility: r.eligibility,
           cohort: r.cohort,
           idPrefixes: r.id_prefixes ?? [],
+          coverUrl: coverUrlOf(r.slug, r.cover_version != null ? Number(r.cover_version) : null),
         })),
         upcoming: upcoming.map((r: any) => ({ slug: r.slug, title: r.title, opensAt: iso(r.opens_at), role: r.role })),
       },

@@ -21,6 +21,8 @@ export type OpenSignupForm = {
   eligibility: 'roster' | 'prefix' | 'psu' | 'anyone';
   cohort: number | null;
   idPrefixes: string[];
+  /** รูปหัวฟอร์ม (null = ใช้กราฟิกตามโทนสี) */
+  coverUrl: string | null;
 };
 export type UpcomingSignupForm = { slug: string; title: string; opensAt: string | null; role: OpenSignupForm['role'] };
 

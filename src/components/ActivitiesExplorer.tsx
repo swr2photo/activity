@@ -504,14 +504,12 @@ const HomePage: React.FC<ActivitiesExplorerProps> = ({ initialActivities, initia
         <div className="mx-auto grid min-h-[80svh] w-full max-w-6xl grid-cols-1 items-center gap-2 px-5 pb-24 pt-16 md:min-h-[86svh] md:grid-cols-[1fr_1.05fr] md:gap-8 md:pb-28 md:pt-10 lg:pt-24">
           {/* ข้อความ — สั้น กระชับ */}
           <div className="order-2 text-center md:order-1 md:text-left">
-            <p className="mb-5 inline-flex animate-fade-down items-center gap-2 rounded-full border border-[var(--hero-chip-border)] bg-[var(--hero-chip-bg)] px-3.5 py-1.5 text-[0.8rem] font-semibold text-[var(--hero-muted)] backdrop-blur-md">
-              <CalendarCheck className="mi mi-pulse mi-loop h-4 w-4 text-emerald-600 dark:text-emerald-300" />
-              {loading
-                ? "กำลังโหลดกิจกรรม"
-                : counts.active > 0
-                  ? `เปิดรับสมัคร ${counts.active} กิจกรรม`
-                  : "ติดตามกิจกรรมใหม่เร็ว ๆ นี้"}
-            </p>
+            {!loading && counts.active > 0 && (
+              <p className="mb-5 inline-flex animate-fade-down items-center gap-2 rounded-full border border-[var(--hero-chip-border)] bg-[var(--hero-chip-bg)] px-3.5 py-1.5 text-[0.8rem] font-semibold text-[var(--hero-muted)] backdrop-blur-md">
+                <CalendarCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-300" />
+                เปิดรับ {counts.active} กิจกรรม
+              </p>
+            )}
 
             <h1
               className="animate-[hero-title-in_0.9s_var(--ease-out-expo)_backwards] font-extrabold leading-[1.1] tracking-tight"
@@ -588,21 +586,8 @@ const HomePage: React.FC<ActivitiesExplorerProps> = ({ initialActivities, initia
             isActivitiesPage ? "mt-6 md:mt-8" : "mt-[-2.5rem]"
           )}
         >
-          <div className="grid grid-cols-12 gap-4 md:gap-8">
-            {/* Left Sidebar (Desktop) */}
-            <div className="col-span-12 hidden md:col-span-3 md:block lg:col-span-3 xl:col-span-3">
-              <Card
-                className={cn(
-                  glassCardLargeClass,
-                  "sticky top-[100px] p-2 shadow-[var(--page-shadow)]"
-                )}
-              >
-                {renderFilterSidebar("desktop")}
-              </Card>
-            </div>
-
-            {/* Right Content */}
-            <div className="col-span-12 md:col-span-9 lg:col-span-9">
+          <div>
+            <div>
               {/* ฟอร์มสมัครที่กำลังเปิดรับ (ทุกชั้นปี) */}
               <OpenSignupBanner />
 
@@ -610,14 +595,14 @@ const HomePage: React.FC<ActivitiesExplorerProps> = ({ initialActivities, initia
               <Card
                 className={cn(
                   glassCardLargeClass,
-                  "animate-fade-up p-4 shadow-[var(--page-shadow-lg)] md:p-6"
+                  "animate-fade-up p-3 shadow-[var(--page-shadow)] md:p-4"
                 )}
               >
-                <div className="mb-4 flex flex-wrap items-center gap-2">
+                <div className="mb-3 flex flex-wrap items-center gap-1.5">
                   {[
-                    { key: "all", label: `ทั้งหมด (${counts.all})` },
-                    { key: "active", label: `เปิดรับตอนนี้ (${counts.active})` },
-                    { key: "soon", label: `เร็วๆ นี้ (${counts.soon})` },
+                    { key: "all", label: `ทั้งหมด ${counts.all}` },
+                    { key: "active", label: `เปิดรับ ${counts.active}` },
+                    { key: "soon", label: `เร็ว ๆ นี้ ${counts.soon}` },
                   ].map((pill) => {
                     const isSelected =
                       pill.key === "all"
@@ -632,10 +617,10 @@ const HomePage: React.FC<ActivitiesExplorerProps> = ({ initialActivities, initia
                         }
                         aria-pressed={isSelected}
                         className={cn(
-                          "rounded-full border px-4 py-1.5 text-xs font-bold transition-[background-color,border-color,color,box-shadow,scale] duration-300 active:scale-95",
+                          "rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-[background-color,border-color,color,scale] duration-300 active:scale-95",
                           isSelected
-                            ? "border-transparent bg-brand-gradient text-white shadow-[0_6px_18px_-6px_rgba(10,107,207,0.6)]"
-                            : "border-[var(--page-border)] bg-[var(--page-card-solid)] text-[var(--page-text)] hover:border-primary/50 hover:text-primary"
+                            ? "border-primary/30 bg-primary/10 text-primary"
+                            : "border-[var(--page-border)] text-[var(--page-text-secondary)] hover:text-[var(--page-text)]"
                         )}
                       >
                         {pill.label}
@@ -643,16 +628,16 @@ const HomePage: React.FC<ActivitiesExplorerProps> = ({ initialActivities, initia
                     );
                   })}
                 </div>
-                <div className="flex flex-col items-center gap-4 md:flex-row">
+                <div className="flex items-center gap-2">
                     <div className="group relative w-full flex-1">
                       <Search className="pointer-events-none absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-[var(--page-text-secondary)] transition-colors group-focus-within:text-primary" />
                       <Input
                         type="search"
                         enterKeyHint="search"
-                        placeholder="ค้นหาชื่อกิจกรรม รหัส หรือสถานที่..."
+                        placeholder="ค้นหากิจกรรมหรือสถานที่"
                         value={qText}
                         onChange={(e) => setQText(e.target.value)}
-                        className="h-14 rounded-2xl border-[var(--page-border)] bg-[var(--page-card-solid)] pl-12 pr-10 text-[1.05rem] text-[var(--page-text)] shadow-none"
+                        className="h-12 rounded-xl border-[var(--page-border)] bg-[var(--page-card-solid)] pl-11 pr-10 text-base text-[var(--page-text)] shadow-none"
                       />
                       {qText && (
                         <button
@@ -665,28 +650,21 @@ const HomePage: React.FC<ActivitiesExplorerProps> = ({ initialActivities, initia
                         </button>
                       )}
                     </div>
-                    <div className="flex w-full items-center justify-start gap-3 md:w-auto md:justify-end">
+                    <div className="flex shrink-0 items-center gap-2">
                       <Button
                         variant="outline"
                         onClick={() => setMobileFilterOpen(true)}
-                        className="relative flex h-12 rounded-xl border-[var(--page-border)] bg-[var(--page-card-solid)] text-[var(--page-text)] md:hidden"
+                        aria-label="ตัวกรอง"
+                        className="relative flex h-12 rounded-xl border-[var(--page-border)] bg-[var(--page-card-solid)] px-3 text-[var(--page-text)] sm:px-4"
                       >
                         <Filter className="h-4 w-4" />
-                        ตัวกรอง
+                        <span className="hidden sm:inline">ตัวกรอง</span>
                         {activeFilterCount > 0 && (
                           <Badge className="absolute -right-2 -top-2 h-5 min-w-5 animate-pop-in justify-center rounded-full px-1.5 text-[0.65rem]">
                             {activeFilterCount}
                           </Badge>
                         )}
                       </Button>
-                      <div className="flex-grow md:hidden" />
-                      <Badge
-                        variant="success"
-                        className="h-12 gap-1.5 rounded-xl border border-emerald-500/20 bg-emerald-500/10 px-3 text-[0.95rem] font-bold text-emerald-700 dark:text-emerald-400"
-                      >
-                        <CalendarCheck className="h-5 w-5" />
-                        เปิดรับสมัคร: <CountUp value={counts.active} />
-                      </Badge>
                       <Button
                         variant="outline"
                         size="icon"
@@ -712,9 +690,9 @@ const HomePage: React.FC<ActivitiesExplorerProps> = ({ initialActivities, initia
                 </Card>
 
               {/* Activity Cards List */}
-              <div className="mt-12">
+              <div className="mt-8">
                 {loading ? (
-                  <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
+                  <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
                     {[1, 2, 3, 4, 5, 6].map((i) => (
                       <div
                         key={i}
@@ -748,10 +726,10 @@ const HomePage: React.FC<ActivitiesExplorerProps> = ({ initialActivities, initia
                     <div className="py-16 text-center md:py-24">
                       <EmptyIllustration className="mx-auto mb-4 h-40 w-56 text-[var(--page-text)]" />
                       <h2 className="mb-2 text-xl font-bold text-[var(--page-text)]">
-                        ไม่พบกิจกรรมที่คุณมองหา
+                        ไม่พบกิจกรรม
                       </h2>
                       <p className="mb-6 text-base text-[var(--page-text-secondary)]">
-                        ลองปรับเงื่อนไขการค้นหาใหม่ หรือเลือกดูทั้งหมด
+                        ลองคำค้นอื่น หรือดูทั้งหมด
                       </p>
                       <Button
                         variant="outline"
@@ -771,7 +749,7 @@ const HomePage: React.FC<ActivitiesExplorerProps> = ({ initialActivities, initia
                     {/* key ตามหน้า/ตัวกรอง → การ์ดเล่นแอนิเมชันเรียงลำดับใหม่ทุกครั้งที่ผลลัพธ์เปลี่ยน */}
                     <div
                       key={`${currentPage}-${statuses.join(",")}-${departmentFilters.join(",")}`}
-                      className="stagger grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3"
+                      className="stagger grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4"
                     >
                       {pagedActivities.map(({ activity: a, status }, idx) => (
                         <div
@@ -795,10 +773,8 @@ const HomePage: React.FC<ActivitiesExplorerProps> = ({ initialActivities, initia
                     {filteredAndSorted.length > PAGE_SIZE && (
                       <div className="mt-10 flex flex-col items-center gap-3">
                         <p className="text-sm text-[var(--page-text-secondary)]">
-                          หน้า {currentPage} จาก {totalPages} · แสดง{" "}
-                          {(currentPage - 1) * PAGE_SIZE + 1}–
-                          {Math.min(currentPage * PAGE_SIZE, filteredAndSorted.length)} จาก{" "}
-                          {filteredAndSorted.length} กิจกรรม
+                          {(currentPage - 1) * PAGE_SIZE + 1}–{Math.min(currentPage * PAGE_SIZE, filteredAndSorted.length)} จาก{" "}
+                          {filteredAndSorted.length}
                         </p>
                         <Pagination>
                           <PaginationContent>
@@ -844,7 +820,7 @@ const HomePage: React.FC<ActivitiesExplorerProps> = ({ initialActivities, initia
 
       {/* Mobile Filter Panel */}
       {mobileFilterOpen && (
-        <div className="fixed inset-0 z-[60] md:hidden">
+        <div className="fixed inset-0 z-[60]">
           <div
             className="absolute inset-0 animate-fade-in bg-slate-950/50 backdrop-blur-[4px]"
             onClick={() => setMobileFilterOpen(false)}
@@ -871,7 +847,7 @@ const HomePage: React.FC<ActivitiesExplorerProps> = ({ initialActivities, initia
                   className="w-full rounded-xl py-5 font-bold"
                   onClick={() => setMobileFilterOpen(false)}
                 >
-                  แสดงผลลัพธ์ ({filteredAndSorted.length})
+                  ดู {filteredAndSorted.length} กิจกรรม
                 </Button>
               </div>
             </div>

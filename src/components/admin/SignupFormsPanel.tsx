@@ -71,6 +71,7 @@ import {
 const SurveyBuilder = dynamic(() => import('./SurveyBuilder'), { ssr: false, loading: () => <Skeleton className="h-64 rounded-2xl" /> });
 const SheetsShare = dynamic(() => import('./signup/SheetsShare'), { ssr: false, loading: () => <Skeleton className="h-80 rounded-2xl" /> });
 const EventMatchPanel = dynamic(() => import('./signup/EventMatchPanel'), { ssr: false, loading: () => <Skeleton className="h-96 rounded-2xl" /> });
+const CoverUploader = dynamic(() => import('./signup/CoverUploader'), { ssr: false, loading: () => <Skeleton className="aspect-[16/6] w-full rounded-xl" /> });
 const AnnouncementsPanel = dynamic(() => import('./signup/AnnouncementsPanel'), { ssr: false, loading: () => <Skeleton className="h-64 rounded-2xl" /> });
 const EventCardDesigner = dynamic(() => import('./signup/EventCardDesigner'), { ssr: false, loading: () => <Skeleton className="h-[32rem] rounded-2xl" /> });
 
@@ -602,6 +603,15 @@ function FormEditor({
 
             <Group icon={<FileText className="h-5 w-5" />} title="ข้อมูลฟอร์ม">
               <div className="grid gap-4 sm:grid-cols-2">
+                <Field label="รูปหัวฟอร์ม" className="sm:col-span-2">
+                  <CoverUploader
+                    form={form}
+                    onFormChange={(f) => {
+                      onFormChange(f);
+                      setDraft((d) => ({ ...d, coverVersion: f.coverVersion }));
+                    }}
+                  />
+                </Field>
                 <Field label="ชื่อฟอร์ม" className="sm:col-span-2">
                   <Input value={draft.title} onChange={(e) => set('title', e.target.value)} maxLength={150} />
                 </Field>

@@ -156,3 +156,15 @@ create table if not exists signup_announcements (
 create index if not exists signup_announcements_feed_idx on signup_announcements (published, pinned desc, created_at desc);
 
 insert into schema_migrations (version) values ('2026-12-03_signup_announcements') on conflict do nothing;
+
+-- รูปหัวฟอร์ม (เก็บแยกตาราง ไม่ให้ query ฟอร์มหนัก) — ย่อเป็น WebP ฝั่งเบราว์เซอร์ก่อนอัปโหลด
+alter table signup_forms add column if not exists cover_version bigint;
+
+create table if not exists signup_form_covers (
+  form_id     uuid primary key references signup_forms (id) on delete cascade,
+  mime        text not null check (mime in ('image/webp', 'image/jpeg', 'image/png')),
+  data_b64    text not null,
+  updated_at  timestamptz not null default now()
+);
+
+insert into schema_migrations (version) values ('2026-12-03_signup_form_covers') on conflict do nothing;

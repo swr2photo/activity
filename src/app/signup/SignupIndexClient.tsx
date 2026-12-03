@@ -6,6 +6,7 @@ import { ArrowRight, CalendarClock, CheckCircle2, ClipboardPenLine, Clock3, Inbo
 import Navbar from '@/components/Navbar';
 import Footer from '@/components/Footer';
 import AnnouncementList from '@/components/event/AnnouncementList';
+import FormCover from '@/components/event/FormCover';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/utils';
@@ -209,11 +210,12 @@ function FormCard({ form: f, status, index }: { form: OpenSignupForm; status?: M
     <article
       style={{ ...accentVars(f.accent), '--i': index } as React.CSSProperties}
       className={cn(
-        'relative overflow-hidden rounded-2xl border border-[var(--page-border)] bg-[var(--page-card-solid)] p-4 pl-5 shadow-[var(--page-shadow)] transition-[border-color,opacity] hover:border-[color-mix(in_oklab,var(--acc-a)_35%,var(--page-border))] sm:p-5 sm:pl-6',
+        'relative overflow-hidden rounded-2xl border border-[var(--page-border)] bg-[var(--page-card-solid)] shadow-[var(--page-shadow)] transition-[border-color,opacity] hover:border-[color-mix(in_oklab,var(--acc-a)_35%,var(--page-border))]',
         muted && 'opacity-75'
       )}
     >
-      <span aria-hidden className="absolute inset-y-0 left-0 w-1 bg-[var(--acc-a)] opacity-60" />
+      <FormCover coverUrl={f.coverUrl} accent={f.accent} alt={f.title} className="aspect-[16/5] w-full" priority={index < 2} />
+      <div className="p-4 sm:p-5">
       <div className="flex flex-wrap items-center gap-1.5 text-xs">
         <span className="rounded-md bg-[var(--page-bg)] px-2 py-0.5 font-semibold text-[var(--page-text-secondary)]">
           {f.role === 'participant' ? 'ทั่วไป' : `สำหรับ${SIGNUP_ROLE_LABEL[f.role]}`}
@@ -265,6 +267,7 @@ function FormCard({ form: f, status, index }: { form: OpenSignupForm; status?: M
             <ArrowRight className="mi mi-nudge h-4 w-4" />
           </Link>
         </Button>
+      </div>
       </div>
     </article>
   );
