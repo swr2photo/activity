@@ -467,6 +467,10 @@ export const isProfileComplete = (profile?: UniversityUserProfile | null): boole
   return true;
 };
 
+/** Firestore ไม่รับค่า undefined — ตัดช่องที่ไม่มีค่าออกก่อนบันทึก (null / '' / 0 ยังเก็บตามเดิม) */
+const withoutUndefined = <T extends object>(obj: T): T =>
+  Object.fromEntries(Object.entries(obj).filter(([, v]) => v !== undefined)) as T;
+
 async function upsertUserAfterSignIn(
   firebaseUser: User,
   authProvider: AuthProviderId,
@@ -553,7 +557,7 @@ async function upsertUserAfterSignIn(
       loginCount: (prev.loginCount || 0) + 1,
       isVerified: true,
     };
-    await setDoc(userDocRef, userData, { merge: true });
+    await setDoc(userDocRef, withoutUndefined(userData), { merge: true });
   } else {
     userData = {
       uid: firebaseUser.uid,
@@ -570,8 +574,7 @@ async function upsertUserAfterSignIn(
       faculty,
       userType,
       authProvider,
-      institutionName: userType === 'external' ? '' : undefined,
-      educationLevel: userType === 'external' ? '' : undefined,
+      ...(userType === 'external' ? { institutionName: '', educationLevel: '' } : {}),
       photoURL: firebaseUser.photoURL || '',
       isActive: true,
       isVerified: true,
@@ -580,7 +583,7 @@ async function upsertUserAfterSignIn(
       lastLoginAt: serverTimestamp(),
       loginCount: 1,
     };
-    await setDoc(userDocRef, userData as DocumentData);
+    await setDoc(userDocRef, withoutUndefined(userData) as DocumentData);
   }
 
   return userData;

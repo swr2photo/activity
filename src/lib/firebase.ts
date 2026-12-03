@@ -25,7 +25,8 @@ export const app =
 
 function initSafeFirestore(): Firestore {
   try {
-    return initializeFirestore(app, { localCache: memoryLocalCache() });
+    // ignoreUndefinedProperties: ช่องที่เป็น undefined ถูกข้ามแทนที่จะทำให้การบันทึกทั้งก้อนล้ม (เช่น ตอนเข้าสู่ระบบครั้งแรก)
+    return initializeFirestore(app, { localCache: memoryLocalCache(), ignoreUndefinedProperties: true });
   } catch {
     return getFirestore(app);
   }
