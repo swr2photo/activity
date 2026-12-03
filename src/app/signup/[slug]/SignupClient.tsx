@@ -8,9 +8,7 @@ import {
   CalendarClock,
   CheckCircle2,
   ChevronDown,
-  ClipboardPenLine,
   Clock3,
-  GraduationCap,
   HeartHandshake,
   IdCard,
   Info,
@@ -20,13 +18,12 @@ import {
   MessageCircle,
   PartyPopper,
   Pencil,
+  RotateCcw,
   Send,
-  ShieldAlert,
-  Sparkles,
-  UserRound,
   Users,
   XCircle,
 } from 'lucide-react';
+import { clearLocalDraft, formatDraftTime, loadLocalDraft, saveLocalDraft } from '@/lib/formDraft';
 import Navbar from '@/components/Navbar';
 import Footer from '@/components/Footer';
 import AnnouncementList from '@/components/event/AnnouncementList';
@@ -89,6 +86,7 @@ type FormInfo = {
   eligibility: 'roster' | 'prefix' | 'psu' | 'anyone';
   cohort: number | null;
   idPrefixes: string[];
+  eligibilitySummary?: string;
   capacity: number | null;
   allowEdit: boolean;
   editUntil: string | null;
@@ -176,6 +174,10 @@ export default function SignupClient({ slug }: { slug: string }) {
   const [missing, setMissing] = useState<string[]>([]);
   const [editing, setEditing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [draftSavedAt, setDraftSavedAt] = useState<number | null>(null);
+  const [draftRestoredAt, setDraftRestoredAt] = useState<number | null>(null);
+  const draftHydratedRef = React.useRef(false);
+  const applyDraftKey = user?.uid ? `signup_apply_draft_v1:${slug}:${user.uid}` : null;
 
   const load = useCallback(
     async (silent = false) => {
@@ -283,6 +285,73 @@ export default function SignupClient({ slug }: { slug: string }) {
     if (showForm && canDeclineWhenFull && !hasActiveApp) setAttending(false);
   }, [showForm, canDeclineWhenFull, hasActiveApp]);
 
+  // กู้คืนฉบับร่างที่กรอกค้างไว้ (ป้องกันเน็ตหลุดหรือรีเฟรชหน้าจอ)
+  useEffect(() => {
+    if (!showForm || !applyDraftKey || draftHydratedRef.current) return;
+    draftHydratedRef.current = true;
+    const saved = loadLocalDraft<{
+      answers?: Record<string, SurveyAnswerValue>;
+      other?: Record<string, string>;
+      profile?: { title: string; firstName: string; lastName: string };
+      attending?: boolean | null;
+    }>(applyDraftKey);
+    if (!saved?.data) return;
+    const allowedIds = new Set(questions.map((q) => q.id));
+    if (saved.data.answers) {
+      const clean: Record<string, SurveyAnswerValue> = {};
+      for (const [k, v] of Object.entries(saved.data.answers)) {
+        if (allowedIds.has(k)) clean[k] = v;
+      }
+      if (Object.keys(clean).length > 0) setAnswers((prev) => ({ ...prev, ...clean }));
+    }
+    if (saved.data.other) {
+      const cleanOther: Record<string, string> = {};
+      for (const [k, v] of Object.entries(saved.data.other)) {
+        if (allowedIds.has(k) && typeof v === 'string') cleanOther[k] = v;
+      }
+      if (Object.keys(cleanOther).length > 0) setOther((prev) => ({ ...prev, ...cleanOther }));
+    }
+    if (saved.data.profile && !me?.roster) {
+      setProfile((prev) => ({
+        title: saved.data.profile?.title || prev.title,
+        firstName: saved.data.profile?.firstName || prev.firstName,
+        lastName: saved.data.profile?.lastName || prev.lastName,
+      }));
+    }
+    if (saved.data.attending !== undefined && saved.data.attending !== null) {
+      setAttending(saved.data.attending);
+    }
+    setDraftRestoredAt(saved.savedAt);
+    setDraftSavedAt(saved.savedAt);
+  }, [showForm, applyDraftKey, questions, me?.roster]);
+
+  // บันทึกฉบับร่างอัตโนมัติระหว่างกรอก
+  useEffect(() => {
+    if (!showForm || !applyDraftKey || submitting) return;
+    const hasContent =
+      Object.keys(answers).length > 0 ||
+      Object.keys(other).length > 0 ||
+      attending !== null ||
+      Boolean(profile.firstName.trim() || profile.lastName.trim());
+    if (!hasContent) return;
+    const timer = window.setTimeout(() => {
+      const res = saveLocalDraft(applyDraftKey, { answers, other, profile, attending });
+      if (res) setDraftSavedAt(res.savedAt);
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [showForm, applyDraftKey, submitting, answers, other, profile, attending]);
+
+  // เตือนก่อนปิดแท็บหากกำลังกรอกอยู่
+  useEffect(() => {
+    if (!showForm || submitting || !draftSavedAt) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [showForm, submitting, draftSavedAt]);
+
   const submit = async () => {
     if (rsvp && attending === null) {
       enqueueSnackbar('กรุณาเลือกว่าจะเข้าร่วมหรือไม่', { variant: 'warning' });
@@ -333,6 +402,9 @@ export default function SignupClient({ slug }: { slug: string }) {
         json.updated ? 'บันทึกการแก้ไขแล้ว' : rsvp && attending === false ? 'แจ้งไม่เข้าร่วมเรียบร้อย ขอบคุณที่ตอบกลับ' : 'สมัครเรียบร้อย! 🎉',
         { variant: 'success' }
       );
+      if (applyDraftKey) clearLocalDraft(applyDraftKey);
+      setDraftSavedAt(null);
+      setDraftRestoredAt(null);
       setEditing(false);
       await load(true);
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -374,6 +446,7 @@ export default function SignupClient({ slug }: { slug: string }) {
     requestAnimationFrame(() => document.getElementById('signup-form')?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
   };
 
+  const isIneligible = Boolean(user && me && !me.eligible);
   // คอลัมน์หลักมีเนื้อหาไหม — ไม่มีก็แสดงคอลัมน์เดียว (ไม่ให้การ์ดลอยอยู่ข้างที่ว่าง)
   const hasMain = Boolean(
     form && (hasEventDetails(form) || showForm || (user && hasActiveApp && !editing && app?.attending && (questions.length > 0 || me?.match?.published)))
@@ -382,7 +455,6 @@ export default function SignupClient({ slug }: { slug: string }) {
     form &&
       ((!authLoading && !user) ||
         (user && !me) ||
-        (user && me && !me.eligible) ||
         (user && me?.eligible && hasActiveApp && !editing) ||
         (user && me?.eligible && !hasActiveApp && data?.status !== 'open' && !canDeclineWhenFull) ||
         form.contactInfo)
@@ -416,23 +488,59 @@ export default function SignupClient({ slug }: { slug: string }) {
           </div>
         ) : (
           <>
-            {/* หัวฟอร์ม: รูปหัว + ชื่อ + สถานะ */}
-            <header className="animate-fade-up overflow-hidden rounded-3xl border border-[var(--page-border)] bg-[var(--page-card-solid)] shadow-[var(--page-shadow)]">
-              <FormCover coverUrl={form.coverUrl} accent={form.accent} alt={form.title} priority className="aspect-[16/7] w-full sm:aspect-[16/5]" />
-              <div className="p-5 sm:p-6">
+            {/* หัวฟอร์ม: รูปหัว + ชื่อ + สถานะ (ปรับเป็นโทนสีเทาเมื่อไม่ตรงเงื่อนไข) */}
+            <header
+              className={cn(
+                'animate-fade-up overflow-hidden rounded-3xl border border-[var(--page-border)] shadow-[var(--page-shadow)] transition-colors',
+                isIneligible ? 'bg-muted/40' : 'bg-[var(--page-card-solid)]'
+              )}
+            >
+              <FormCover
+                coverUrl={form.coverUrl}
+                accent={form.accent}
+                alt={form.title}
+                priority
+                className={cn(
+                  'aspect-[16/7] w-full sm:aspect-[16/5] transition-[filter,opacity]',
+                  (isIneligible || data.status === 'closed') && 'grayscale opacity-70'
+                )}
+              />
+              <div className={cn('p-5 sm:p-6', isIneligible && 'text-muted-foreground')}>
                 <div className="flex flex-wrap items-center gap-2 text-xs font-bold">
-                  <span className={cn('rounded-full px-2.5 py-1', STATUS_UI[data.status].tag)}>{STATUS_UI[data.status].label}</span>
+                  <span
+                    className={cn(
+                      'rounded-full px-2.5 py-1',
+                      isIneligible ? 'bg-muted text-muted-foreground' : STATUS_UI[data.status].tag
+                    )}
+                  >
+                    {isIneligible ? 'ไม่ตรงเงื่อนไขบัญชีนี้' : STATUS_UI[data.status].label}
+                  </span>
                   {ROLE_LABEL[form.role] && (
-                    <span className="signup-accent-text rounded-full bg-[color-mix(in_oklab,var(--acc-a)_10%,transparent)] px-2.5 py-1">{ROLE_LABEL[form.role]}</span>
+                    <span
+                      className={cn(
+                        'rounded-full px-2.5 py-1',
+                        isIneligible
+                          ? 'bg-muted text-muted-foreground'
+                          : 'signup-accent-text bg-[color-mix(in_oklab,var(--acc-a)_10%,transparent)]'
+                      )}
+                    >
+                      {ROLE_LABEL[form.role]}
+                    </span>
                   )}
                 </div>
-                <h1 className="mt-2 text-2xl font-extrabold leading-tight sm:text-[1.75rem]">{form.title}</h1>
+                <h1 className={cn('mt-2 text-2xl font-extrabold leading-tight sm:text-[1.75rem]', isIneligible && 'text-foreground/75')}>
+                  {form.title}
+                </h1>
                 <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1.5 text-sm text-[var(--page-text-secondary)]">
                   {form.closesAt && (
                     <span className="inline-flex items-center gap-1.5">
                       <CalendarClock className="h-4 w-4" />
                       ปิดรับ {dts(form.closesAt)}
-                      {remaining(form.closesAt) && <span className="font-semibold text-[var(--page-text)]">· อีก {remaining(form.closesAt)}</span>}
+                      {remaining(form.closesAt) && (
+                        <span className={cn('font-semibold', !isIneligible && 'text-[var(--page-text)]')}>
+                          · อีก {remaining(form.closesAt)}
+                        </span>
+                      )}
                     </span>
                   )}
                   {data.status === 'upcoming' && form.opensAt && (
@@ -451,10 +559,38 @@ export default function SignupClient({ slug }: { slug: string }) {
                 </div>
                 {pct !== null && (
                   <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-[var(--page-bg)]">
-                    <div className="signup-accent-bg h-full origin-left animate-grow-x rounded-full" style={{ width: `${pct}%` }} />
+                    <div
+                      className={cn(
+                        'h-full origin-left animate-grow-x rounded-full',
+                        isIneligible ? 'bg-muted-foreground/35' : 'signup-accent-bg'
+                      )}
+                      style={{ width: `${pct}%` }}
+                    />
                   </div>
                 )}
               </div>
+
+              {/* แถบสถานะแบบทันสมัยรวมไว้ในหัวการ์ด (ไม่ลอยแยกซ้ำซ้อน) */}
+              {isIneligible && me && (
+                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--page-border)] bg-muted/60 px-5 py-3.5 sm:px-6">
+                  <div className="flex min-w-0 items-start gap-2.5">
+                    <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-background/90 text-muted-foreground border border-border/60">
+                      <Lock className="h-4 w-4" />
+                    </span>
+                    <div className="min-w-0 text-sm">
+                      <p className="font-medium text-foreground/85 leading-snug">
+                        {me.reason || 'บัญชีของคุณไม่ตรงเงื่อนไขของฟอร์มนี้'}
+                      </p>
+                      <p className="mt-0.5 truncate font-mono text-xs text-muted-foreground">
+                        บัญชีปัจจุบัน: {user?.email}
+                      </p>
+                    </div>
+                  </div>
+                  <Button asChild size="sm" variant="outline" className="shrink-0 rounded-xl bg-background">
+                    <Link href="/signup">ดูงานอื่นที่สมัครได้</Link>
+                  </Button>
+                </div>
+              )}
             </header>
 
             <AnnouncementList formSlug={form.slug} className="mt-4" />
@@ -478,19 +614,6 @@ export default function SignupClient({ slug }: { slug: string }) {
                           Google
                         </Button>
                       )}
-                    </div>
-                  </Panel>
-                )}
-
-                {user && me && !me.eligible && (
-                  <Panel className="animate-fade-up">
-                    <div className="flex gap-3">
-                      <ShieldAlert className="h-5 w-5 shrink-0 text-amber-500" />
-                      <div className="min-w-0">
-                        <p className="font-bold">สมัครด้วยบัญชีนี้ไม่ได้</p>
-                        <p className="mt-1 text-sm text-muted-foreground">{me.reason}</p>
-                        <p className="mt-2 truncate text-xs text-muted-foreground">{user.email}</p>
-                      </div>
                     </div>
                   </Panel>
                 )}
@@ -660,9 +783,31 @@ export default function SignupClient({ slug }: { slug: string }) {
                     id="signup-form"
                     className="animate-fade-up scroll-mt-24 rounded-3xl border border-[var(--page-border)] bg-[var(--page-card-solid)] shadow-[var(--page-shadow)]"
                   >
-                    <div className="border-b border-[var(--page-border)] px-5 py-4 sm:px-7">
-                      <h2 className="text-lg font-extrabold">{editing ? 'แก้ไขใบสมัคร' : 'ใบสมัคร'}</h2>
-                      <p className="text-xs text-muted-foreground">ช่องที่มี * ต้องกรอก</p>
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--page-border)] px-5 py-4 sm:px-7">
+                      <div>
+                        <h2 className="text-lg font-extrabold">{editing ? 'แก้ไขใบสมัคร' : 'ใบสมัคร'}</h2>
+                        <p className="text-xs text-muted-foreground">ช่องที่มี * ต้องกรอก · ระบบบันทึกฉบับร่างอัตโนมัติระหว่างพิมพ์</p>
+                      </div>
+                      {draftRestoredAt && (
+                        <div className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 px-2.5 py-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+                          <span>กู้คืนข้อมูลล่าสุด {formatDraftTime(draftRestoredAt)}</span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (applyDraftKey) clearLocalDraft(applyDraftKey);
+                              setAnswers(app?.answers || {});
+                              setOther(app?.otherAnswers || {});
+                              setAttending(app && app.status !== 'cancelled' ? app.attending : null);
+                              setDraftRestoredAt(null);
+                              setDraftSavedAt(null);
+                            }}
+                            className="inline-flex items-center gap-0.5 underline underline-offset-2 hover:opacity-80 cursor-pointer"
+                          >
+                            <RotateCcw className="h-3 w-3" />
+                            ล้าง
+                          </button>
+                        </div>
+                      )}
                     </div>
 
                     <div className="space-y-8 px-5 py-6 sm:px-7">
@@ -783,19 +928,27 @@ export default function SignupClient({ slug }: { slug: string }) {
 
                     {/* แถบส่ง: ติดขอบล่างจอระหว่างกรอก (มือถือเว้นที่ให้แถบเมนูล่าง) */}
                     <div className="sticky bottom-[calc(5.75rem+env(safe-area-inset-bottom))] z-10 flex items-center gap-2 rounded-b-3xl border-t border-[var(--page-border)] bg-[color-mix(in_srgb,var(--page-card-solid)_94%,transparent)] px-5 py-3 backdrop-blur-md sm:px-7 lg:bottom-0">
-                      <p className="min-w-0 flex-1 text-xs text-muted-foreground">
-                        {needAnswers && requiredProgress.total > 0 ? (
-                          <>
-                            ตอบแล้ว{' '}
-                            <b className={cn(requiredProgress.done === requiredProgress.total ? 'text-emerald-600 dark:text-emerald-400' : 'text-[var(--page-text)]')}>
-                              {requiredProgress.done}/{requiredProgress.total}
-                            </b>{' '}
-                            ข้อบังคับ
-                          </>
-                        ) : rsvp && attending === false ? (
-                          'ไม่ต้องกรอกข้อมูลเพิ่ม'
-                        ) : null}
-                      </p>
+                      <div className="min-w-0 flex-1 space-y-0.5 text-xs text-muted-foreground">
+                        <p>
+                          {needAnswers && requiredProgress.total > 0 ? (
+                            <>
+                              ตอบแล้ว{' '}
+                              <b className={cn(requiredProgress.done === requiredProgress.total ? 'text-emerald-600 dark:text-emerald-400' : 'text-[var(--page-text)]')}>
+                                {requiredProgress.done}/{requiredProgress.total}
+                              </b>{' '}
+                              ข้อบังคับ
+                            </>
+                          ) : rsvp && attending === false ? (
+                            'ไม่ต้องกรอกข้อมูลเพิ่ม'
+                          ) : null}
+                        </p>
+                        {draftSavedAt && (
+                          <p className="flex items-center gap-1 text-[11px] text-emerald-600 dark:text-emerald-400">
+                            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                            บันทึกฉบับร่างอัตโนมัติ {formatDraftTime(draftSavedAt)}
+                          </p>
+                        )}
+                      </div>
                       {editing && (
                         <Button variant="ghost" size="sm" onClick={() => setEditing(false)} disabled={submitting}>
                           ยกเลิก

@@ -35,6 +35,7 @@ export const toPayload = (f: SignupForm) => ({
   eligibility: f.eligibility,
   cohort: f.cohort,
   idPrefixes: f.idPrefixes,
+  eligibilityRules: f.eligibilityRules ?? {},
   capacity: f.capacity,
   allowEdit: f.allowEdit,
   editUntil: f.editUntil,

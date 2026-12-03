@@ -7,6 +7,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRealtimeSignal } from '@/lib/useRealtimeSignal';
+import { describeEligibility, type PublicEligibilityRules } from '@/lib/signupEligibility';
 
 export type OpenSignupForm = {
   slug: string;
@@ -21,6 +22,8 @@ export type OpenSignupForm = {
   eligibility: 'roster' | 'prefix' | 'psu' | 'anyone';
   cohort: number | null;
   idPrefixes: string[];
+  eligibilityRules?: PublicEligibilityRules;
+  eligibilitySummary?: string;
   /** รูปหัวฟอร์ม (null = ใช้กราฟิกตามโทนสี) */
   coverUrl: string | null;
   eventStartsAt: string | null;
@@ -36,17 +39,16 @@ export const SIGNUP_ROLE_LABEL: Record<OpenSignupForm['role'], string> = {
 };
 
 /** ใครสมัครได้ (ข้อความสั้น) */
-export function eligibilityText(f: Pick<OpenSignupForm, 'eligibility' | 'cohort' | 'idPrefixes'>): string {
-  switch (f.eligibility) {
-    case 'roster':
-      return f.cohort ? `นักศึกษารหัส ${f.cohort} ที่อยู่ในรายชื่อ` : 'นักศึกษาที่อยู่ในรายชื่อ';
-    case 'prefix':
-      return f.idPrefixes.length ? `รหัสนักศึกษาขึ้นต้นด้วย ${f.idPrefixes.join(', ')}` : 'นักศึกษาตามรหัสที่กำหนด';
-    case 'psu':
-      return 'บัญชี ม.อ. (@psu.ac.th)';
-    default:
-      return 'ทุกคนที่เข้าสู่ระบบ';
-  }
+export function eligibilityText(
+  f: Pick<OpenSignupForm, 'eligibility' | 'cohort' | 'idPrefixes' | 'eligibilityRules' | 'eligibilitySummary'>
+): string {
+  if (f.eligibilitySummary) return f.eligibilitySummary;
+  return describeEligibility({
+    eligibility: f.eligibility,
+    cohort: f.cohort,
+    idPrefixes: f.idPrefixes,
+    rules: f.eligibilityRules,
+  });
 }
 
 export function useOpenSignupForms({ delayMs = 0 }: { delayMs?: number } = {}) {

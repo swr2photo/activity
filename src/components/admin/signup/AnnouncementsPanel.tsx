@@ -13,7 +13,8 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { api, Field, firstYearCohort, Segmented, selectCls, ToggleRow, yearLabel, type AdminForm } from './shared';
+import { CustomSelect } from '@/components/ui/custom-select';
+import { api, Field, firstYearCohort, Segmented, ToggleRow, yearLabel, type AdminForm } from './shared';
 
 type Draft = {
   id: number | null;
@@ -261,27 +262,30 @@ function AnnouncementEditor({
 
           {d.audience === 'event' && (
             <Field label="งาน" hint="ผู้ที่เปิดฟอร์มในงานนี้ หรือสมัครฟอร์มในงานนี้ไว้ จะเห็นประกาศ">
-              <select value={d.eventKey} onChange={(e) => set('eventKey', e.target.value)} className={selectCls}>
-                <option value="">เลือกงาน…</option>
-                {eventKeys.map((k) => (
-                  <option key={k} value={k}>
-                    {k}
-                  </option>
-                ))}
-              </select>
+              <CustomSelect
+                portal={false}
+                value={d.eventKey}
+                onChange={(v) => set('eventKey', v)}
+                placeholder="เลือกงาน…"
+                options={eventKeys.map((k) => ({ value: k, label: k }))}
+              />
             </Field>
           )}
 
           {d.audience === 'form' && (
             <Field label="ฟอร์ม" hint="ผู้ที่เปิดฟอร์มนี้ หรือสมัครฟอร์มนี้ไว้ จะเห็นประกาศ">
-              <select value={d.formId} onChange={(e) => set('formId', e.target.value)} className={selectCls}>
-                <option value="">เลือกฟอร์ม…</option>
-                {forms.map((f) => (
-                  <option key={f.id} value={f.id}>
-                    {f.title}
-                  </option>
-                ))}
-              </select>
+              <CustomSelect
+                portal={false}
+                value={d.formId}
+                onChange={(v) => set('formId', v)}
+                placeholder="เลือกฟอร์ม…"
+                searchable={forms.length > 5}
+                options={forms.map((f) => ({
+                  value: f.id,
+                  label: f.title,
+                  description: `/signup/${f.slug}`,
+                }))}
+              />
             </Field>
           )}
 

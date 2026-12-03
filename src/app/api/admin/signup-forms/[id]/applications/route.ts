@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { ApiAuthError, verifyAdminToken } from '@/lib/apiAuth';
 import { DbNotConfiguredError, getSql } from '@/lib/db';
 import { mapApplication } from '@/lib/signup';
+import { getEffectiveRosterCohorts, matchesFacultyCode, normalizeEligibilityRules } from '@/lib/signupEligibility';
 import { publishRealtime, RealtimeChannel } from '@/lib/realtime';
 
 export const runtime = 'nodejs';
@@ -27,16 +28,21 @@ export async function GET(req: NextRequest, { params }: Ctx) {
     const { id } = await params;
     if (!UUID.test(id)) return NextResponse.json({ error: 'ไม่พบฟอร์ม' }, { status: 404 });
     const sql = getSql();
-    const [form] = await sql`select id, eligibility, cohort from signup_forms where id = ${id}`;
+    const [form] = await sql`select id, eligibility, cohort, id_prefixes, form from signup_forms where id = ${id}`;
     if (!form) return NextResponse.json({ error: 'ไม่พบฟอร์ม' }, { status: 404 });
 
-    const [apps, notApplied] = await Promise.all([
+    const rules = normalizeEligibilityRules(form.form?.eligibilityRules);
+    const cohorts = getEffectiveRosterCohorts(form.cohort, rules);
+    const prefixes: string[] = Array.isArray(form.id_prefixes) ? form.id_prefixes : [];
+    const denySet = new Set(rules.denyList ?? []);
+
+    const [apps, rawNotApplied] = await Promise.all([
       sql`select * from signup_applications where form_id = ${id} order by created_at desc limit 5000`,
       form.eligibility === 'roster'
         ? sql`
-            select r.student_id, r.title, r.first_name, r.last_name, (r.firebase_uid is not null) as linked
+            select r.student_id, r.title, r.first_name, r.last_name, r.cohort, (r.firebase_uid is not null) as linked
             from student_roster r
-            where (${form.cohort}::smallint is null or r.cohort = ${form.cohort})
+            where (${cohorts.length === 0} or r.cohort = any(${cohorts}::smallint[]))
               and not exists (
                 select 1 from signup_applications a
                 where a.form_id = ${id} and a.student_id = r.student_id and a.status <> 'cancelled'
@@ -45,6 +51,14 @@ export async function GET(req: NextRequest, { params }: Ctx) {
           `
         : Promise.resolve([]),
     ]);
+
+    const notApplied = (rawNotApplied as any[]).filter((r) => {
+      const sid = String(r.student_id || '');
+      if (denySet.has(sid)) return false;
+      if (prefixes.length > 0 && !prefixes.some((p) => sid.startsWith(p))) return false;
+      if (!matchesFacultyCode(sid, rules.facultyCodes)) return false;
+      return true;
+    });
 
     return NextResponse.json({ applications: apps.map(mapApplication), notApplied });
   } catch (err) {

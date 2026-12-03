@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { ApiAuthError, verifyAdminToken } from '@/lib/apiAuth';
 import { DbNotConfiguredError, getSql } from '@/lib/db';
 import { randomBytes } from 'crypto';
-import { ACCENTS, mapForm, normalizeFormContent, slugifyEventKey } from '@/lib/signup';
+import { ACCENTS, mapForm, normalizeFormContent, packFormJson, slugifyEventKey } from '@/lib/signup';
+import { normalizeEligibilityRules } from '@/lib/signupEligibility';
 import { publishRealtime, RealtimeChannel } from '@/lib/realtime';
 
 export const runtime = 'nodejs';
@@ -40,13 +41,22 @@ export async function PUT(req: NextRequest, { params }: Ctx) {
     const eligibility = ['roster', 'prefix', 'psu', 'anyone'].includes(String(b.eligibility)) ? String(b.eligibility) : 'roster';
     const role = ['participant', 'junior', 'senior'].includes(String(b.role)) ? String(b.role) : 'participant';
     const accent = ACCENTS.includes(String(b.accent) as (typeof ACCENTS)[number]) ? String(b.accent) : 'blue';
-    const cohort = b.cohort === null || b.cohort === '' || b.cohort === undefined ? null : Number(b.cohort);
+    const cohortRaw = b.cohort === null || b.cohort === '' || b.cohort === undefined ? null : Number(b.cohort);
+    const eligibilityRules = normalizeEligibilityRules(b.eligibilityRules);
+    const cohort =
+      eligibility === 'roster'
+        ? eligibilityRules.cohorts?.length === 1
+          ? eligibilityRules.cohorts[0]
+          : eligibilityRules.cohorts && eligibilityRules.cohorts.length > 1
+            ? null
+            : cohortRaw
+        : cohortRaw;
     const capacity = b.capacity === null || b.capacity === '' || b.capacity === undefined ? null : Math.floor(Number(b.capacity));
     const prefixes = Array.isArray(b.idPrefixes)
-      ? b.idPrefixes.map((p) => String(p).trim()).filter((p) => /^\d{1,6}$/.test(p)).slice(0, 10)
+      ? b.idPrefixes.map((p) => String(p).trim()).filter((p) => /^\d{1,6}$/.test(p)).slice(0, 12)
       : [];
-    if (eligibility === 'prefix' && prefixes.length === 0) {
-      return NextResponse.json({ error: 'กรุณาระบุรหัสนักศึกษาที่ขึ้นต้นด้วย (เช่น 68)' }, { status: 422 });
+    if (eligibility === 'prefix' && prefixes.length === 0 && !eligibilityRules.facultyCodes?.length) {
+      return NextResponse.json({ error: 'กรุณาระบุรหัสนักศึกษาที่ขึ้นต้นด้วย หรือรหัสคณะอย่างน้อย 1 รายการ' }, { status: 422 });
     }
     const opensAt = toTs(b.opensAt);
     const closesAt = toTs(b.closesAt);
@@ -68,7 +78,7 @@ export async function PUT(req: NextRequest, { params }: Ctx) {
     const clueIds = Array.isArray(b.clueQuestionIds)
       ? b.clueQuestionIds.map(String).filter((x) => questionIds.has(x)).slice(0, 20)
       : [];
-    const content = JSON.stringify(normalized);
+    const content = packFormJson(normalized, eligibilityRules);
     const text = (v: unknown, max: number) => String(v ?? '').trim().slice(0, max) || null;
 
     const rows = await getSql()`

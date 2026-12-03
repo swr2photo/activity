@@ -3,14 +3,14 @@ import 'quill/dist/quill.snow.css';
 import { Sparkles } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
-import MagnificImageDialog from './MagnificImageDialog';
+import AIImageDialog from './AIImageDialog';
 
 interface QuillEditorProps {
   value: string;
   onChange: (value: string) => void;
   placeholder?: string;
   /**
-   * ถ้ากำหนดมา จะแสดงปุ่ม "แทรกรูปด้วย Magnific AI" ใต้ editor
+   * ถ้ากำหนดมา จะแสดงปุ่ม "สร้างรูปประกอบด้วย AI" ใต้ editor
    * ฟังก์ชันนี้ต้องอัปโหลดไฟล์ (เช่น ไป Firebase Storage) แล้วคืน URL ถาวรกลับมา
    */
   onUploadImage?: (file: File) => Promise<string>;
@@ -128,7 +128,7 @@ export const QuillEditor: React.FC<QuillEditorProps> = ({ value, onChange, place
             className="gap-1.5 font-semibold"
           >
             {inserting ? <Spinner size="sm" /> : <Sparkles className="h-4 w-4" />}
-            {inserting ? 'กำลังอัปโหลดรูป...' : 'แทรกรูปประกอบด้วย Magnific AI'}
+            {inserting ? 'กำลังอัปโหลดรูป...' : 'สร้างรูปประกอบด้วย AI'}
           </Button>
           {insertError && (
             <span className="text-xs text-destructive">{insertError}</span>
@@ -137,13 +137,13 @@ export const QuillEditor: React.FC<QuillEditorProps> = ({ value, onChange, place
       )}
 
       {onUploadImage && (
-        <MagnificImageDialog
+        <AIImageDialog
           open={aiDialogOpen}
           onClose={() => setAiDialogOpen(false)}
           onUseImage={handleUseAiImage}
-          title="สร้างรูปประกอบรายละเอียดด้วย Magnific AI"
+          title="สร้างรูปประกอบรายละเอียดด้วย AI"
           useButtonLabel="แทรกรูปนี้ลงในรายละเอียด"
-          initialPrompt="A clean minimal illustration for a university activity announcement"
+          initialPrompt="ภาพประกอบสไตล์โมเดิร์นสะอาดตาสำหรับประชาสัมพันธ์กิจกรรมมหาวิทยาลัย"
           initialRatio="classic_4_3"
         />
       )}

@@ -2,7 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { ArrowRight, CalendarClock, CalendarDays, CheckCircle2, ClipboardPenLine, Clock3, Inbox, LogIn, MapPin, ShieldCheck, Users } from 'lucide-react';
+import { ArrowRight, CalendarClock, CalendarDays, CheckCircle2, ClipboardPenLine, Clock3, Inbox, Lock, LogIn, MapPin, ShieldCheck, Users } from 'lucide-react';
 import Navbar from '@/components/Navbar';
 import Footer from '@/components/Footer';
 import AnnouncementList from '@/components/event/AnnouncementList';
@@ -190,10 +190,11 @@ function StatusChip({ status }: { status?: MyStatus }) {
         ? { text: 'แจ้งไม่เข้าร่วม', cls: 'bg-slate-500/10 text-slate-600 dark:text-slate-300' }
         : status.kind === 'eligible'
           ? { text: 'คุณสมัครได้', cls: 'bg-primary/10 text-primary' }
-          : { text: 'ไม่ตรงเงื่อนไข', cls: 'bg-slate-500/10 text-slate-500 dark:text-slate-400' };
+          : { text: 'ไม่ตรงเงื่อนไข', cls: 'bg-muted text-muted-foreground' };
   return (
     <span className={cn('inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-semibold', ui.cls)}>
       {status.kind === 'applied' && !status.rejected && <CheckCircle2 className="h-3.5 w-3.5" />}
+      {status.kind === 'ineligible' && <Lock className="h-3 w-3" />}
       {ui.text}
     </span>
   );
@@ -211,11 +212,19 @@ function FormCard({ form: f, status, index }: { form: OpenSignupForm; status?: M
     <article
       style={{ ...accentVars(f.accent), '--i': index } as React.CSSProperties}
       className={cn(
-        'relative overflow-hidden rounded-2xl border border-[var(--page-border)] bg-[var(--page-card-solid)] shadow-[var(--page-shadow)] transition-[border-color,opacity] hover:border-[color-mix(in_oklab,var(--acc-a)_35%,var(--page-border))]',
-        muted && 'opacity-75'
+        'relative overflow-hidden rounded-2xl border border-[var(--page-border)] transition-[border-color,opacity,background-color]',
+        muted
+          ? 'bg-muted/35 text-muted-foreground opacity-80'
+          : 'bg-[var(--page-card-solid)] shadow-[var(--page-shadow)] hover:border-[color-mix(in_oklab,var(--acc-a)_35%,var(--page-border))]'
       )}
     >
-      <FormCover coverUrl={f.coverUrl} accent={f.accent} alt={f.title} className="aspect-[16/5] w-full" priority={index < 2} />
+      <FormCover
+        coverUrl={f.coverUrl}
+        accent={f.accent}
+        alt={f.title}
+        className={cn('aspect-[16/5] w-full transition-[filter,opacity]', muted && 'grayscale opacity-55')}
+        priority={index < 2}
+      />
       <div className="p-4 sm:p-5">
       <div className="flex flex-wrap items-center gap-1.5 text-xs">
         <span className="rounded-md bg-[var(--page-bg)] px-2 py-0.5 font-semibold text-[var(--page-text-secondary)]">
@@ -224,18 +233,18 @@ function FormCard({ form: f, status, index }: { form: OpenSignupForm; status?: M
         <StatusChip status={status} />
       </div>
 
-      <h2 className="mt-2 text-base font-bold leading-snug sm:text-lg">{f.title}</h2>
+      <h2 className={cn('mt-2 text-base font-bold leading-snug sm:text-lg', muted && 'text-foreground/70')}>{f.title}</h2>
       {f.eventStartsAt || f.eventLocation ? (
-        <p className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm font-semibold text-[var(--page-text)]">
+        <p className={cn('mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm font-semibold', muted ? 'text-muted-foreground' : 'text-[var(--page-text)]')}>
           {f.eventStartsAt && (
             <span className="inline-flex items-center gap-1.5">
-              <CalendarDays className="signup-accent-text h-4 w-4" />
+              <CalendarDays className={cn('h-4 w-4', muted ? 'text-muted-foreground' : 'signup-accent-text')} />
               {eventWhenShort(f.eventStartsAt, f.eventEndsAt)}
             </span>
           )}
           {f.eventLocation && (
             <span className="inline-flex min-w-0 items-center gap-1.5">
-              <MapPin className="signup-accent-text h-4 w-4 shrink-0" />
+              <MapPin className={cn('h-4 w-4 shrink-0', muted ? 'text-muted-foreground' : 'signup-accent-text')} />
               <span className="truncate">{f.eventLocation}</span>
             </span>
           )}
@@ -253,7 +262,7 @@ function FormCard({ form: f, status, index }: { form: OpenSignupForm; status?: M
           <li className="flex items-center gap-1.5">
             <CalendarClock className="h-4 w-4 shrink-0" />
             ปิดรับ {shortDate(f.closesAt)}
-            {left && <span className="font-semibold text-[var(--page-text)]">· เหลือ {left}</span>}
+            {left && <span className={cn('font-semibold', !muted && 'text-[var(--page-text)]')}>· เหลือ {left}</span>}
           </li>
         )}
         {f.active != null && (
@@ -266,19 +275,23 @@ function FormCard({ form: f, status, index }: { form: OpenSignupForm; status?: M
       </ul>
       {pct !== null && (
         <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[var(--page-bg)]">
-          <div className="h-full rounded-full bg-[var(--acc-a)] opacity-60" style={{ width: `${pct}%` }} />
+          <div
+            className={cn('h-full rounded-full', muted ? 'bg-muted-foreground/35' : 'bg-[var(--acc-a)] opacity-60')}
+            style={{ width: `${pct}%` }}
+          />
         </div>
       )}
 
-      <div className="mt-4 flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-between">
-        <p className="min-w-0 text-xs text-[var(--page-text-secondary)]">
-          {status?.kind === 'ineligible' && status.reason ? status.reason : ''}
-        </p>
+      <div className="mt-4 flex items-center justify-end">
         <Button
           asChild
           size="sm"
-          variant="outline"
-          className={cn('motion-trigger shrink-0', primary && 'border-primary/25 bg-primary/10 text-primary hover:bg-primary/15 hover:text-primary')}
+          variant={muted ? 'ghost' : 'outline'}
+          className={cn(
+            'motion-trigger shrink-0',
+            primary && 'border-primary/25 bg-primary/10 text-primary hover:bg-primary/15 hover:text-primary',
+            muted && 'text-muted-foreground hover:text-foreground'
+          )}
         >
           <Link href={`/signup/${f.slug}`}>
             {cta}

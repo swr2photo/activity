@@ -23,6 +23,7 @@ import {
   Pencil,
   Plus,
   RefreshCw,
+  RotateCcw,
   Save,
   Search,
   ShieldCheck,
@@ -35,10 +36,11 @@ import { cn } from '@/lib/utils';
 import { formatThai } from '@/lib/datetime';
 import { enqueueSnackbar } from '@/lib/toast';
 import { formatAnswerForDisplay } from '@/lib/surveyModel';
+import { clearLocalDraft, formatDraftTime, loadLocalDraft, saveLocalDraft } from '@/lib/formDraft';
 import { ACCENT_OPTIONS, ACCENT_PALETTE, accentVars } from '@/lib/signupTheme';
 import EventDetails, { hasEventDetails } from '@/components/event/EventDetails';
 import { useRealtimeSignal } from '@/lib/useRealtimeSignal';
-import type { Eligibility, FormRole } from '@/lib/signup';
+import type { FormRole } from '@/lib/signup';
 import { useConfirm } from '@/components/providers/ConfirmDialogProvider';
 import { PageHeader } from './shared/PageHeader';
 import { Card, CardContent } from '@/components/ui/card';
@@ -48,9 +50,12 @@ import { Switch } from '@/components/ui/switch';
 import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Textarea } from '@/components/ui/textarea';
+import { CustomSelect } from '@/components/ui/custom-select';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import CountUp from '@/components/graphics/CountUp';
 import EmptyIllustration from '@/components/graphics/EmptyIllustration';
+import EligibilityConfigurator from './signup/EligibilityConfigurator';
+import PlaceSearchInput from '@/components/maps/PlaceSearchInput';
 import {
   api,
   downloadCsv,
@@ -58,7 +63,6 @@ import {
   fromLocalInput,
   Group,
   Segmented,
-  selectCls,
   toLocalInput,
   toPayload,
   ToggleRow,
@@ -91,12 +95,6 @@ const APP_STATUS: Record<AppStatus, { label: string; cls: string }> = {
   approved: { label: 'อนุมัติ', cls: 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-400' },
   rejected: { label: 'ไม่ผ่าน', cls: 'bg-rose-500/12 text-rose-700 dark:text-rose-400' },
   cancelled: { label: 'ยกเลิกเอง', cls: 'bg-muted text-muted-foreground' },
-};
-const ELIGIBILITY_LABEL: Record<Eligibility, string> = {
-  roster: 'เฉพาะนักศึกษาในรายชื่อที่นำเข้า',
-  prefix: 'รหัสนักศึกษาขึ้นต้นด้วย… (เช่น รุ่นพี่รหัส 68)',
-  psu: 'บัญชี ม.อ. (@psu.ac.th) ทุกคน',
-  anyone: 'ทุกคนที่เข้าสู่ระบบ',
 };
 const ROLE_UI: Record<FormRole, { label: string; cls: string }> = {
   participant: { label: 'ทั่วไป', cls: 'bg-slate-500/12 text-slate-700 dark:text-slate-300' },
@@ -212,7 +210,6 @@ export default function SignupFormsPanel() {
             {forms.map((f, i) => {
               const st = STATUS_LABEL[f.status ?? 'closed'];
               const active = f.id === selectedId;
-              const accent = ACCENT_PALETTE[f.accent] ?? ACCENT_PALETTE.blue;
               return (
                 <button
                   key={f.id}
@@ -220,11 +217,12 @@ export default function SignupFormsPanel() {
                   style={{ '--i': i } as React.CSSProperties}
                   onClick={() => setSelectedId(f.id)}
                   className={cn(
-                    'card-lift relative w-full overflow-hidden rounded-2xl border bg-card p-3.5 pl-4 text-left shadow-sm',
-                    active ? 'border-primary ring-2 ring-primary/20' : 'border-border'
+                    'card-lift w-full rounded-2xl border p-3.5 text-left transition-all cursor-pointer',
+                    active
+                      ? 'border-primary bg-primary/[0.04] ring-2 ring-primary/15 shadow-xs'
+                      : 'border-border bg-card hover:border-primary/30 hover:bg-muted/25 shadow-xs'
                   )}
                 >
-                  <span aria-hidden className="absolute inset-y-0 left-0 w-1" style={{ background: `linear-gradient(${accent.a}, ${accent.b})` }} />
                   <div className="flex items-start justify-between gap-2">
                     <p className="line-clamp-2 text-sm font-bold">{f.title}</p>
                     <Badge variant={st.variant} className="shrink-0 text-[10px]">
@@ -419,14 +417,20 @@ function CreateFormDialog({
                 hint="ฟอร์มที่เลือกจะถูกตั้งบทบาทและรหัสงาน และเปิดตัวเลือกตอบรับเข้าร่วม (ข้อมูลผู้สมัครเดิมอยู่ครบ)"
                 className="sm:col-span-2"
               >
-                <select value={linkId} onChange={(e) => setLinkId(e.target.value)} className={selectCls}>
-                  <option value="">ไม่เชื่อม</option>
-                  {linkable.map((f) => (
-                    <option key={f.id} value={f.id}>
-                      {f.title} ({f.activeCount ?? 0} คน)
-                    </option>
-                  ))}
-                </select>
+                <CustomSelect
+                  portal={false}
+                  value={linkId}
+                  onChange={setLinkId}
+                  placeholder="ไม่เชื่อม"
+                  options={[
+                    { value: '', label: 'ไม่เชื่อม' },
+                    ...linkable.map((f) => ({
+                      value: f.id,
+                      label: f.title,
+                      badge: `${f.activeCount ?? 0} คน`,
+                    })),
+                  ]}
+                />
               </Field>
             )}
           </div>
@@ -465,8 +469,16 @@ function FormEditor({
 }) {
   const confirm = useConfirm();
   const [tab, setTab] = useState<Tab>('settings');
-  const [draft, setDraft] = useState<AdminForm>(form);
-  const [prefixText, setPrefixText] = useState(form.idPrefixes.join(', '));
+  const draftStorageKey = `signup_form_draft_v1:${form.id}`;
+  const [draftRestoredAt, setDraftRestoredAt] = useState<number | null>(null);
+  const [draftSavedAt, setDraftSavedAt] = useState<number | null>(null);
+  const [draft, setDraft] = useState<AdminForm>(() => {
+    const saved = loadLocalDraft<ReturnType<typeof toPayload>>(draftStorageKey);
+    if (saved?.data && JSON.stringify(saved.data) !== JSON.stringify(toPayload(form))) {
+      return { ...form, ...saved.data };
+    }
+    return form;
+  });
   const [saving, setSaving] = useState(false);
   // รูปหัวฟอร์มที่เลือกไว้แต่ยังไม่บันทึก — บันทึกพร้อมปุ่ม “บันทึก” (อัปโหลดรูปก่อน แล้วค่อยบันทึกการตั้งค่า)
   const [pendingCover, setPendingCover] = useState<PendingCover>(null);
@@ -474,6 +486,43 @@ function FormEditor({
     () => pendingCover !== null || JSON.stringify(toPayload(draft)) !== JSON.stringify(toPayload(form)),
     [draft, form, pendingCover]
   );
+
+  // แจ้งเตือนเมื่อกู้คืนฉบับร่างที่แก้ไขค้างไว้จาก localStorage
+  useEffect(() => {
+    const saved = loadLocalDraft<ReturnType<typeof toPayload>>(draftStorageKey);
+    if (saved?.data && JSON.stringify(saved.data) !== JSON.stringify(toPayload(form))) {
+      setDraftRestoredAt(saved.savedAt);
+      setDraftSavedAt(saved.savedAt);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftStorageKey]);
+
+  // บันทึกฉบับร่างลงเครื่องอัตโนมัติระหว่างแก้ไข (ป้องกันเน็ตหลุดหรือรีเฟรชหน้าจอ)
+  useEffect(() => {
+    const payload = toPayload(draft);
+    if (JSON.stringify(payload) === JSON.stringify(toPayload(form))) {
+      clearLocalDraft(draftStorageKey);
+      setDraftSavedAt(null);
+      setDraftRestoredAt(null);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      const res = saveLocalDraft(draftStorageKey, payload);
+      if (res) setDraftSavedAt(res.savedAt);
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [draft, form, draftStorageKey]);
+
+  // เตือนก่อนปิดแท็บหากยังไม่ได้กดบันทึกขึ้นเซิร์ฟเวอร์
+  useEffect(() => {
+    if (!dirty) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [dirty]);
 
   // ข้อมูลสดเข้ามา (จำนวนผู้สมัคร/สถานะ หรือแอดมินคนอื่นแก้) — ถ้ายังไม่ได้แก้อะไรให้ใช้ค่าล่าสุดทั้งหมด
   // ถ้ากำลังแก้อยู่ อัปเดตเฉพาะตัวเลขสด ไม่ทับสิ่งที่พิมพ์ค้างไว้
@@ -484,7 +533,6 @@ function FormEditor({
     if (prev === form) return;
     setDraft((d) => {
       if (JSON.stringify(toPayload(d)) === JSON.stringify(toPayload(prev))) {
-        setPrefixText(form.idPrefixes.join(', '));
         return form;
       }
       return { ...d, activeCount: form.activeCount, declinedCount: form.declinedCount, status: form.status, exportToken: form.exportToken };
@@ -509,8 +557,10 @@ function FormEditor({
       // 2) การตั้งค่าและคำถาม (คำตอบมี cover_version ล่าสุดอยู่แล้ว)
       const res = await api<{ form: AdminForm }>(`/api/admin/signup-forms/${form.id}`, { method: 'PUT', body: JSON.stringify(toPayload(draft)) });
       const next = { ...form, ...res.form };
+      clearLocalDraft(draftStorageKey);
+      setDraftRestoredAt(null);
+      setDraftSavedAt(null);
       setDraft(next);
-      setPrefixText(next.idPrefixes.join(', '));
       onSaved(next);
       enqueueSnackbar('บันทึกฟอร์มแล้ว', { variant: 'success' });
     } catch (e: any) {
@@ -569,8 +619,29 @@ function FormEditor({
             ))}
         </div>
         {editable && (
-          <div className="flex items-center gap-2 pr-1">
-            {dirty && <span className="hidden text-xs font-semibold text-amber-600 sm:inline">ยังไม่ได้บันทึก</span>}
+          <div className="flex flex-wrap items-center gap-2 pr-1">
+            {draftSavedAt && dirty && (
+              <span className="hidden items-center gap-1.5 rounded-full bg-emerald-500/10 px-2.5 py-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-300 sm:inline-flex">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                {draftRestoredAt ? `กู้คืนฉบับร่าง ${formatDraftTime(draftRestoredAt)}` : `สำรองอัตโนมัติ ${formatDraftTime(draftSavedAt)}`}
+                <button
+                  type="button"
+                  onClick={() => {
+                    clearLocalDraft(draftStorageKey);
+                    setDraft(form);
+                    setPendingCover(null);
+                    setDraftRestoredAt(null);
+                    setDraftSavedAt(null);
+                  }}
+                  title="คืนค่าเดิมที่บันทึกไว้บนเซิร์ฟเวอร์"
+                  className="ml-0.5 inline-flex items-center gap-0.5 underline underline-offset-2 hover:opacity-80 cursor-pointer"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  คืนค่า
+                </button>
+              </span>
+            )}
+            {dirty && !draftSavedAt && <span className="hidden text-xs font-semibold text-amber-600 sm:inline">ยังไม่ได้บันทึก</span>}
             <Button size="sm" onClick={() => void save()} disabled={saving || !dirty} className="motion-trigger">
               <Save className="mi mi-pop h-4 w-4" />
               {saving ? 'กำลังบันทึก…' : 'บันทึก'}
@@ -674,8 +745,23 @@ function FormEditor({
                 <Field label="สิ้นสุด">
                   <Input type="datetime-local" value={toLocalInput(draft.eventEndsAt)} onChange={(e) => set('eventEndsAt', fromLocalInput(e.target.value))} />
                 </Field>
-                <Field label="สถานที่">
-                  <Input value={draft.eventLocation ?? ''} maxLength={200} onChange={(e) => set('eventLocation', e.target.value)} placeholder="เช่น อาคาร BSc 4" />
+                <Field label="สถานที่" hint="พิมพ์ค้นหาสถานที่ได้ — เลือกแล้วเติมลิงก์แผนที่ให้อัตโนมัติ">
+                  <PlaceSearchInput
+                    showLabel={false}
+                    hideHint
+                    value={draft.eventLocation ?? ''}
+                    maxLength={200}
+                    placeholder="เช่น อาคาร BSc 4, มหาวิทยาลัยสงขลานครินทร์..."
+                    onChange={(address, lat, lng) => {
+                      setDraft((d) => ({
+                        ...d,
+                        eventLocation: address,
+                        ...(lat !== undefined && lng !== undefined && !d.eventMapUrl?.trim()
+                          ? { eventMapUrl: `https://www.google.com/maps/search/?api=1&query=${lat},${lng}` }
+                          : {}),
+                      }));
+                    }}
+                  />
                 </Field>
                 <Field label="ลิงก์แผนที่" hint="ไม่บังคับ — คัดลอกจาก Google Maps">
                   <Input value={draft.eventMapUrl ?? ''} maxLength={500} inputMode="url" onChange={(e) => set('eventMapUrl', e.target.value)} placeholder="https://maps.app.goo.gl/…" />
@@ -727,35 +813,18 @@ function FormEditor({
               </div>
             </Group>
 
-            <Group icon={<ShieldCheck className="h-5 w-5" />} title="ผู้มีสิทธิ์สมัคร">
-              <div className="grid gap-4 sm:grid-cols-2">
-                <Field label="ใครสมัครได้" className="sm:col-span-2">
-                  <select value={draft.eligibility} onChange={(e) => set('eligibility', e.target.value as Eligibility)} className={selectCls}>
-                    {(Object.keys(ELIGIBILITY_LABEL) as Eligibility[]).map((k) => (
-                      <option key={k} value={k}>
-                        {ELIGIBILITY_LABEL[k]}
-                      </option>
-                    ))}
-                  </select>
-                </Field>
-                {draft.eligibility === 'roster' && (
-                  <Field label="รุ่น (2 หลักแรกของรหัส)" hint={draft.cohort ? `รหัส ${draft.cohort} = ${yearLabel(draft.cohort)}` : "เช่น 69"}>
-                    <Input type="number" min={50} max={99} value={draft.cohort ?? ''} onChange={(e) => set('cohort', e.target.value ? Number(e.target.value) : null)} />
-                  </Field>
-                )}
-                {draft.eligibility === 'prefix' && (
-                  <Field label="รหัสนักศึกษาขึ้นต้นด้วย" hint="คั่นด้วยจุลภาค เช่น 68 หรือ 68, 6710 — ใช้บัญชี @psu.ac.th ที่มีรหัสนักศึกษา">
-                    <Input
-                      value={prefixText}
-                      placeholder="68"
-                      onChange={(e) => {
-                        setPrefixText(e.target.value);
-                        set('idPrefixes', e.target.value.split(/[,\s]+/).filter((p) => /^\d{1,6}$/.test(p)).slice(0, 10));
-                      }}
-                    />
-                  </Field>
-                )}
-              </div>
+            <Group
+              icon={<ShieldCheck className="h-5 w-5" />}
+              title="ผู้มีสิทธิ์สมัคร"
+              description="กำหนดกลุ่มเป้าหมาย ชั้นปี รหัสคณะ โดเมนอีเมล และข้อยกเว้นรายบุคคลได้ละเอียด"
+            >
+              <EligibilityConfigurator
+                eligibility={draft.eligibility}
+                cohort={draft.cohort}
+                idPrefixes={draft.idPrefixes}
+                rules={draft.eligibilityRules ?? {}}
+                onChange={(patch) => setDraft((d) => ({ ...d, ...patch }))}
+              />
             </Group>
 
             <Group icon={<CalendarClock className="h-5 w-5" />} title="ช่วงเวลาและจำนวน">
@@ -864,7 +933,8 @@ function FormEditor({
               {form.role === 'senior' && ' และคำใบ้ให้น้องรหัส (เลือกคำถามคำใบ้ได้ในแท็บตั้งค่า)'}
             </p>
             <SurveyBuilder
-              value={{ title: draft.title, sections: draft.form.sections, questions: draft.form.questions }}
+              mode="signup"
+              value={{ title: draft.title, description: draft.description ?? undefined, sections: draft.form.sections, questions: draft.form.questions }}
               onChange={(next) => set('form', { sections: next.sections, questions: next.questions })}
             />
           </div>
@@ -1000,20 +1070,20 @@ function Applicants({ form }: { form: AdminForm }) {
     );
   }
 
-  const tiles: { k: Filter; label: string; value: number; cls: string }[] = [
-    { k: 'all', label: 'สมัครแล้ว', value: apps.length - counts.cancelled, cls: 'from-blue-500 to-cyan-500' },
+  const tiles: { k: Filter; label: string; value: number }[] = [
+    { k: 'all', label: 'สมัครแล้ว', value: apps.length - counts.cancelled },
     ...(form.rsvpEnabled
       ? [
-          { k: 'attending' as const, label: 'เข้าร่วม', value: counts.attending, cls: 'from-emerald-500 to-teal-500' },
-          { k: 'declined' as const, label: 'ไม่เข้าร่วม', value: counts.declined, cls: 'from-rose-500 to-pink-500' },
+          { k: 'attending' as const, label: 'เข้าร่วม', value: counts.attending },
+          { k: 'declined' as const, label: 'ไม่เข้าร่วม', value: counts.declined },
         ]
       : [
-          { k: 'approved' as const, label: 'อนุมัติ', value: counts.approved, cls: 'from-emerald-500 to-teal-500' },
-          { k: 'submitted' as const, label: 'รอตรวจ', value: counts.submitted, cls: 'from-sky-500 to-indigo-500' },
+          { k: 'approved' as const, label: 'อนุมัติ', value: counts.approved },
+          { k: 'submitted' as const, label: 'รอตรวจ', value: counts.submitted },
         ]),
     form.eligibility === 'roster'
-      ? { k: 'not_applied', label: 'ยังไม่สมัคร', value: notApplied.length, cls: 'from-amber-500 to-orange-500' }
-      : { k: 'cancelled', label: 'ยกเลิกเอง', value: counts.cancelled, cls: 'from-slate-400 to-slate-500' },
+      ? { k: 'not_applied', label: 'ยังไม่สมัคร', value: notApplied.length }
+      : { k: 'cancelled', label: 'ยกเลิกเอง', value: counts.cancelled },
   ];
 
   return (
@@ -1026,11 +1096,12 @@ function Applicants({ form }: { form: AdminForm }) {
             style={{ '--i': i } as React.CSSProperties}
             onClick={() => setFilter(c.k)}
             className={cn(
-              'relative overflow-hidden rounded-2xl border bg-card p-3 text-left transition-colors',
-              filter === c.k ? 'border-primary ring-2 ring-primary/20' : 'border-border hover:border-primary/40'
+              'rounded-2xl border p-3.5 text-left transition-all cursor-pointer',
+              filter === c.k
+                ? 'border-primary bg-primary/[0.04] ring-2 ring-primary/15'
+                : 'border-border bg-card hover:border-primary/40 hover:bg-muted/25'
             )}
           >
-            <span aria-hidden className={cn('absolute inset-x-0 top-0 h-1 bg-gradient-to-r', c.cls)} />
             <p className="text-2xl font-extrabold tabular-nums">
               <CountUp value={c.value} />
             </p>

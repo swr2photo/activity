@@ -2,7 +2,7 @@
 // components/admin/QRCodeAdminPanel.tsx
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -66,6 +66,7 @@ import {
   X as CloseIcon,
   Paperclip as AttachFileIcon,
   History as HistoryIcon,
+  RotateCcw as RotateCcwIcon,
   Sparkles as SparklesIcon,
 } from 'lucide-react';
 
@@ -99,6 +100,8 @@ import { DEPARTMENT_LABELS, type AdminProfile, type AdminDepartment } from '../.
 import { QuillEditor } from './QuillEditor';
 import { ActivityTable } from './qr/ActivityTable';
 import SurveyBuilder from './SurveyBuilder';
+import AIImageDialog from './AIImageDialog';
+import { clearLocalDraft, formatDraftTime, loadLocalDraft, saveLocalDraft } from '@/lib/formDraft';
 
 import {
   addDoc,
@@ -120,22 +123,11 @@ import { ref, uploadBytes, getDownloadURL, deleteObject } from 'firebase/storage
 import { blobToDataUrl, compressImageFile } from '../../utils/cropImage';
 
 import GeofenceMap from '../maps/GeofenceMap';
+import PlaceSearchInput, { reverseGeocodePlace } from '../maps/PlaceSearchInput';
 import { useLoadScript } from '@react-google-maps/api';
 import { PageHeader } from './shared/PageHeader';
 import { useConfirm } from '@/components/providers/ConfirmDialogProvider';
 import { useSnackbar } from '@/lib/toast';
-
-const LOCATION_OPTIONS = [
-  'หอประชุมใหญ่',
-  'ลานกิจกรรม',
-  'อาคารเรียนรวม 1',
-  'อาคารเรียนรวม 2',
-  'ห้องสมุด',
-  'ห้องประชุม',
-  'สนามกีฬา',
-  'โรงอาหาร',
-  'ออนไลน์ (Online)',
-];
 
 const BANNER_COLOR_PRESETS = [
   '#0ea5e9',
@@ -831,17 +823,6 @@ interface QRCodeAdminPanelProps {
 
 const googleLibraries: ("places" | "geometry" | "drawing" | "visualization")[] = ['places', 'geometry'];
 
-/** รัศมี bias สำหรับจัดอันดับสถานที่ใกล้เคียงก่อน (เมตร) */
-const PLACE_SEARCH_BIAS_RADIUS_M = 50_000;
-
-type PlaceSuggestion = {
-  description: string;
-  mainText?: string;
-  secondaryText?: string;
-  placeId?: string;
-  distanceMeters?: number;
-};
-
 /** ตัด Plus Code นำหน้าออก เช่น "2F4X+HQ9 ตำบล..." */
 function stripPlusCodePrefix(text: string): string {
   return text.replace(/^[A-Z0-9]{2,}\+[A-Z0-9]+\s*/i, '').trim() || text.trim();
@@ -853,32 +834,7 @@ function isPlusCodeLike(text?: string | null): boolean {
   return /^[A-Z0-9]{2,}\+[A-Z0-9]+$/i.test(t) || /^[A-Z0-9]{2,}\+[A-Z0-9]+\s/i.test(t);
 }
 
-/** เลือกชื่อสถานที่จาก Google Place (ไม่ใช้ Plus Code เป็นชื่อหลัก) */
-function pickPlaceName(
-  place: {
-    name?: string | null;
-    formatted_address?: string | null;
-  },
-  suggestion?: PlaceSuggestion
-): string {
-  const name = place.name?.trim();
-  if (name && !isPlusCodeLike(name)) return name;
-
-  const main = suggestion?.mainText?.trim();
-  if (main && !isPlusCodeLike(main)) {
-    const secondary = suggestion?.secondaryText?.trim();
-    return secondary && !isPlusCodeLike(secondary) ? `${main}, ${secondary}` : main;
-  }
-
-  const formatted = place.formatted_address ? stripPlusCodePrefix(place.formatted_address) : '';
-  if (formatted) return formatted;
-
-  if (suggestion?.description) return stripPlusCodePrefix(suggestion.description);
-  return name || '';
-}
-
 function pickNameFromGeocodeResult(result: google.maps.GeocoderResult): string {
-  // หา establishment / premise / point_of_interest ก่อน
   const preferredTypes = [
     'establishment',
     'point_of_interest',
@@ -892,10 +848,8 @@ function pickNameFromGeocodeResult(result: google.maps.GeocoderResult): string {
     if (comp?.long_name && !isPlusCodeLike(comp.long_name)) return comp.long_name;
   }
 
-  // ชื่อจาก formatted_address โดยตัด plus code
   const cleaned = stripPlusCodePrefix(result.formatted_address || '');
   if (cleaned) {
-    // เอาส่วนแรกก่อนเครื่องหมายจุลภาคถ้ามี
     const first = cleaned.split(',')[0]?.trim();
     if (first && !isPlusCodeLike(first)) return first;
     return cleaned;
@@ -903,299 +857,6 @@ function pickNameFromGeocodeResult(result: google.maps.GeocoderResult): string {
 
   return result.formatted_address || '';
 }
-
-const GooglePlaceAutocomplete: React.FC<{
-  value: string;
-  onChange: (address: string, lat?: number, lng?: number) => void;
-  isLoaded: boolean;
-}> = ({ value, onChange, isLoaded }) => {
-  const [options, setOptions] = useState<PlaceSuggestion[]>([]);
-  const [inputValue, setInputValue] = useState(value || '');
-  const [openList, setOpenList] = useState(false);
-  const [userLoc, setUserLoc] = useState<{ lat: number; lng: number } | null>(null);
-  /** ISO 3166-1 Alpha-2 — ค่าเริ่มต้นไทย (แอปใช้งานหลักในประเทศ) */
-  const [country, setCountry] = useState('th');
-  const [locReady, setLocReady] = useState(false);
-  const wrapRef = React.useRef<HTMLDivElement>(null);
-  const listId = React.useId();
-
-  useEffect(() => {
-    setInputValue(value || '');
-  }, [value]);
-
-  // ดึงตำแหน่งปัจจุบัน → จำกัดประเทศ + bias ใกล้เคียง
-  useEffect(() => {
-    if (!('geolocation' in navigator)) {
-      setLocReady(true);
-      return;
-    }
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        const lat = pos.coords.latitude;
-        const lng = pos.coords.longitude;
-        setUserLoc({ lat, lng });
-        setLocReady(true);
-      },
-      () => setLocReady(true),
-      { enableHighAccuracy: true, timeout: 12000, maximumAge: 5 * 60 * 1000 }
-    );
-  }, []);
-
-  // reverse geocode → รหัสประเทศจากตำแหน่งจริง
-  useEffect(() => {
-    if (!isLoaded || !userLoc || !(window as any).google?.maps?.Geocoder) return;
-    try {
-      const geocoder = new window.google.maps.Geocoder();
-      geocoder.geocode({ location: userLoc }, (results, status) => {
-        if (status !== window.google.maps.GeocoderStatus.OK || !results?.[0]) return;
-        const countryComp = results[0].address_components?.find((c) =>
-          c.types.includes('country')
-        );
-        const code = countryComp?.short_name?.toLowerCase();
-        if (code && /^[a-z]{2}$/.test(code)) setCountry(code);
-      });
-    } catch {
-      /* keep default */
-    }
-  }, [isLoaded, userLoc]);
-
-  useEffect(() => {
-    const onDocClick = (e: MouseEvent) => {
-      if (!wrapRef.current?.contains(e.target as Node)) setOpenList(false);
-    };
-    document.addEventListener('mousedown', onDocClick);
-    return () => document.removeEventListener('mousedown', onDocClick);
-  }, []);
-
-  useEffect(() => {
-    if (!isLoaded) {
-      setOptions(LOCATION_OPTIONS.map((description) => ({ description })));
-      return;
-    }
-
-    const q = inputValue.trim();
-    if (!q) {
-      setOptions(LOCATION_OPTIONS.map((description) => ({ description })));
-      return;
-    }
-
-    let cancelled = false;
-    const delayDebounce = setTimeout(() => {
-      try {
-        const autocompleteService = new window.google.maps.places.AutocompleteService();
-        const request: google.maps.places.AutocompletionRequest = {
-          input: q,
-          componentRestrictions: { country },
-          language: 'th',
-          region: country,
-        };
-
-        if (userLoc) {
-          const center = new window.google.maps.LatLng(userLoc.lat, userLoc.lng);
-          // จัดอันดับตามระยะจากตำแหน่งปัจจุบัน
-          request.origin = center;
-          // bias ผลลัพธ์รอบตัวผู้ใช้ (ใกล้ขึ้นก่อน)
-          request.location = center;
-          request.radius = PLACE_SEARCH_BIAS_RADIUS_M;
-          (request as any).locationBias = {
-            center: userLoc,
-            radius: PLACE_SEARCH_BIAS_RADIUS_M,
-          };
-        }
-
-        autocompleteService.getPlacePredictions(request, (predictions, status) => {
-          if (cancelled) return;
-          if (status === window.google.maps.places.PlacesServiceStatus.OK && predictions?.length) {
-            // Google คืนผลเรียงตามความเกี่ยวข้อง + ระยะเมื่อมี origin แล้ว
-            setOptions(
-              predictions.map((p) => ({
-                description: p.description,
-                mainText: p.structured_formatting?.main_text,
-                secondaryText: p.structured_formatting?.secondary_text,
-                placeId: p.place_id,
-                distanceMeters: (p as any).distance_meters as number | undefined,
-              }))
-            );
-          } else {
-            const local = LOCATION_OPTIONS.filter((o) =>
-              o.toLowerCase().includes(q.toLowerCase())
-            );
-            setOptions(local.map((description) => ({ description })));
-          }
-        });
-      } catch {
-        if (!cancelled) {
-          setOptions(LOCATION_OPTIONS.map((description) => ({ description })));
-        }
-      }
-    }, 280);
-
-    return () => {
-      cancelled = true;
-      clearTimeout(delayDebounce);
-    };
-  }, [inputValue, isLoaded, country, userLoc, locReady]);
-
-  const resolvePlace = (suggestion: PlaceSuggestion) => {
-    const preview =
-      suggestion.mainText && !isPlusCodeLike(suggestion.mainText)
-        ? suggestion.secondaryText && !isPlusCodeLike(suggestion.secondaryText)
-          ? `${suggestion.mainText}, ${suggestion.secondaryText}`
-          : suggestion.mainText
-        : stripPlusCodePrefix(suggestion.description);
-
-    setInputValue(preview);
-    setOpenList(false);
-    onChange(preview);
-
-    if (!isLoaded || !(window as any).google) return;
-
-    try {
-      if (suggestion.placeId && window.google.maps.places?.PlacesService) {
-        const stub = document.createElement('div');
-        const svc = new window.google.maps.places.PlacesService(stub);
-        svc.getDetails(
-          {
-            placeId: suggestion.placeId,
-            fields: ['geometry', 'formatted_address', 'name', 'address_components'],
-            language: 'th',
-          },
-          (place, status) => {
-            if (
-              status === window.google.maps.places.PlacesServiceStatus.OK &&
-              place?.geometry?.location
-            ) {
-              const lat = place.geometry.location.lat();
-              const lng = place.geometry.location.lng();
-              const label = pickPlaceName(place, suggestion) || preview;
-              setInputValue(label);
-              onChange(label, lat, lng);
-              return;
-            }
-            geocodeAddress(suggestion.description, preview);
-          }
-        );
-        return;
-      }
-      geocodeAddress(suggestion.description, preview);
-    } catch (e) {
-      console.error('Place resolve error:', e);
-    }
-  };
-
-  const geocodeAddress = (address: string, displayFallback?: string) => {
-    try {
-      const geocoder = new window.google.maps.Geocoder();
-      geocoder.geocode(
-        {
-          address,
-          componentRestrictions: { country },
-          region: country,
-          language: 'th',
-        },
-        (results, status) => {
-          if (status === window.google.maps.GeocoderStatus.OK && results?.[0]) {
-            const lat = results[0].geometry.location.lat();
-            const lng = results[0].geometry.location.lng();
-            const label =
-              pickNameFromGeocodeResult(results[0]) ||
-              displayFallback ||
-              stripPlusCodePrefix(address);
-            setInputValue(label);
-            onChange(label, lat, lng);
-          }
-        }
-      );
-    } catch (e) {
-      console.error('Geocoding error:', e);
-    }
-  };
-
-  const formatDistance = (m?: number) => {
-    if (typeof m !== 'number' || !Number.isFinite(m)) return null;
-    if (m < 1000) return `${Math.round(m)} ม.`;
-    return `${(m / 1000).toFixed(m < 10000 ? 1 : 0)} กม.`;
-  };
-
-  return (
-    <div className="flex flex-col gap-1.5" ref={wrapRef}>
-      <Label className="text-xs">สถานที่จัดกิจกรรม (ค้นหาจาก Google Maps)</Label>
-      <div className="relative">
-        <Input
-          role="combobox"
-          aria-expanded={openList}
-          aria-controls={listId}
-          autoComplete="off"
-          value={inputValue}
-          placeholder={
-            userLoc
-              ? 'พิมพ์ชื่อสถานที่ใกล้คุณ...'
-              : 'พิมพ์ชื่อสถานที่เพื่อค้นหา...'
-          }
-          onFocus={() => setOpenList(true)}
-          onChange={(e) => {
-            setInputValue(e.target.value);
-            setOpenList(true);
-            onChange(e.target.value);
-          }}
-          onKeyDown={(e) => {
-            if (e.key === 'Escape') setOpenList(false);
-            if (e.key === 'Enter' && options[0]) {
-              e.preventDefault();
-              resolvePlace(options[0]);
-            }
-          }}
-        />
-        {openList && options.length > 0 && (
-          <ul
-            id={listId}
-            role="listbox"
-            className="absolute z-[60] mt-1 max-h-64 w-full overflow-y-auto rounded-xl border border-border bg-background py-1 shadow-lg"
-          >
-            {options.map((opt) => {
-              const dist = formatDistance(opt.distanceMeters);
-              const title =
-                opt.mainText && !isPlusCodeLike(opt.mainText)
-                  ? opt.mainText
-                  : stripPlusCodePrefix(opt.description);
-              const subtitle =
-                opt.mainText && !isPlusCodeLike(opt.mainText)
-                  ? opt.secondaryText
-                  : undefined;
-              return (
-                <li key={`${opt.placeId || ''}:${opt.description}`}>
-                  <button
-                    type="button"
-                    role="option"
-                    className="flex w-full items-start justify-between gap-2 px-3 py-2 text-left text-sm hover:bg-muted"
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => resolvePlace(opt)}
-                  >
-                    <span className="min-w-0 flex-1 leading-snug">
-                      <span className="font-medium block">{title}</span>
-                      {subtitle && (
-                        <span className="text-xs text-muted-foreground block mt-0.5">{subtitle}</span>
-                      )}
-                    </span>
-                    {dist && (
-                      <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-                        {dist}
-                      </span>
-                    )}
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </div>
-      <p className="text-[11px] text-muted-foreground">
-        ค้นหาเฉพาะประเทศ{country === 'th' ? 'ไทย' : ` ${country.toUpperCase()}`}
-        {userLoc ? ' · แสดงสถานที่ใกล้ตำแหน่งคุณก่อน' : ' · อนุญาตตำแหน่งเพื่อจัดอันดับใกล้เคียง'}
-      </p>
-    </div>
-  );
-};
 
 /* ---------- Small card preview (ระดับโมดูล กัน unmount/remount ทุก render) ---------- */
 const QrPreviewCard: React.FC<{
@@ -1287,248 +948,68 @@ const QRCodeAdminPanel: React.FC<QRCodeAdminPanelProps> = ({ currentAdmin }) => 
   const [errMsg, setErrMsg] = useState('');
   const [openPreview, setOpenPreview] = useState(false);
 
-  // Magnific AI states
-  const [magnificOpen, setMagnificOpen] = useState(false);
-  const [magnificPrompt, setMagnificPrompt] = useState('');
-  const [magnificRatio, setMagnificRatio] = useState('widescreen_16_9');
-  const [magnificModel, setMagnificModel] = useState('realism');
-  const [magnificLoading, setMagnificLoading] = useState(false);
-  const [magnificStatus, setMagnificStatus] = useState<'IDLE' | 'CREATED' | 'IN_PROGRESS' | 'COMPLETED' | 'FAILED'>('IDLE');
-  const [magnificTaskId, setMagnificTaskId] = useState<string | null>(null);
-  const [magnificResultUrl, setMagnificResultUrl] = useState<string | null>(null);
-  const [magnificError, setMagnificError] = useState('');
+  // AI Image Dialog (แบนเนอร์ — แทนที่ Magnific AI เดิม)
+  const [aiBannerOpen, setAiBannerOpen] = useState(false);
+  const [aiBannerPrompt, setAiBannerPrompt] = useState('');
 
-  // Polling Magnific AI task status
-  useEffect(() => {
-    if (!magnificTaskId || magnificStatus === 'COMPLETED' || magnificStatus === 'FAILED') return;
+  // Auto-save draft states (ป้องกันเน็ตหลุดหรือรีเฟรชหน้าจอ)
+  const createDraftKey = `qr_activity_draft_create_v1:${currentAdmin.uid || 'admin'}`;
+  const [draftSavedAt, setDraftSavedAt] = useState<number | null>(null);
+  const [draftRestoredAt, setDraftRestoredAt] = useState<number | null>(null);
+  const editBaselineRef = useRef<CreateForm | null>(null);
+  const editBaselineJsonRef = useRef<string>('');
 
-    let timerId: any;
-
-    const checkStatus = async () => {
-      try {
-        const idToken = await auth.currentUser?.getIdToken();
-        if (!idToken) throw new Error('ไม่พบข้อมูลการเข้าสู่ระบบ');
-
-        const res = await fetch(`/api/magnific?taskId=${magnificTaskId}`, {
-          headers: {
-            'Authorization': `Bearer ${idToken}`,
-          },
-        });
-        const json = await res.json();
-        
-        if (!res.ok) {
-          throw new Error(json.error || 'ตรวจสอบสถานะล้มเหลว');
-        }
-
-        const data = json.data;
-        if (data) {
-          if (data.status === 'COMPLETED') {
-            setMagnificStatus('COMPLETED');
-            if (data.generated && data.generated.length > 0) {
-              setMagnificResultUrl(data.generated[0]);
-            } else {
-              throw new Error('ไม่พบ URL รูปภาพที่สร้างขึ้น');
-            }
-          } else if (data.status === 'FAILED') {
-            setMagnificStatus('FAILED');
-            throw new Error('การสร้างรูปภาพล้มเหลว (Failed)');
-          } else {
-            setMagnificStatus('IN_PROGRESS');
-          }
-        }
-      } catch (err: any) {
-        setMagnificError(err.message || 'เกิดข้อผิดพลาดในการตรวจสอบสถานะ');
-        setMagnificStatus('FAILED');
-        setMagnificTaskId(null);
-      }
+  const serializeDraftForm = useCallback((f: CreateForm) => {
+    const iso = (d: Dayjs | null | undefined) => (d && dayjs.isDayjs(d) && d.isValid() ? d.toISOString() : null);
+    return {
+      ...f,
+      bannerFile: null,
+      bannerUrl: f.bannerUrl && f.bannerUrl.startsWith('blob:') ? undefined : f.bannerUrl,
+      qrDataUrl: '',
+      startDateTime: iso(f.startDateTime),
+      endDateTime: iso(f.endDateTime),
+      sessions: (f.sessions || []).map((s) => ({
+        ...s,
+        startDateTime: iso(s.startDateTime),
+        endDateTime: iso(s.endDateTime),
+      })),
+      surveyConfig: {
+        ...f.surveyConfig,
+        openAt: iso(f.surveyConfig?.openAt),
+        closeAt: iso(f.surveyConfig?.closeAt),
+      },
     };
+  }, []);
 
-    timerId = setInterval(checkStatus, 3000);
-
-    return () => clearInterval(timerId);
-  }, [magnificTaskId, magnificStatus]);
-
-  const handleGenerateImage = async () => {
-    try {
-      setMagnificLoading(true);
-      setMagnificError('');
-      setMagnificResultUrl(null);
-      setMagnificStatus('CREATED');
-
-      const idToken = await auth.currentUser?.getIdToken();
-      if (!idToken) throw new Error('ไม่พบข้อมูลการเข้าสู่ระบบ');
-
-      const res = await fetch('/api/magnific', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${idToken}`,
-        },
-        body: JSON.stringify({
-          prompt: magnificPrompt,
-          aspect_ratio: magnificRatio,
-          model: magnificModel,
-        }),
-      });
-
-      const json = await res.json();
-      if (!res.ok) {
-        throw new Error(json.error || 'ไม่สามารถเริ่มต้นสร้างรูปภาพได้');
-      }
-
-      if (json.data && json.data.task_id) {
-        setMagnificTaskId(json.data.task_id);
-        setMagnificStatus('IN_PROGRESS');
-      } else {
-        throw new Error('ไม่ได้รับข้อมูล Task ID จากระบบ');
-      }
-    } catch (err: any) {
-      setMagnificError(err.message || 'เกิดข้อผิดพลาดในการสร้างรูปภาพ');
-      setMagnificStatus('FAILED');
-    } finally {
-      setMagnificLoading(false);
-    }
-  };
-
-  const handleUseGeneratedImage = async () => {
-    if (!magnificResultUrl) return;
-    try {
-      setMagnificLoading(true);
-      setMagnificError('');
-
-      const idToken = await auth.currentUser?.getIdToken();
-      if (!idToken) throw new Error('ไม่พบข้อมูลการเข้าสู่ระบบ');
-
-      // Fetch via proxy to avoid CORS
-      const proxyUrl = `/api/magnific?proxyUrl=${encodeURIComponent(magnificResultUrl)}`;
-      const res = await fetch(proxyUrl, {
-        headers: {
-          'Authorization': `Bearer ${idToken}`,
-        },
-      });
-
-      if (!res.ok) {
-        throw new Error('ไม่สามารถดาวน์โหลดรูปภาพผ่าน proxy ได้');
-      }
-
-      const blob = await res.blob();
-      const ext = blob.type.split('/')[1] || 'jpg';
-      const file = new File([blob], `magnific_${Date.now()}.${ext}`, { type: blob.type });
-
-      updateForm('bannerFile', file as any);
-      updateForm('bannerUrl', URL.createObjectURL(file) as any);
-
-      // Close and Reset Dialog
-      setMagnificOpen(false);
-      setMagnificResultUrl(null);
-      setMagnificTaskId(null);
-      setMagnificStatus('IDLE');
-    } catch (err: any) {
-      setMagnificError(err.message || 'เกิดข้อผิดพลาดในการดึงรูปภาพมาใช้');
-    } finally {
-      setMagnificLoading(false);
-    }
-  };
-
-  // ===================== Magnific AI Upscale (แบนเนอร์) =====================
-  const [upscaling, setUpscaling] = useState(false);
-  const [upscaleError, setUpscaleError] = useState('');
-
-  const fileToBase64 = (file: File): Promise<string> =>
-    new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => {
-        const result = String(reader.result || '');
-        // ตัด prefix "data:image/...;base64," ให้เหลือ base64 ล้วน
-        resolve(result.includes(',') ? result.split(',')[1] : result);
-      };
-      reader.onerror = () => reject(new Error('อ่านไฟล์รูปไม่สำเร็จ'));
-      reader.readAsDataURL(file);
-    });
-
-  const handleUpscaleBanner = async () => {
-    try {
-      setUpscaling(true);
-      setUpscaleError('');
-
-      const idToken = await auth.currentUser?.getIdToken();
-      if (!idToken) throw new Error('ไม่พบข้อมูลการเข้าสู่ระบบ');
-
-      // เตรียมรูปต้นฉบับ: ไฟล์ในเครื่อง → base64, รูปที่อัปโหลดแล้ว → ส่งเป็น URL
-      let image: string;
-      if (form.bannerFile) {
-        image = await fileToBase64(form.bannerFile);
-      } else if (form.bannerUrl && form.bannerUrl.startsWith('https://')) {
-        image = form.bannerUrl;
-      } else if (form.bannerUrl && form.bannerUrl.startsWith('blob:')) {
-        const blob = await (await fetch(form.bannerUrl)).blob();
-        image = await fileToBase64(new File([blob], 'banner.jpg', { type: blob.type }));
-      } else {
-        throw new Error('ไม่พบรูปแบนเนอร์ที่จะปรับความคมชัด');
-      }
-
-      const res = await fetch('/api/magnific', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${idToken}`,
-        },
-        body: JSON.stringify({
-          action: 'upscale',
-          image,
-          scale_factor: 2,
-          flavor: 'photo',
-        }),
-      });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'ไม่สามารถเริ่มปรับความคมชัดได้');
-
-      const taskId = json?.data?.task_id;
-      if (!taskId) throw new Error('ไม่ได้รับ Task ID จากระบบ');
-
-      // Poll จนกว่างานจะเสร็จ (สูงสุด ~4 นาที)
-      let resultUrl: string | null = null;
-      for (let i = 0; i < 80; i++) {
-        await new Promise((r) => setTimeout(r, 3000));
-        const statusRes = await fetch(`/api/magnific?taskId=${taskId}`, {
-          headers: { 'Authorization': `Bearer ${idToken}` },
-        });
-        const statusJson = await statusRes.json();
-        if (!statusRes.ok) throw new Error(statusJson.error || 'ตรวจสอบสถานะล้มเหลว');
-
-        const data = statusJson.data;
-        if (data?.status === 'COMPLETED') {
-          if (!data.generated || data.generated.length === 0) {
-            throw new Error('ไม่พบ URL รูปภาพที่ปรับความคมชัดแล้ว');
+  const hydrateDraftForm = useCallback((raw: any, fallback: CreateForm): CreateForm => {
+    if (!raw || typeof raw !== 'object') return fallback;
+    return {
+      ...fallback,
+      ...raw,
+      bannerFile: null,
+      bannerUrl: typeof raw.bannerUrl === 'string' && !raw.bannerUrl.startsWith('blob:') ? raw.bannerUrl : fallback.bannerUrl,
+      startDateTime: toDayjsSafe(raw.startDateTime) ?? fallback.startDateTime,
+      endDateTime: toDayjsSafe(raw.endDateTime) ?? fallback.endDateTime,
+      sessions: Array.isArray(raw.sessions)
+        ? raw.sessions.map((s: any) => ({
+            ...s,
+            startDateTime: toDayjsSafe(s.startDateTime),
+            endDateTime: toDayjsSafe(s.endDateTime),
+          }))
+        : fallback.sessions,
+      surveyConfig: raw.surveyConfig
+        ? {
+            ...fallback.surveyConfig,
+            ...raw.surveyConfig,
+            openAt: toDayjsSafe(raw.surveyConfig.openAt) ?? fallback.surveyConfig.openAt,
+            closeAt: toDayjsSafe(raw.surveyConfig.closeAt) ?? fallback.surveyConfig.closeAt,
+            questions: Array.isArray(raw.surveyConfig.questions) ? raw.surveyConfig.questions : fallback.surveyConfig.questions,
           }
-          resultUrl = data.generated[0];
-          break;
-        }
-        if (data?.status === 'FAILED') {
-          throw new Error('การปรับความคมชัดล้มเหลว (Failed)');
-        }
-      }
-      if (!resultUrl) throw new Error('หมดเวลารอผลลัพธ์ กรุณาลองใหม่อีกครั้ง');
+        : fallback.surveyConfig,
+    };
+  }, []);
 
-      // ดาวน์โหลดผ่าน proxy แล้วแทนที่รูปแบนเนอร์ในฟอร์ม
-      const proxied = await fetch(`/api/magnific?proxyUrl=${encodeURIComponent(resultUrl)}`, {
-        headers: { 'Authorization': `Bearer ${idToken}` },
-      });
-      if (!proxied.ok) throw new Error('ไม่สามารถดาวน์โหลดรูปที่ปรับแล้วได้');
-
-      const blob = await proxied.blob();
-      const ext = blob.type.split('/')[1] || 'jpg';
-      const file = new File([blob], `magnific_upscaled_${Date.now()}.${ext}`, { type: blob.type });
-      updateForm('bannerFile', file as any);
-      updateForm('bannerUrl', URL.createObjectURL(file) as any);
-    } catch (err: any) {
-      setUpscaleError(err.message || 'เกิดข้อผิดพลาดในการปรับความคมชัด');
-    } finally {
-      setUpscaling(false);
-    }
-  };
-
-  // อัปโหลดรูปประกอบ (จาก Magnific AI) สำหรับแทรกใน rich description
+  // อัปโหลดรูปประกอบ (จาก AI Image Dialog) สำหรับแทรกใน rich description
   // เก็บใน desc-images/ ซึ่ง rules ปิด read ตรง — เสิร์ฟผ่าน /api/images (หรือ fallback Data URL เมื่อ Storage โควต้าเต็ม)
   const uploadDescriptionImage = async (file: File): Promise<string> => {
     const { blob, dataUrl } = await compressImageFile(file, {
@@ -1636,12 +1117,11 @@ const QRCodeAdminPanel: React.FC<QRCodeAdminPanelProps> = ({ currentAdmin }) => 
   }, [currentAdmin.department]);
 
   /* ---------- Create ---------- */
-  const handleOpenCreate = () => {
-    setErrMsg('');
+  const buildFreshCreateForm = (): CreateForm => {
     const ac = randomActivityCode();
     const start = defaultForm.regCodeStart || 1;
     const endDt = dayjs().add(2, 'hour').startOf('minute');
-    setForm({
+    return {
       ...defaultForm,
       activityCode: ac,
       userCode: randomUserCode(),
@@ -1653,13 +1133,101 @@ const QRCodeAdminPanel: React.FC<QRCodeAdminPanelProps> = ({ currentAdmin }) => 
         openAt: endDt,
         closeAt: endDt.add(1, 'day'),
       },
-
       // series counters
       regCodeNext: start,
       regCodeAssigned: 0,
-    });
+    };
+  };
+
+  const handleOpenCreate = () => {
+    setErrMsg('');
+    const fresh = buildFreshCreateForm();
+    const saved = loadLocalDraft<any>(createDraftKey);
+    const hasSavedContent = Boolean(
+      saved?.data &&
+        (String(saved.data.activityName || '').trim() ||
+          String(saved.data.description || '').trim() ||
+          String(saved.data.headerTitle || '').trim() ||
+          String(saved.data.location || '').trim() ||
+          (Array.isArray(saved.data.sessions) && saved.data.sessions.length > 0) ||
+          (Array.isArray(saved.data.surveyConfig?.questions) && saved.data.surveyConfig.questions.length > 0))
+    );
+    if (saved && hasSavedContent) {
+      setForm(hydrateDraftForm(saved.data, fresh));
+      setDraftRestoredAt(saved.savedAt);
+      setDraftSavedAt(saved.savedAt);
+    } else {
+      setForm(fresh);
+      setDraftRestoredAt(null);
+      setDraftSavedAt(null);
+    }
     setOpenCreate(true);
   };
+
+  const resetCreateDraft = () => {
+    clearLocalDraft(createDraftKey);
+    setForm(buildFreshCreateForm());
+    setDraftRestoredAt(null);
+    setDraftSavedAt(null);
+  };
+
+  const resetEditDraft = () => {
+    if (editActivityId) clearLocalDraft(`qr_activity_draft_edit_v1:${editActivityId}`);
+    if (editBaselineRef.current) setForm(editBaselineRef.current);
+    setDraftRestoredAt(null);
+    setDraftSavedAt(null);
+  };
+
+  // บันทึกฉบับร่างลง localStorage อัตโนมัติระหว่างสร้างหรือแก้ไขกิจกรรม
+  useEffect(() => {
+    if (!openCreate && !openEdit) return;
+    if (saving || editing) return;
+
+    const serialized = serializeDraftForm(form);
+    if (openCreate) {
+      const hasInput = Boolean(
+        form.activityName.trim() ||
+          form.headerTitle.trim() ||
+          form.description.trim() ||
+          form.location.trim() ||
+          form.sessions.length > 0 ||
+          (form.surveyConfig?.questions?.length || 0) > 0
+      );
+      if (!hasInput) return;
+      const timer = window.setTimeout(() => {
+        const res = saveLocalDraft(createDraftKey, serialized);
+        if (res) setDraftSavedAt(res.savedAt);
+      }, 400);
+      return () => window.clearTimeout(timer);
+    }
+
+    if (openEdit && editActivityId) {
+      const key = `qr_activity_draft_edit_v1:${editActivityId}`;
+      const json = JSON.stringify(serialized);
+      if (json === editBaselineJsonRef.current) {
+        clearLocalDraft(key);
+        setDraftSavedAt(null);
+        setDraftRestoredAt(null);
+        return;
+      }
+      const timer = window.setTimeout(() => {
+        const res = saveLocalDraft(key, serialized);
+        if (res) setDraftSavedAt(res.savedAt);
+      }, 400);
+      return () => window.clearTimeout(timer);
+    }
+  }, [openCreate, openEdit, saving, editing, form, createDraftKey, editActivityId, serializeDraftForm]);
+
+  // เตือนก่อนปิดแท็บหรือรีเฟรชหากมีข้อมูลที่กำลังกรอกค้างอยู่
+  useEffect(() => {
+    if ((!openCreate && !openEdit) || !draftSavedAt) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [openCreate, openEdit, draftSavedAt]);
 
   const handleCloseCreate = () => {
     if (!saving) setOpenCreate(false);
@@ -1704,6 +1272,11 @@ const QRCodeAdminPanel: React.FC<QRCodeAdminPanelProps> = ({ currentAdmin }) => 
   };
 
   const reverseGeocodeToPlaceName = async (lat: number, lng: number) => {
+    const serverName = await reverseGeocodePlace(lat, lng);
+    if (serverName) {
+      updateForm('location', serverName as any);
+      return;
+    }
     if (!isGoogleMapsLoaded || !(window as any).google?.maps?.Geocoder) return;
     try {
       const geocoder = new window.google.maps.Geocoder();
@@ -1921,6 +1494,9 @@ const QRCodeAdminPanel: React.FC<QRCodeAdminPanelProps> = ({ currentAdmin }) => 
         regCodeAssigned: shouldSaveReg ? 0 : p.regCodeAssigned,
       }));
 
+      clearLocalDraft(createDraftKey);
+      setDraftSavedAt(null);
+      setDraftRestoredAt(null);
       enqueueSnackbar(
         willPublish ? 'เผยแพร่กิจกรรมสำเร็จ' : 'บันทึกฉบับร่างสำเร็จ',
         { variant: 'success' }
@@ -1973,7 +1549,7 @@ const QRCodeAdminPanel: React.FC<QRCodeAdminPanelProps> = ({ currentAdmin }) => 
       const regNext = typeof qr?.registrationCodeNext === 'number' ? qr.registrationCodeNext : regStart;
       const regAssigned = typeof qr?.registrationCodeAssigned === 'number' ? qr.registrationCodeAssigned : 0;
 
-      setForm({
+      const serverForm: CreateForm = {
         activityName: a.activityName || qr?.activityName || '',
         activityCode: a.activityCode || '',
         headerTitle: qr?.headerTitle || '',
@@ -2063,7 +1639,20 @@ const QRCodeAdminPanel: React.FC<QRCodeAdminPanelProps> = ({ currentAdmin }) => 
           };
         })(),
         files: a.files || qr?.files || [],
-      });
+      };
+
+      editBaselineRef.current = serverForm;
+      editBaselineJsonRef.current = JSON.stringify(serializeDraftForm(serverForm));
+      const editSaved = loadLocalDraft<any>(`qr_activity_draft_edit_v1:${a.id}`);
+      if (editSaved?.data && JSON.stringify(editSaved.data) !== editBaselineJsonRef.current) {
+        setForm(hydrateDraftForm(editSaved.data, serverForm));
+        setDraftRestoredAt(editSaved.savedAt);
+        setDraftSavedAt(editSaved.savedAt);
+      } else {
+        setForm(serverForm);
+        setDraftRestoredAt(null);
+        setDraftSavedAt(null);
+      }
 
       setOpenEdit(true);
     } catch (e: any) {
@@ -2393,6 +1982,9 @@ const QRCodeAdminPanel: React.FC<QRCodeAdminPanelProps> = ({ currentAdmin }) => 
         await updateDoc(doc(db, 'activityQRCodes', qrDocId), updates);
       }
 
+      if (editActivityId) clearLocalDraft(`qr_activity_draft_edit_v1:${editActivityId}`);
+      setDraftSavedAt(null);
+      setDraftRestoredAt(null);
       enqueueSnackbar(
         willPublish ? 'เผยแพร่กิจกรรมสำเร็จ' : 'บันทึกฉบับร่างสำเร็จ',
         { variant: 'success' }
@@ -3260,6 +2852,12 @@ const QRCodeAdminPanel: React.FC<QRCodeAdminPanelProps> = ({ currentAdmin }) => 
               <DialogTitle className="truncate font-semibold text-[0.95rem] sm:text-[1.15rem]">
                 สร้างกิจกรรม & QR Code
               </DialogTitle>
+              {draftSavedAt && (
+                <span className="hidden items-center gap-1.5 rounded-full bg-emerald-500/10 px-2.5 py-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-300 md:inline-flex">
+                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                  สำรองอัตโนมัติ {formatDraftTime(draftSavedAt)}
+                </span>
+              )}
             </div>
             <div className="flex shrink-0 flex-row flex-wrap items-center justify-end gap-2">
               <Button
@@ -3304,6 +2902,24 @@ const QRCodeAdminPanel: React.FC<QRCodeAdminPanelProps> = ({ currentAdmin }) => 
           <div className="flex-1 overflow-y-auto bg-muted/40 p-3 sm:p-4 md:p-8">
             <div className="mx-auto max-w-3xl">
               <div className="p-4 md:p-8 rounded-2xl border border-border bg-background">
+          {draftRestoredAt && (
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/8 px-3.5 py-2.5 text-xs text-emerald-800 dark:text-emerald-200">
+              <span>
+                กู้คืนข้อมูลที่กรอกค้างไว้เมื่อ <b>{formatDraftTime(draftRestoredAt)}</b> อัตโนมัติ (ป้องกันเน็ตหลุดหรือรีเฟรชหน้าจอ)
+              </span>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={resetCreateDraft}
+                className="h-7 gap-1 rounded-lg bg-background px-2.5 text-xs"
+              >
+                <RotateCcwIcon className="h-3 w-3" />
+                ล้างฉบับร่างเริ่มใหม่
+              </Button>
+            </div>
+          )}
+
           {errMsg && (
             <Alert variant="destructive" className="mb-4">
               <AlertDescription>{errMsg}</AlertDescription>
@@ -3420,33 +3036,21 @@ const QRCodeAdminPanel: React.FC<QRCodeAdminPanelProps> = ({ currentAdmin }) => 
                       variant="outline"
                       className="gap-2"
                       onClick={() => {
-                        if (form.activityName.trim()) {
-                          setMagnificPrompt(`A beautiful premium promotional banner for university activity: ${form.activityName.trim()}`);
-                        } else {
-                          setMagnificPrompt('A beautiful premium modern abstract banner for a university science activity');
-                        }
-                        setMagnificRatio('widescreen_16_9');
-                        setMagnificOpen(true);
+                        setAiBannerPrompt(
+                          form.activityName.trim()
+                            ? `แบนเนอร์ประชาสัมพันธ์กิจกรรมมหาวิทยาลัยสไตล์โมเดิร์นสวยงาม: ${form.activityName.trim()}`
+                            : 'แบนเนอร์ประชาสัมพันธ์กิจกรรมคณะวิทยาศาสตร์สไตล์โมเดิร์นสะอาดตา'
+                        );
+                        setAiBannerOpen(true);
                       }}
                     >
                       <SparklesIcon className="h-4 w-4" />
-                      สร้างรูปด้วย Magnific AI
+                      สร้างรูปด้วย AI
                     </Button>
-
 
                     {form.bannerUrl && (
                       <div className="flex flex-row items-center gap-2">
                         <img src={form.bannerUrl} alt="banner-preview" style={{ height: 60, borderRadius: 8 }} />
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          className="gap-2"
-                          disabled={upscaling}
-                          onClick={handleUpscaleBanner}
-                        >
-                          {upscaling ? <Spinner size="sm" /> : <SparklesIcon className="h-4 w-4" />}
-                          {upscaling ? 'กำลังปรับความคมชัด...' : 'เพิ่มความคมชัด (AI Upscale)'}
-                        </Button>
                         <Button
                           size="icon"
                           variant="ghost"
@@ -3461,11 +3065,6 @@ const QRCodeAdminPanel: React.FC<QRCodeAdminPanelProps> = ({ currentAdmin }) => 
                       </div>
                     )}
                   </div>
-                  {upscaleError && (
-                    <span className="block mt-1 text-xs text-destructive">
-                      {upscaleError}
-                    </span>
-                  )}
                 </div>
               )}
 
@@ -3525,9 +3124,8 @@ const QRCodeAdminPanel: React.FC<QRCodeAdminPanelProps> = ({ currentAdmin }) => 
               </div>
 
               <div className="col-span-12">
-                <GooglePlaceAutocomplete
+                <PlaceSearchInput
                   value={form.location || ''}
-                  isLoaded={isGoogleMapsLoaded}
                   onChange={(address, lat, lng) => {
                     updateForm('location', address as any);
                     if (lat !== undefined && lng !== undefined) {
@@ -3802,6 +3400,12 @@ const QRCodeAdminPanel: React.FC<QRCodeAdminPanelProps> = ({ currentAdmin }) => 
               <DialogTitle className="truncate font-semibold text-[0.95rem] sm:text-[1.15rem]">
                 แก้ไขกิจกรรม
               </DialogTitle>
+              {draftSavedAt && (
+                <span className="hidden items-center gap-1.5 rounded-full bg-emerald-500/10 px-2.5 py-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-300 md:inline-flex">
+                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                  สำรองอัตโนมัติ {formatDraftTime(draftSavedAt)}
+                </span>
+              )}
             </div>
             <div className="flex shrink-0 flex-row flex-wrap items-center justify-end gap-2">
               <Button
@@ -3881,6 +3485,24 @@ const QRCodeAdminPanel: React.FC<QRCodeAdminPanelProps> = ({ currentAdmin }) => 
 
             <div className="min-h-0 flex-1 overflow-y-auto p-3 sm:p-4 md:p-6">
               <div className="mx-auto w-full max-w-5xl rounded-2xl border border-border bg-background p-4 md:p-6">
+                {draftRestoredAt && (
+                  <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/8 px-3.5 py-2.5 text-xs text-emerald-800 dark:text-emerald-200">
+                    <span>
+                      กู้คืนการแก้ไขที่ค้างไว้เมื่อ <b>{formatDraftTime(draftRestoredAt)}</b> อัตโนมัติ (ยังไม่ได้บันทึกขึ้นเซิร์ฟเวอร์)
+                    </span>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={resetEditDraft}
+                      className="h-7 gap-1 rounded-lg bg-background px-2.5 text-xs"
+                    >
+                      <RotateCcwIcon className="h-3 w-3" />
+                      คืนค่าเดิม
+                    </Button>
+                  </div>
+                )}
+
                 {errMsg && (
                   <Alert variant="destructive" className="mb-4">
                     <AlertDescription>{errMsg}</AlertDescription>
@@ -3968,21 +3590,16 @@ const QRCodeAdminPanel: React.FC<QRCodeAdminPanelProps> = ({ currentAdmin }) => 
                             variant="outline"
                             className="gap-2"
                             onClick={() => {
-                              if (form.activityName.trim()) {
-                                setMagnificPrompt(
-                                  `A beautiful premium promotional banner for university activity: ${form.activityName.trim()}`
-                                );
-                              } else {
-                                setMagnificPrompt(
-                                  'A beautiful premium modern abstract banner for a university science activity'
-                                );
-                              }
-                              setMagnificRatio('widescreen_16_9');
-                              setMagnificOpen(true);
+                              setAiBannerPrompt(
+                                form.activityName.trim()
+                                  ? `แบนเนอร์ประชาสัมพันธ์กิจกรรมมหาวิทยาลัยสไตล์โมเดิร์นสวยงาม: ${form.activityName.trim()}`
+                                  : 'แบนเนอร์ประชาสัมพันธ์กิจกรรมคณะวิทยาศาสตร์สไตล์โมเดิร์นสะอาดตา'
+                              );
+                              setAiBannerOpen(true);
                             }}
                           >
                             <SparklesIcon className="h-4 w-4" />
-                            สร้างรูปด้วย Magnific AI
+                            สร้างรูปด้วย AI
                           </Button>
                           {form.bannerUrl ? (
                             <div className="flex flex-row items-center gap-2 flex-wrap">
@@ -3991,16 +3608,6 @@ const QRCodeAdminPanel: React.FC<QRCodeAdminPanelProps> = ({ currentAdmin }) => 
                                 alt="banner-preview"
                                 className="h-[60px] rounded-lg object-cover"
                               />
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                className="gap-2"
-                                disabled={upscaling}
-                                onClick={handleUpscaleBanner}
-                              >
-                                {upscaling ? <Spinner size="sm" /> : <SparklesIcon className="h-4 w-4" />}
-                                {upscaling ? 'กำลังปรับความคมชัด...' : 'เพิ่มความคมชัด (AI Upscale)'}
-                              </Button>
                               <Button
                                 variant="ghost"
                                 className="gap-2 text-destructive"
@@ -4018,9 +3625,6 @@ const QRCodeAdminPanel: React.FC<QRCodeAdminPanelProps> = ({ currentAdmin }) => 
                             <span className="text-sm text-muted-foreground">ไม่มีรูปส่วนหัว</span>
                           )}
                         </div>
-                        {upscaleError && (
-                          <span className="block text-xs text-destructive">{upscaleError}</span>
-                        )}
                       </div>
                     )}
 
@@ -4084,9 +3688,8 @@ const QRCodeAdminPanel: React.FC<QRCodeAdminPanelProps> = ({ currentAdmin }) => 
                 {editSection === 'location' && (
                   <div className="grid grid-cols-12 gap-4">
                     <div className="col-span-12">
-                      <GooglePlaceAutocomplete
+                      <PlaceSearchInput
                         value={form.location || ''}
-                        isLoaded={isGoogleMapsLoaded}
                         onChange={(address, lat, lng) => {
                           updateForm('location', address as any);
                           if (lat !== undefined && lng !== undefined) {
@@ -4428,156 +4031,20 @@ const QRCodeAdminPanel: React.FC<QRCodeAdminPanelProps> = ({ currentAdmin }) => 
         </DialogContent>
       </Dialog>
 
-      {/* ===================== Magnific AI Generation Dialog ===================== */}
-      <Dialog
-        open={magnificOpen}
-        onOpenChange={(o) => { if (!o && !magnificLoading) setMagnificOpen(false); }}
-      >
-        <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto rounded-3xl [&>button]:hidden">
-          <DialogHeader className="flex-row items-center justify-between border-b border-border pb-3 space-y-0 text-left">
-            <DialogTitle className="flex flex-row items-center gap-2 font-bold">
-              <SparklesIcon className="h-5 w-5 text-[#0071e3]" />
-              สร้างรูปภาพส่วนหัวด้วย Magnific AI
-            </DialogTitle>
-            {!magnificLoading && (
-              <Button size="icon" variant="ghost" onClick={() => setMagnificOpen(false)}>
-                <CloseIcon className="h-4 w-4" />
-              </Button>
-            )}
-          </DialogHeader>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            {/* Left side: Inputs */}
-            <div className="flex flex-col gap-5">
-              <div className="flex flex-col gap-1.5">
-                <Label>คำอธิบายรูปภาพ (Prompt) *เป็นภาษาอังกฤษจะดีที่สุด*</Label>
-                <Textarea
-                  rows={4}
-                  required
-                  value={magnificPrompt}
-                  onChange={(e) => setMagnificPrompt(e.target.value)}
-                  placeholder="เช่น A futuristic science lab with glowing holographic UI, widescreen, hyperrealistic..."
-                  disabled={magnificLoading || magnificStatus === 'CREATED' || magnificStatus === 'IN_PROGRESS'}
-                />
-              </div>
-
-              <div className="flex flex-col gap-1.5">
-                <Label>สัดส่วนภาพ (Aspect Ratio)</Label>
-                <Select
-                  value={magnificRatio}
-                  onValueChange={(v) => setMagnificRatio(v)}
-                  disabled={magnificLoading || magnificStatus === 'CREATED' || magnificStatus === 'IN_PROGRESS'}
-                >
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="widescreen_16_9">16:9 (แนะนำสำหรับแบนเนอร์)</SelectItem>
-                    <SelectItem value="square_1_1">1:1 (จัตุรัส)</SelectItem>
-                    <SelectItem value="classic_4_3">4:3 (คลาสสิก)</SelectItem>
-                    <SelectItem value="social_post_4_5">4:5 (โซเชียลแนวตั้ง)</SelectItem>
-                    <SelectItem value="social_story_9_16">9:16 (สตอรี่)</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-
-              <div className="flex flex-col gap-1.5">
-                <Label>โมเดล AI (Model)</Label>
-                <Select
-                  value={magnificModel}
-                  onValueChange={(v) => setMagnificModel(v)}
-                  disabled={magnificLoading || magnificStatus === 'CREATED' || magnificStatus === 'IN_PROGRESS'}
-                >
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="realism">Realism (ภาพถ่ายสมจริง)</SelectItem>
-                    <SelectItem value="fluid">Fluid (จินตนาการ/อิง Prompt ดีที่สุด)</SelectItem>
-                    <SelectItem value="zen">Zen (เรียบง่าย/สะอาดตา)</SelectItem>
-                    <SelectItem value="flexible">Flexible (สีสันสดใส/อาร์ต)</SelectItem>
-                    <SelectItem value="super_real">Super Real (เน้นความคมชัดสูงสุด)</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-
-              {magnificError && (
-                <Alert variant="destructive">
-                  <AlertDescription>{magnificError}</AlertDescription>
-                </Alert>
-              )}
-
-              <Button
-                size="lg"
-                className="gap-2 font-semibold"
-                disabled={!magnificPrompt.trim() || magnificLoading || magnificStatus === 'CREATED' || magnificStatus === 'IN_PROGRESS'}
-                onClick={handleGenerateImage}
-              >
-                {magnificLoading ? <Spinner size="sm" /> : <SparklesIcon className="h-4 w-4" />}
-                {magnificStatus === 'CREATED' || magnificStatus === 'IN_PROGRESS' ? 'กำลังส่งข้อมูล...' : 'เริ่มสร้างรูปภาพ'}
-              </Button>
-            </div>
-
-            {/* Right side: Preview and status */}
-            <div className="flex flex-col justify-center items-center">
-              <div className="w-full h-80 flex flex-col justify-center items-center bg-black rounded-2xl overflow-hidden relative border border-border">
-                {magnificResultUrl ? (
-                  <img
-                    src={magnificResultUrl}
-                    alt="Generated Banner"
-                    style={{ width: '100%', height: '100%', objectFit: 'contain' }}
-                  />
-                ) : (
-                  <div className="flex flex-col items-center gap-4 text-[#a1a1a6] px-8 text-center">
-                    {magnificStatus === 'CREATED' || magnificStatus === 'IN_PROGRESS' ? (
-                      <>
-                        <Spinner size="lg" className="text-[#0071e3]" />
-                        <p className="text-white font-semibold">
-                          กำลังประมวลผลโดย Magnific AI...
-                        </p>
-                        <span className="text-xs text-gray-400">
-                          (อาจใช้เวลาประมาณ 10-30 วินาที ระบบกำลังอัปเดตสถานะอัตโนมัติ)
-                        </span>
-                      </>
-                    ) : (
-                      <>
-                        <ImageIcon className="h-16 w-16 text-white/20" />
-                        <p className="text-sm">
-                          ยังไม่มีรูปภาพที่สร้างขึ้น กรุณากรอก Prompt และกดปุ่มเริ่มสร้างรูปภาพ
-                        </p>
-                      </>
-                    )}
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
-
-          <DialogFooter className="border-t border-border pt-4">
-            <Button
-              variant="outline"
-              onClick={() => {
-                setMagnificOpen(false);
-                setMagnificResultUrl(null);
-                setMagnificTaskId(null);
-                setMagnificStatus('IDLE');
-                setMagnificError('');
-              }}
-              disabled={magnificLoading}
-            >
-              ยกเลิก
-            </Button>
-            <Button
-              className="gap-2 font-semibold bg-emerald-600 hover:bg-emerald-700 text-white"
-              disabled={!magnificResultUrl || magnificLoading}
-              onClick={handleUseGeneratedImage}
-            >
-              {magnificLoading && <Spinner size="sm" />}
-              ใช้รูปภาพนี้เป็นแบนเนอร์
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {/* ===================== AI Image Generation Dialog (แบนเนอร์) ===================== */}
+      <AIImageDialog
+        open={aiBannerOpen}
+        onClose={() => setAiBannerOpen(false)}
+        onUseImage={(file, objectUrl) => {
+          updateForm('bannerFile', file as any);
+          updateForm('bannerUrl', objectUrl as any);
+          updateForm('bannerMode', 'image' as any);
+        }}
+        title="สร้างรูปภาพแบนเนอร์ด้วย AI"
+        useButtonLabel="ใช้รูปภาพนี้เป็นแบนเนอร์"
+        initialPrompt={aiBannerPrompt}
+        initialRatio="widescreen_16_9"
+      />
     </div>
   );
 };

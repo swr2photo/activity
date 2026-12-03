@@ -90,6 +90,29 @@ describe('surveyModel', () => {
     };
     assert.ok(validateSurveyQuestion(qText, '66123'));
     assert.equal(validateSurveyQuestion(qText, '6710210001'), null);
+
+    const qLen: SurveyQuestion = {
+      id: 'qlen',
+      type: 'textarea',
+      question: 'แนะนำตัว',
+      minLength: 5,
+      maxLength: 10,
+    };
+    assert.ok(validateSurveyQuestion(qLen, 'abc'));
+    assert.ok(validateSurveyQuestion(qLen, '12345678901'));
+    assert.equal(validateSurveyQuestion(qLen, 'hello!'), null);
+
+    const qBounds: SurveyQuestion = {
+      id: 'qb',
+      type: 'multiple_select',
+      question: 'เลือก 2-3 ข้อ',
+      options: ['A', 'B', 'C', 'D'],
+      minSelect: 2,
+      maxSelect: 3,
+    };
+    assert.ok(validateSurveyQuestion(qBounds, ['A']));
+    assert.ok(validateSurveyQuestion(qBounds, ['A', 'B', 'C', 'D']));
+    assert.equal(validateSurveyQuestion(qBounds, ['A', 'B']), null);
   });
 
   it('formats answers for CSV/UI and falls back to single default section when none defined', () => {

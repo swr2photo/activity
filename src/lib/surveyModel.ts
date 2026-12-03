@@ -55,8 +55,16 @@ export interface SurveyQuestion {
   id: string;
   type: SurveyQuestionType;
   question: string;
+  /** คำอธิบายหรือคำแนะนำเพิ่มเติมใต้หัวข้อคำถาม */
+  description?: string;
+  /** ข้อความตัวอย่างในช่องกรอก (Placeholder) */
+  placeholder?: string;
+  /** ความกว้างช่องในหน้าจอเดสก์ท็อป (full = เต็มแถว, half = ครึ่งแถววางคู่กันได้) */
+  width?: 'full' | 'half';
   sectionId?: string;
   options?: string[];
+  /** รูปแบบการจัดวางตัวเลือกสำหรับ Radio / Checkbox */
+  optionLayout?: 'auto' | 'list' | 'grid';
   required?: boolean;
   allowOther?: boolean;
   exclusiveNone?: boolean;
@@ -64,6 +72,12 @@ export interface SurveyQuestion {
   min?: number;
   max?: number;
   step?: number;
+  /** ความยาวตัวอักษรขั้นต่ำ/สูงสุดสำหรับข้อความสั้นและข้อความยาว */
+  minLength?: number;
+  maxLength?: number;
+  /** จำนวนตัวเลือกขั้นต่ำ/สูงสุดสำหรับคำถามเลือกหลายข้อ */
+  minSelect?: number;
+  maxSelect?: number;
   validationType?: 'any' | 'number' | 'thai' | 'english' | 'email';
   allowSpaces?: boolean;
   prefix?: string;
@@ -446,6 +460,27 @@ export function validateSurveyQuestion(
   if (canonical === 'email') {
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(strVal)) {
       return `คำถาม "${q.question}" ต้องเป็นรูปแบบอีเมลที่ถูกต้อง`;
+    }
+  }
+
+  if (canonical === 'multiple_select' && Array.isArray(value)) {
+    const count = value.filter((v) => v !== 'none').length;
+    if (!value.includes('none')) {
+      if (typeof q.minSelect === 'number' && q.minSelect > 0 && count < q.minSelect) {
+        return `คำถาม "${q.question}" กรุณาเลือกอย่างน้อย ${q.minSelect} ข้อ`;
+      }
+      if (typeof q.maxSelect === 'number' && q.maxSelect > 0 && count > q.maxSelect) {
+        return `คำถาม "${q.question}" เลือกได้ไม่เกิน ${q.maxSelect} ข้อ`;
+      }
+    }
+  }
+
+  if (canonical === 'text' || canonical === 'textarea') {
+    if (typeof q.minLength === 'number' && q.minLength > 0 && strVal.length < q.minLength) {
+      return `คำถาม "${q.question}" ต้องมีความยาวอย่างน้อย ${q.minLength} ตัวอักษร`;
+    }
+    if (typeof q.maxLength === 'number' && q.maxLength > 0 && strVal.length > q.maxLength) {
+      return `คำถาม "${q.question}" ต้องมีความยาวไม่เกิน ${q.maxLength} ตัวอักษร`;
     }
   }
 

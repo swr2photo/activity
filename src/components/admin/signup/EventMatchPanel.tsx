@@ -159,13 +159,12 @@ export default function EventMatchPanel({ eventKey }: { eventKey: string }) {
     <div className="animate-section space-y-4">
       <div className="stagger grid grid-cols-2 gap-2 sm:grid-cols-4">
         {[
-          { label: 'น้องที่เข้าร่วม', value: summary.juniors, cls: 'from-sky-500 to-cyan-500' },
-          { label: 'พี่ที่เข้าร่วม', value: summary.seniors, cls: 'from-violet-500 to-fuchsia-500' },
-          { label: 'จับคู่แล้ว', value: summary.pairs, cls: 'from-emerald-500 to-teal-500' },
-          { label: 'น้องที่ยังไม่มีพี่', value: summary.unmatchedJuniors, cls: 'from-amber-500 to-orange-500' },
+          { label: 'น้องที่เข้าร่วม', value: summary.juniors },
+          { label: 'พี่ที่เข้าร่วม', value: summary.seniors },
+          { label: 'จับคู่แล้ว', value: summary.pairs },
+          { label: 'น้องที่ยังไม่มีพี่', value: summary.unmatchedJuniors },
         ].map((c, i) => (
-          <div key={c.label} style={{ '--i': i } as React.CSSProperties} className="relative overflow-hidden rounded-2xl border border-border bg-card p-3">
-            <span aria-hidden className={cn('absolute inset-x-0 top-0 h-1 bg-gradient-to-r', c.cls)} />
+          <div key={c.label} style={{ '--i': i } as React.CSSProperties} className="rounded-2xl border border-border bg-card p-3.5">
             <p className="text-2xl font-extrabold tabular-nums">
               <CountUp value={c.value} />
             </p>

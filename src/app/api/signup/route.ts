@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getSql, isDbConfigured } from '@/lib/db';
 import { coverUrlOf } from '@/lib/signup';
+import { describeEligibility, publicEligibilityRules } from '@/lib/signupEligibility';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -13,6 +14,7 @@ export async function GET() {
     const [rows, upcoming] = await Promise.all([
       sql`
         select f.slug, f.title, f.description, f.closes_at, f.capacity, f.eligibility, f.cohort, f.id_prefixes,
+               f.form->'eligibilityRules' as eligibility_rules,
                f.show_count, f.role, f.accent, f.cover_version, f.event_starts_at, f.event_ends_at, f.event_location,
                (select count(*)::int from signup_applications a
                  where a.form_id = f.id and a.status <> 'cancelled' and a.attending) as active
@@ -47,6 +49,13 @@ export async function GET() {
           eligibility: r.eligibility,
           cohort: r.cohort,
           idPrefixes: r.id_prefixes ?? [],
+          eligibilityRules: publicEligibilityRules(r.eligibility_rules),
+          eligibilitySummary: describeEligibility({
+            eligibility: r.eligibility,
+            cohort: r.cohort,
+            idPrefixes: r.id_prefixes ?? [],
+            rules: publicEligibilityRules(r.eligibility_rules),
+          }),
           eventStartsAt: iso(r.event_starts_at),
           eventEndsAt: iso(r.event_ends_at),
           eventLocation: r.event_location ?? null,

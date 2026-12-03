@@ -14,7 +14,20 @@ import {
   type SurveySection,
 } from '@/lib/surveyModel';
 
-export type Eligibility = 'roster' | 'prefix' | 'psu' | 'anyone';
+import {
+  describeEligibility,
+  evaluateEligibility,
+  extractPsuStudentId,
+  hasEligibilityRules,
+  normalizeEligibilityRules,
+  publicEligibilityRules,
+  type Eligibility,
+  type EligibilityRules,
+  type PublicEligibilityRules,
+  type PsuAccountType,
+} from '@/lib/signupEligibility';
+
+export type { Eligibility, EligibilityRules, PublicEligibilityRules, PsuAccountType };
 export type FormRole = 'participant' | 'junior' | 'senior';
 export type SignupStatus = 'open' | 'upcoming' | 'closed' | 'full';
 export type ApplicationStatus = 'submitted' | 'approved' | 'rejected' | 'cancelled';
@@ -35,6 +48,7 @@ export type SignupForm = {
   eligibility: Eligibility;
   cohort: number | null;
   idPrefixes: string[];
+  eligibilityRules: EligibilityRules;
   capacity: number | null;
   allowEdit: boolean;
   editUntil: string | null;
@@ -94,6 +108,7 @@ export const mapForm = (r: any): SignupForm => ({
   eligibility: r.eligibility,
   cohort: r.cohort,
   idPrefixes: r.id_prefixes ?? [],
+  eligibilityRules: normalizeEligibilityRules(r.form?.eligibilityRules),
   capacity: r.capacity,
   allowEdit: r.allow_edit,
   editUntil: iso(r.edit_until),
@@ -152,6 +167,13 @@ export const publicForm = (f: SignupForm) => ({
   eligibility: f.eligibility,
   cohort: f.cohort,
   idPrefixes: f.idPrefixes,
+  eligibilityRules: publicEligibilityRules(f.eligibilityRules),
+  eligibilitySummary: describeEligibility({
+    eligibility: f.eligibility,
+    cohort: f.cohort,
+    idPrefixes: f.idPrefixes,
+    rules: f.eligibilityRules,
+  }),
   capacity: f.capacity,
   allowEdit: f.allowEdit,
   editUntil: f.editUntil,
@@ -177,17 +199,57 @@ export function normalizeFormContent(raw: unknown): SignupFormContent {
   const obj = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   const questions = Array.isArray(obj.questions) ? (obj.questions as SurveyQuestion[]) : [];
   const sections = Array.isArray(obj.sections) ? (obj.sections as SurveySection[]) : undefined;
+  const posInt = (v: unknown, max: number) => {
+    const n = Number(v);
+    return Number.isInteger(n) && n > 0 ? Math.min(n, max) : undefined;
+  };
   return {
     sections: sections?.slice(0, 20),
     questions: questions
       .filter((q) => q && typeof q.id === 'string' && typeof q.question === 'string')
       .slice(0, 80)
-      .map((q) => ({
-        ...q,
-        question: String(q.question).slice(0, 500),
-        options: Array.isArray(q.options) ? q.options.slice(0, 50).map((o) => String(o).slice(0, 200)) : q.options,
-      })),
+      .map((q) => {
+        const cleaned: SurveyQuestion = {
+          ...q,
+          question: String(q.question).slice(0, 500),
+          options: Array.isArray(q.options) ? q.options.slice(0, 50).map((o) => String(o).slice(0, 200)) : q.options,
+        };
+        if (q.description !== undefined) {
+          const d = String(q.description).trim().slice(0, 300);
+          if (d) cleaned.description = d;
+          else delete cleaned.description;
+        }
+        if (q.placeholder !== undefined) {
+          const p = String(q.placeholder).trim().slice(0, 160);
+          if (p) cleaned.placeholder = p;
+          else delete cleaned.placeholder;
+        }
+        if (q.width !== 'half') delete cleaned.width;
+        if (q.optionLayout !== 'list' && q.optionLayout !== 'grid') delete cleaned.optionLayout;
+        const minLen = posInt(q.minLength, 2000);
+        const maxLen = posInt(q.maxLength, 2000);
+        const minSel = posInt(q.minSelect, 50);
+        const maxSel = posInt(q.maxSelect, 50);
+        if (minLen !== undefined) cleaned.minLength = minLen;
+        else delete cleaned.minLength;
+        if (maxLen !== undefined) cleaned.maxLength = maxLen;
+        else delete cleaned.maxLength;
+        if (minSel !== undefined) cleaned.minSelect = minSel;
+        else delete cleaned.minSelect;
+        if (maxSel !== undefined) cleaned.maxSelect = maxSel;
+        else delete cleaned.maxSelect;
+        return cleaned;
+      }),
   };
+}
+
+/** รวมโครงสร้างคำถาม + กฎผู้มีสิทธิ์ละเอียดลงคอลัมน์ form (JSONB) เดิมโดยไม่ต้อง migrate ตาราง */
+export function packFormJson(content: SignupFormContent, rules?: EligibilityRules | null): string {
+  const cleanRules = normalizeEligibilityRules(rules);
+  return JSON.stringify({
+    ...content,
+    ...(hasEligibilityRules(cleanRules) ? { eligibilityRules: cleanRules } : {}),
+  });
 }
 
 /** สถานะการรับสมัคร ณ ตอนนี้ (นับเฉพาะผู้ที่เข้าร่วม) */
@@ -228,9 +290,7 @@ export async function checkEligibility(
   form: SignupForm,
   email: string | undefined
 ): Promise<{ eligible: boolean; reason?: string; studentId: string | null; roster: RosterPerson | null }> {
-  const mail = String(email || '').toLowerCase();
-  const isPsu = mail.endsWith('@psu.ac.th');
-  const studentId = isPsu && /^\d{8,12}@/.test(mail) ? mail.split('@')[0] : null;
+  const studentId = extractPsuStudentId(email);
 
   let roster: RosterPerson | null = null;
   if (studentId) {
@@ -248,37 +308,21 @@ export async function checkEligibility(
     }
   }
 
-  if (form.eligibility === 'anyone') return { eligible: true, studentId, roster };
-  if (form.eligibility === 'psu') {
-    return isPsu
-      ? { eligible: true, studentId, roster }
-      : { eligible: false, reason: 'ฟอร์มนี้รับเฉพาะบัญชีมหาวิทยาลัย (@psu.ac.th)', studentId, roster };
-  }
-  if (form.eligibility === 'prefix') {
-    const prefixes = form.idPrefixes.length ? form.idPrefixes : form.cohort ? [String(form.cohort)] : [];
-    if (!studentId) {
-      return { eligible: false, reason: 'กรุณาเข้าสู่ระบบด้วยบัญชี PSU (@psu.ac.th) ของนักศึกษา', studentId, roster };
-    }
-    if (prefixes.length && !prefixes.some((p) => studentId.startsWith(p))) {
-      return { eligible: false, reason: `ฟอร์มนี้รับเฉพาะนักศึกษารหัส ${prefixes.join(', ')}`, studentId, roster };
-    }
-    return { eligible: true, studentId, roster };
-  }
-  // roster
-  if (!roster) {
-    return {
-      eligible: false,
-      reason: isPsu
-        ? 'ไม่พบรหัสนักศึกษาของคุณในรายชื่อผู้มีสิทธิ์สมัคร — ติดต่อผู้ดูแลหากคิดว่าเป็นความผิดพลาด'
-        : 'กรุณาเข้าสู่ระบบด้วยบัญชี PSU (@psu.ac.th) ของนักศึกษา',
-      studentId,
-      roster,
-    };
-  }
-  if (form.cohort && roster.cohort !== form.cohort) {
-    return { eligible: false, reason: `ฟอร์มนี้รับเฉพาะนักศึกษารหัส ${form.cohort}`, studentId, roster };
-  }
-  return { eligible: true, studentId, roster };
+  const verdict = evaluateEligibility({
+    eligibility: form.eligibility,
+    cohort: form.cohort,
+    idPrefixes: form.idPrefixes,
+    rules: form.eligibilityRules,
+    email,
+    roster,
+  });
+
+  return {
+    eligible: verdict.eligible,
+    reason: verdict.reason,
+    studentId: verdict.studentId,
+    roster,
+  };
 }
 
 const MAX_TEXT = 2000;

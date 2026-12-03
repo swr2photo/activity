@@ -16,7 +16,7 @@ import { adminDb as db } from '../../lib/firebaseAdminClient';
 import { adminStorage as storage } from '../../lib/firebaseAdminStorage';
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
 import { compressImageFile } from '../../utils/cropImage';
-import MagnificImageDialog from './MagnificImageDialog';
+import AIImageDialog from './AIImageDialog';
 import { useConfirm } from '@/components/providers/ConfirmDialogProvider';
 
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -1138,7 +1138,7 @@ export default function ShortLinkDynamicQRPanel({ currentAdmin }: Props) {
                                   {a.dynamicQrBgUrl ? 'เปลี่ยนพื้นหลังจอ (AI)' : 'สร้างพื้นหลังจอ (AI)'}
                                 </Button>
                               </TooltipTrigger>
-                              <TooltipContent>สร้างภาพพื้นหลังสำหรับจอ Rolling QR ด้วย Magnific AI</TooltipContent>
+                              <TooltipContent>สร้างภาพพื้นหลังสำหรับจอ Rolling QR ด้วย AI</TooltipContent>
                             </Tooltip>
                             )}
 
@@ -1896,8 +1896,8 @@ export default function ShortLinkDynamicQRPanel({ currentAdmin }: Props) {
         </DialogContent>
       </Dialog>
 
-      {/* Magnific AI Background Dialog (Dynamic QR Screen) */}
-      <MagnificImageDialog
+      {/* AI Background Dialog (Dynamic QR Screen) */}
+      <AIImageDialog
         open={!!bgTargetActivity}
         onClose={() => setBgTargetActivity(null)}
         onUseImage={handleUseQrBackground}
@@ -1905,7 +1905,7 @@ export default function ShortLinkDynamicQRPanel({ currentAdmin }: Props) {
         useButtonLabel="ใช้เป็นพื้นหลังจอ Rolling QR"
         initialPrompt={
           bgTargetActivity
-            ? `A beautiful elegant widescreen background for an event check-in display screen of university activity: ${bgTargetActivity.activityName}. Soft ambient light, space in the center for a QR code panel`
+            ? `พื้นหลังจอเช็กอินกิจกรรมมหาวิทยาลัยสไตล์โมเดิร์นเรียบหรู สำหรับงาน ${bgTargetActivity.activityName} แสงนุ่มสบายตา เว้นพื้นที่ตรงกลางสำหรับแสดง QR Code`
             : ''
         }
         initialRatio="widescreen_16_9"

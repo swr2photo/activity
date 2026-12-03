@@ -58,18 +58,26 @@ export interface SurveyBuilderValue {
 interface SurveyBuilderProps {
   value: SurveyBuilderValue;
   onChange: (next: SurveyBuilderValue) => void;
+  /** บริบทของฟอร์ม ('survey' = แบบประเมินกิจกรรม, 'signup' = ฟอร์มสมัคร/ลงทะเบียน) */
+  mode?: 'survey' | 'signup';
 }
 
 const DEFAULT_SECTIONS: SurveySection[] = [
   { id: DEFAULT_SECTION_ID, label: 'คำถามแบบประเมิน', order: 0 },
 ];
 
-export default function SurveyBuilder({ value, onChange }: SurveyBuilderProps) {
+export default function SurveyBuilder({ value, onChange, mode = 'survey' }: SurveyBuilderProps) {
+  const isSignupMode = mode === 'signup';
   const questions = value.questions || [];
   const sections = useMemo<SurveySection[]>(() => {
-    const raw = Array.isArray(value.sections) && value.sections.length > 0 ? value.sections : DEFAULT_SECTIONS;
+    const raw =
+      Array.isArray(value.sections) && value.sections.length > 0
+        ? value.sections
+        : isSignupMode
+          ? [{ id: DEFAULT_SECTION_ID, label: 'ข้อมูลเพิ่มเติม', order: 0 }]
+          : DEFAULT_SECTIONS;
     return [...raw].sort((a, b) => a.order - b.order);
-  }, [value.sections]);
+  }, [value.sections, isSignupMode]);
 
   const [tab, setTab] = useState<'questions' | 'preview'>('questions');
   const [selectedId, setSelectedId] = useState<string>(() => questions[0]?.id ?? '');
@@ -77,6 +85,8 @@ export default function SurveyBuilder({ value, onChange }: SurveyBuilderProps) {
   const [showMobileList, setShowMobileList] = useState(false);
   const [isAddingSection, setIsAddingSection] = useState(false);
   const [newSectionName, setNewSectionName] = useState('');
+  const [bulkOptionsOpen, setBulkOptionsOpen] = useState(false);
+  const [bulkOptionsText, setBulkOptionsText] = useState('');
   const [dragId, setDragId] = useState<string | null>(null);
   const [previewWidth, setPreviewWidth] = useState<'mobile' | 'tablet' | 'full'>('full');
   const [previewKey, setPreviewKey] = useState(0);
@@ -307,37 +317,39 @@ export default function SurveyBuilder({ value, onChange }: SurveyBuilderProps) {
           </div>
         </div>
 
-        <div className="grid gap-3 sm:grid-cols-2">
-          <div className="space-y-1">
-            <Label className="text-xs font-semibold">ชื่อหัวข้อแบบประเมิน</Label>
-            <Input
-              value={value.title || ''}
-              maxLength={140}
-              placeholder="เช่น แบบประเมินความพึงพอใจกิจกรรม"
-              onChange={(e) => commit({ title: e.target.value })}
-              className="h-9 text-sm rounded-xl"
-            />
+        {!isSignupMode && (
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="space-y-1">
+              <Label className="text-xs font-semibold">ชื่อหัวข้อแบบประเมิน</Label>
+              <Input
+                value={value.title || ''}
+                maxLength={140}
+                placeholder="เช่น แบบประเมินความพึงพอใจกิจกรรม"
+                onChange={(e) => commit({ title: e.target.value })}
+                className="h-9 text-sm rounded-xl"
+              />
+            </div>
+            <div className="space-y-1">
+              <Label className="text-xs font-semibold">คำชี้แจงเพิ่มเติม (ไม่บังคับ)</Label>
+              <Input
+                value={value.description || ''}
+                maxLength={240}
+                placeholder="เช่น กรุณาตอบตามความเป็นจริงเพื่อนำไปพัฒนาในครั้งต่อไป"
+                onChange={(e) => commit({ description: e.target.value })}
+                className="h-9 text-sm rounded-xl"
+              />
+            </div>
           </div>
-          <div className="space-y-1">
-            <Label className="text-xs font-semibold">คำชี้แจงเพิ่มเติม (ไม่บังคับ)</Label>
-            <Input
-              value={value.description || ''}
-              maxLength={240}
-              placeholder="เช่น กรุณาตอบตามความเป็นจริงเพื่อนำไปพัฒนาในครั้งต่อไป"
-              onChange={(e) => commit({ description: e.target.value })}
-              className="h-9 text-sm rounded-xl"
-            />
-          </div>
-        </div>
+        )}
       </div>
 
-      {/* Mode Tabs Bar (D:\01-web Segmented Pill Bar) */}
+      {/* Mode Tabs Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/70 bg-muted/40 p-1.5">
         <div className="flex items-center gap-1 rounded-lg bg-muted/80 p-0.5">
           {(
             [
               ['questions', 'ออกแบบคำถาม', ListChecks],
-              ['preview', 'ลองตอบ (Preview)', FlaskConical],
+              ['preview', isSignupMode ? 'ลองกรอก (Preview)' : 'ลองตอบ (Preview)', FlaskConical],
             ] as const
           ).map(([key, label, IconComp]) => (
             <button
@@ -623,17 +635,59 @@ export default function SurveyBuilder({ value, onChange }: SurveyBuilderProps) {
                 </div>
               </div>
 
-              {/* Question Prompt */}
-              <div className="space-y-1.5">
-                <Label className="text-xs font-semibold">ข้อความคำถาม</Label>
-                <textarea
-                  rows={2}
-                  maxLength={500}
-                  placeholder="พิมพ์คำถามที่ต้องการให้ผู้เข้าร่วมประเมิน..."
-                  value={activeQuestion.question}
-                  onChange={(e) => patchQuestion(activeQuestion.id, { question: e.target.value })}
-                  className="w-full min-h-20 rounded-xl border border-input bg-background p-3 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary/25 focus:border-primary"
-                />
+              {/* Question Prompt + Helper Description */}
+              <div className="space-y-3">
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-semibold">ข้อความคำถาม</Label>
+                  <textarea
+                    rows={2}
+                    maxLength={500}
+                    placeholder={
+                      isSignupMode
+                        ? 'เช่น ชื่อเล่น, ไซซ์เสื้อ, ช่องทางการติดต่อ...'
+                        : 'พิมพ์คำถามที่ต้องการให้ผู้เข้าร่วมประเมิน...'
+                    }
+                    value={activeQuestion.question}
+                    onChange={(e) => patchQuestion(activeQuestion.id, { question: e.target.value })}
+                    className="w-full min-h-20 rounded-xl border border-input bg-background p-3 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary/25 focus:border-primary"
+                  />
+                </div>
+
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <Label className="text-xs font-semibold">คำอธิบายใต้คำถาม (ไม่บังคับ)</Label>
+                    <Input
+                      maxLength={300}
+                      placeholder="เช่น ระบุชื่อบัญชี IG หรือ Facebook ที่ติดต่อสะดวก"
+                      value={activeQuestion.description || ''}
+                      onChange={(e) =>
+                        patchQuestion(activeQuestion.id, {
+                          description: e.target.value || undefined,
+                        })
+                      }
+                      className="h-9 rounded-xl text-xs sm:text-sm"
+                    />
+                  </div>
+
+                  {['text', 'textarea', 'number', 'email', 'tel', 'dropdown'].includes(
+                    canonicalType
+                  ) && (
+                    <div className="space-y-1.5">
+                      <Label className="text-xs font-semibold">ข้อความตัวอย่างในช่อง (Placeholder)</Label>
+                      <Input
+                        maxLength={160}
+                        placeholder="เช่น พิมพ์ชื่อเล่นของคุณ..."
+                        value={activeQuestion.placeholder || ''}
+                        onChange={(e) =>
+                          patchQuestion(activeQuestion.id, {
+                            placeholder: e.target.value || undefined,
+                          })
+                        }
+                        className="h-9 rounded-xl text-xs sm:text-sm"
+                      />
+                    </div>
+                  )}
+                </div>
               </div>
 
               {/* Section + Answer Type Row */}
@@ -753,16 +807,55 @@ export default function SurveyBuilder({ value, onChange }: SurveyBuilderProps) {
                 </div>
               </div>
 
-              {/* Required toggle */}
-              <label className="inline-flex items-center gap-2.5 cursor-pointer text-sm">
-                <Switch
-                  checked={Boolean(activeQuestion.required)}
-                  onCheckedChange={(checked) =>
-                    patchQuestion(activeQuestion.id, { required: checked })
-                  }
-                />
-                <span className="font-medium">บังคับตอบข้อนี้ (Required)</span>
-              </label>
+              {/* Required toggle + Field Width */}
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/70 bg-muted/20 px-3.5 py-2.5">
+                <label className="inline-flex items-center gap-2.5 cursor-pointer text-sm">
+                  <Switch
+                    checked={Boolean(activeQuestion.required)}
+                    onCheckedChange={(checked) =>
+                      patchQuestion(activeQuestion.id, { required: checked })
+                    }
+                  />
+                  <span className="font-medium">บังคับตอบข้อนี้</span>
+                </label>
+
+                {!['likert', 'textarea', 'single_select', 'multiple_select'].includes(
+                  canonicalType
+                ) && (
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-medium text-muted-foreground">ขนาดช่อง:</span>
+                    <div className="inline-flex rounded-lg bg-muted p-0.5 text-xs">
+                      {(
+                        [
+                          ['full', 'เต็มแถว'],
+                          ['half', 'ครึ่งแถว (คู่กัน)'],
+                        ] as const
+                      ).map(([w, lbl]) => {
+                        const active = (activeQuestion.width || 'full') === w;
+                        return (
+                          <button
+                            key={w}
+                            type="button"
+                            onClick={() =>
+                              patchQuestion(activeQuestion.id, {
+                                width: w === 'half' ? 'half' : undefined,
+                              })
+                            }
+                            className={cn(
+                              'rounded-md px-2.5 py-1 font-medium transition-colors cursor-pointer',
+                              active
+                                ? 'bg-background text-primary shadow-xs font-semibold'
+                                : 'text-muted-foreground hover:text-foreground'
+                            )}
+                          >
+                            {lbl}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
 
               {/* TYPE-SPECIFIC CONFIG: Likert / Rating */}
               {canonicalType === 'likert' && activeLikert && (
@@ -956,6 +1049,14 @@ export default function SurveyBuilder({ value, onChange }: SurveyBuilderProps) {
                             nextOpts[optIdx] = e.target.value;
                             patchQuestion(activeQuestion.id, { options: nextOpts });
                           }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              const current = [...(activeQuestion.options || [])];
+                              current.splice(optIdx + 1, 0, '');
+                              patchQuestion(activeQuestion.id, { options: current });
+                            }
+                          }}
                           className="h-9 text-sm rounded-xl bg-background flex-1"
                         />
                         <Button
@@ -1010,24 +1111,84 @@ export default function SurveyBuilder({ value, onChange }: SurveyBuilderProps) {
                     ))}
                   </div>
 
+                  {bulkOptionsOpen && (
+                    <div className="space-y-2 rounded-xl border border-border bg-background p-3">
+                      <Label className="text-xs font-semibold">วางตัวเลือกหลายรายการ (บรรทัดละ 1 ตัวเลือก)</Label>
+                      <textarea
+                        rows={4}
+                        value={bulkOptionsText}
+                        onChange={(e) => setBulkOptionsText(e.target.value)}
+                        placeholder={'S\nM\nL\nXL\n2XL'}
+                        className="w-full rounded-xl border border-input bg-muted/20 p-2.5 text-xs text-foreground focus:bg-background focus:outline-none focus:ring-2 focus:ring-primary/20"
+                      />
+                      <div className="flex items-center justify-end gap-2">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          className="h-8 text-xs rounded-lg"
+                          onClick={() => {
+                            setBulkOptionsOpen(false);
+                            setBulkOptionsText('');
+                          }}
+                        >
+                          ยกเลิก
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          className="h-8 text-xs rounded-lg"
+                          disabled={!bulkOptionsText.trim()}
+                          onClick={() => {
+                            const lines = bulkOptionsText
+                              .split(/\r?\n/)
+                              .map((l) => l.trim())
+                              .filter(Boolean);
+                            if (lines.length > 0) {
+                              const existing = (activeQuestion.options || []).filter((o) => o.trim() !== '');
+                              patchQuestion(activeQuestion.id, {
+                                options: Array.from(new Set([...existing, ...lines])).slice(0, 50),
+                              });
+                            }
+                            setBulkOptionsText('');
+                            setBulkOptionsOpen(false);
+                          }}
+                        >
+                          เพิ่มตัวเลือกทั้งหมด
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      className="h-8 text-xs gap-1.5 rounded-xl bg-background"
-                      onClick={() =>
-                        patchQuestion(activeQuestion.id, {
-                          options: [
-                            ...(activeQuestion.options || []),
-                            `ตัวเลือกที่ ${(activeQuestion.options || []).length + 1}`,
-                          ],
-                        })
-                      }
-                    >
-                      <Plus className="size-3.5" />
-                      เพิ่มตัวเลือก
-                    </Button>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="h-8 text-xs gap-1.5 rounded-xl bg-background"
+                        onClick={() =>
+                          patchQuestion(activeQuestion.id, {
+                            options: [
+                              ...(activeQuestion.options || []),
+                              `ตัวเลือกที่ ${(activeQuestion.options || []).length + 1}`,
+                            ],
+                          })
+                        }
+                      >
+                        <Plus className="size-3.5" />
+                        เพิ่มตัวเลือก
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="h-8 text-xs rounded-xl text-primary hover:bg-primary/10"
+                        onClick={() => setBulkOptionsOpen((v) => !v)}
+                      >
+                        {bulkOptionsOpen ? 'ซ่อนการวางหลายรายการ' : 'วางหลายรายการ'}
+                      </Button>
+                    </div>
 
                     <div className="flex flex-wrap items-center gap-4 text-xs">
                       <label className="inline-flex items-center gap-1.5 cursor-pointer">
@@ -1056,6 +1217,67 @@ export default function SurveyBuilder({ value, onChange }: SurveyBuilderProps) {
                       )}
                     </div>
                   </div>
+
+                  {/* Layout & Selection count constraints */}
+                  {canonicalType !== 'dropdown' && (
+                    <div className="grid gap-3 border-t border-border/60 pt-3 sm:grid-cols-3">
+                      <div className="space-y-1">
+                        <Label className="text-xs">การจัดเรียงตัวเลือก</Label>
+                        <CustomSelect
+                          portal={false}
+                          size="sm"
+                          value={activeQuestion.optionLayout || 'auto'}
+                          onChange={(val) =>
+                            patchQuestion(activeQuestion.id, {
+                              optionLayout: val === 'auto' ? undefined : (val as 'list' | 'grid'),
+                            })
+                          }
+                          options={[
+                            { value: 'auto', label: 'อัตโนมัติตามความยาว' },
+                            { value: 'list', label: 'เรียงแนวตั้ง (1 คอลัมน์)' },
+                            { value: 'grid', label: 'เรียงตาราง (2 คอลัมน์)' },
+                          ]}
+                        />
+                      </div>
+
+                      {canonicalType === 'multiple_select' && (
+                        <>
+                          <div className="space-y-1">
+                            <Label className="text-xs">เลือกขั้นต่ำ (ข้อ)</Label>
+                            <Input
+                              type="number"
+                              min={1}
+                              max={50}
+                              placeholder="ไม่จำกัด"
+                              value={activeQuestion.minSelect ?? ''}
+                              onChange={(e) =>
+                                patchQuestion(activeQuestion.id, {
+                                  minSelect: e.target.value === '' ? undefined : Math.max(1, Number(e.target.value)),
+                                })
+                              }
+                              className="h-9 rounded-xl bg-background text-xs"
+                            />
+                          </div>
+                          <div className="space-y-1">
+                            <Label className="text-xs">เลือกสูงสุด (ข้อ)</Label>
+                            <Input
+                              type="number"
+                              min={1}
+                              max={50}
+                              placeholder="ไม่จำกัด"
+                              value={activeQuestion.maxSelect ?? ''}
+                              onChange={(e) =>
+                                patchQuestion(activeQuestion.id, {
+                                  maxSelect: e.target.value === '' ? undefined : Math.max(1, Number(e.target.value)),
+                                })
+                              }
+                              className="h-9 rounded-xl bg-background text-xs"
+                            />
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -1108,65 +1330,101 @@ export default function SurveyBuilder({ value, onChange }: SurveyBuilderProps) {
                 </div>
               )}
 
-              {/* TYPE-SPECIFIC CONFIG: Short Text Validation */}
-              {canonicalType === 'text' && (
+              {/* TYPE-SPECIFIC CONFIG: Text / Textarea Validation */}
+              {(canonicalType === 'text' || canonicalType === 'textarea') && (
                 <div className="p-4 bg-muted/30 rounded-2xl border border-dashed border-border space-y-3">
                   <span className="block text-xs font-bold text-muted-foreground">
                     เงื่อนไขความถูกต้องของคำตอบ (Validation — ไม่บังคับ)
                   </span>
                   <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
-                    <div className="sm:col-span-4 space-y-1">
-                      <Label className="text-xs">ประเภทข้อมูล</Label>
-                      <CustomSelect
-                        portal={false}
-                        size="sm"
-                        value={activeQuestion.validationType || 'any'}
-                        onChange={(v) =>
-                          patchQuestion(activeQuestion.id, { validationType: v as any })
-                        }
-                        options={[
-                          { value: 'any', label: 'ทั่วไป (ใด ๆ)' },
-                          { value: 'number', label: 'ตัวเลขเท่านั้น' },
-                          { value: 'thai', label: 'ภาษาไทยเท่านั้น' },
-                          { value: 'english', label: 'ภาษาอังกฤษเท่านั้น' },
-                          { value: 'email', label: 'รูปแบบอีเมล' },
-                        ]}
-                      />
-                    </div>
-                    <div className="sm:col-span-3 space-y-1">
-                      <Label className="text-xs">คำขึ้นต้น (Prefix)</Label>
+                    {canonicalType === 'text' && (
+                      <>
+                        <div className="sm:col-span-4 space-y-1">
+                          <Label className="text-xs">ประเภทข้อมูล</Label>
+                          <CustomSelect
+                            portal={false}
+                            size="sm"
+                            value={activeQuestion.validationType || 'any'}
+                            onChange={(v) =>
+                              patchQuestion(activeQuestion.id, { validationType: v as any })
+                            }
+                            options={[
+                              { value: 'any', label: 'ทั่วไป (ใด ๆ)' },
+                              { value: 'number', label: 'ตัวเลขเท่านั้น' },
+                              { value: 'thai', label: 'ภาษาไทยเท่านั้น' },
+                              { value: 'english', label: 'ภาษาอังกฤษเท่านั้น' },
+                              { value: 'email', label: 'รูปแบบอีเมล' },
+                            ]}
+                          />
+                        </div>
+                        <div className="sm:col-span-3 space-y-1">
+                          <Label className="text-xs">คำขึ้นต้น (Prefix)</Label>
+                          <Input
+                            value={activeQuestion.prefix || ''}
+                            onChange={(e) => patchQuestion(activeQuestion.id, { prefix: e.target.value })}
+                            placeholder="เช่น 6 หรือ 08"
+                            className="h-9 rounded-xl bg-background"
+                          />
+                        </div>
+                        <div className="sm:col-span-3 space-y-1">
+                          <Label className="text-xs">คำลงท้าย (Postfix)</Label>
+                          <Input
+                            value={activeQuestion.postfix || ''}
+                            onChange={(e) =>
+                              patchQuestion(activeQuestion.id, { postfix: e.target.value })
+                            }
+                            placeholder="เช่น @psu.ac.th"
+                            className="h-9 rounded-xl bg-background"
+                          />
+                        </div>
+                        <div className="sm:col-span-2 pb-1">
+                          <label className="flex items-center gap-1.5 cursor-pointer text-xs">
+                            <Switch
+                              checked={activeQuestion.allowSpaces !== false}
+                              disabled={
+                                activeQuestion.validationType === 'email' ||
+                                activeQuestion.validationType === 'number'
+                              }
+                              onCheckedChange={(checked) =>
+                                patchQuestion(activeQuestion.id, { allowSpaces: checked })
+                              }
+                            />
+                            <span>เว้นวรรค</span>
+                          </label>
+                        </div>
+                      </>
+                    )}
+                    <div className="sm:col-span-6 space-y-1">
+                      <Label className="text-xs">ความยาวขั้นต่ำ (ตัวอักษร)</Label>
                       <Input
-                        value={activeQuestion.prefix || ''}
-                        onChange={(e) => patchQuestion(activeQuestion.id, { prefix: e.target.value })}
-                        placeholder="เช่น 6 หรือ 08"
-                        className="h-9 rounded-xl bg-background"
-                      />
-                    </div>
-                    <div className="sm:col-span-3 space-y-1">
-                      <Label className="text-xs">คำลงท้าย (Postfix)</Label>
-                      <Input
-                        value={activeQuestion.postfix || ''}
+                        type="number"
+                        min={1}
+                        max={2000}
+                        placeholder="ไม่จำกัด"
+                        value={activeQuestion.minLength ?? ''}
                         onChange={(e) =>
-                          patchQuestion(activeQuestion.id, { postfix: e.target.value })
+                          patchQuestion(activeQuestion.id, {
+                            minLength: e.target.value === '' ? undefined : Math.max(1, Number(e.target.value)),
+                          })
                         }
-                        placeholder="เช่น @psu.ac.th"
                         className="h-9 rounded-xl bg-background"
                       />
                     </div>
-                    <div className="sm:col-span-2 pb-1">
-                      <label className="flex items-center gap-1.5 cursor-pointer text-xs">
-                        <Switch
-                          checked={activeQuestion.allowSpaces !== false}
-                          disabled={
-                            activeQuestion.validationType === 'email' ||
-                            activeQuestion.validationType === 'number'
-                          }
-                          onCheckedChange={(checked) =>
-                            patchQuestion(activeQuestion.id, { allowSpaces: checked })
-                          }
-                        />
-                        <span>เว้นวรรค</span>
-                      </label>
+                    <div className="sm:col-span-6 space-y-1">
+                      <Label className="text-xs">ความยาวสูงสุด (ตัวอักษร)</Label>
+                      <Input
+                        type="number"
+                        min={1}
+                        max={2000}
+                        placeholder="ไม่จำกัด"
+                        value={activeQuestion.maxLength ?? ''}
+                        onChange={(e) =>
+                          patchQuestion(activeQuestion.id, {
+                            maxLength: e.target.value === '' ? undefined : Math.max(1, Number(e.target.value)),
+                          })
+                        }
+                        className="h-9 rounded-xl bg-background"
+                      />
                     </div>
                   </div>
                 </div>
@@ -1237,9 +1495,11 @@ export default function SurveyBuilder({ value, onChange }: SurveyBuilderProps) {
       {/* TAB 2: Interactive Live Preview (D:\01-web DevicePreview style) */}
       {tab === 'preview' && (
         <div className="space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary/20 bg-primary/5 px-3.5 py-2.5 text-xs">
-            <span className="font-medium text-foreground">
-              โหมดทดลองตอบ — ใช้หน้าแบบประเมินจริง ไม่บันทึกข้อมูลลงฐานข้อมูล
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/80 bg-muted/30 px-3.5 py-2.5 text-xs">
+            <span className="font-medium text-muted-foreground">
+              {isSignupMode
+                ? 'โหมดทดลองกรอกฟอร์ม — จำลองมุมมองผู้สมัครจริง ไม่บันทึกข้อมูลลงฐานข้อมูล'
+                : 'โหมดทดลองตอบ — ใช้หน้าแบบประเมินจริง ไม่บันทึกข้อมูลลงฐานข้อมูล'}
             </span>
             <div className="flex items-center gap-1">
               {(
@@ -1248,14 +1508,14 @@ export default function SurveyBuilder({ value, onChange }: SurveyBuilderProps) {
                   ['tablet', 'แท็บเล็ต', Tablet],
                   ['full', 'เต็มจอ', Monitor],
                 ] as const
-              ).map(([mode, label, IconComp]) => (
+              ).map(([modeKey, label, IconComp]) => (
                 <Button
-                  key={mode}
+                  key={modeKey}
                   type="button"
                   size="sm"
-                  variant={previewWidth === mode ? 'default' : 'outline'}
+                  variant={previewWidth === modeKey ? 'default' : 'outline'}
                   className="h-7 px-2.5 text-xs gap-1 rounded-lg"
-                  onClick={() => setPreviewWidth(mode)}
+                  onClick={() => setPreviewWidth(modeKey)}
                 >
                   <IconComp className="size-3.5" />
                   {label}
@@ -1275,22 +1535,23 @@ export default function SurveyBuilder({ value, onChange }: SurveyBuilderProps) {
 
           {questions.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-border p-10 text-center text-sm text-muted-foreground">
-              ยังไม่มีคำถามสำหรับทดลองตอบ กรุณาเพิ่มคำถามในแท็บ &ldquo;ออกแบบคำถาม&rdquo; ก่อน
+              ยังไม่มีคำถามสำหรับทดลองกรอก กรุณาเพิ่มคำถามในแท็บ &ldquo;ออกแบบคำถาม&rdquo; ก่อน
             </div>
           ) : (
-            <div className="overflow-x-auto rounded-2xl border border-border bg-muted/30 p-3 sm:p-5">
+            <div className="overflow-x-auto rounded-2xl border border-border/80 bg-muted/25 p-4 sm:p-6">
               <div
                 className={cn(
-                  'mx-auto rounded-2xl border border-border bg-background p-4 sm:p-6 shadow-sm transition-all',
+                  'mx-auto transition-all',
                   previewWidth === 'mobile'
-                    ? 'max-w-[390px]'
+                    ? 'max-w-[390px] rounded-3xl border border-border bg-background p-4 shadow-sm'
                     : previewWidth === 'tablet'
-                      ? 'max-w-[768px]'
-                      : 'w-full'
+                      ? 'max-w-[680px] rounded-2xl border border-border bg-background p-5 shadow-sm'
+                      : 'max-w-2xl'
                 )}
               >
                 <SurveyForm
                   key={previewKey}
+                  mode={mode}
                   activityCode="PREVIEW"
                   activityDocId="preview"
                   surveyConfig={previewConfig}

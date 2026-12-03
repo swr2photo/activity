@@ -41,6 +41,8 @@ interface SurveyFormProps {
   onCompleted: () => void;
   /** โหมดทดลองตอบในหน้าแอดมิน (ไม่บันทึกเข้า Firestore หรือ localStorage) */
   previewMode?: boolean;
+  /** บริบทของฟอร์ม ('survey' = แบบประเมิน, 'signup' = ฟอร์มสมัคร/ลงทะเบียน) */
+  mode?: 'survey' | 'signup';
 }
 
 const DRAFT_PREFIX = 'activity-survey-draft-v1:';
@@ -53,7 +55,9 @@ export default function SurveyForm({
   userProfile,
   onCompleted,
   previewMode = false,
+  mode = 'survey',
 }: SurveyFormProps) {
+  const isSignupMode = mode === 'signup';
   const draftKey = `${DRAFT_PREFIX}${activityCode}:${userId}`;
   const questions = useMemo(() => surveyConfig.questions || [], [surveyConfig.questions]);
   const sections = useMemo(() => getOrderedSections(surveyConfig), [surveyConfig]);
@@ -342,11 +346,13 @@ export default function SurveyForm({
 
   if (previewMode && previewDone) {
     return (
-      <div className="rounded-2xl border border-emerald-500/30 bg-card p-6 sm:p-8 text-center space-y-4 shadow-[0_5px_0_rgba(16,185,129,0.18)]">
+      <div className="rounded-2xl border border-emerald-500/30 bg-card p-6 sm:p-8 text-center space-y-4 shadow-xs">
         <div className="mx-auto flex size-14 items-center justify-center rounded-2xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
           <CheckCircle2 className="size-8" />
         </div>
-        <h3 className="text-xl font-bold text-foreground">ส่งแบบประเมินสำเร็จ (โหมดทดลอง)</h3>
+        <h3 className="text-xl font-bold text-foreground">
+          {isSignupMode ? 'ส่งข้อมูลสำเร็จ (โหมดทดลอง)' : 'ส่งแบบประเมินสำเร็จ (โหมดทดลอง)'}
+        </h3>
         <p className="text-sm text-muted-foreground">
           ตอบครบ {totalAnswered} / {questions.length} ข้อ · โหมดทดลองจะไม่บันทึกข้อมูลลงฐานข้อมูลจริง
         </p>
@@ -365,7 +371,7 @@ export default function SurveyForm({
           }}
         >
           <RotateCcw className="size-4" />
-          ทดลองตอบอีกครั้ง
+          ทดลองกรอกอีกครั้ง
         </Button>
       </div>
     );
@@ -373,17 +379,26 @@ export default function SurveyForm({
 
   return (
     <form onSubmit={handleSubmit} noValidate className="space-y-5 w-full min-w-0">
-      {/* Header (D:\01-web ManagedWizard style) */}
+      {/* Header */}
       <div className="text-center max-w-2xl mx-auto space-y-1.5 pt-1">
         <span className="inline-flex items-center gap-1.5 rounded-full bg-primary/10 px-3 py-1 text-xs font-semibold text-primary">
           <ClipboardList className="size-3.5" />
-          {previewMode ? 'โหมดทดลองตอบแบบประเมิน' : 'แบบประเมินกิจกรรม'}
+          {previewMode
+            ? isSignupMode
+              ? 'โหมดทดลองกรอกฟอร์ม'
+              : 'โหมดทดลองตอบแบบประเมิน'
+            : isSignupMode
+              ? 'ฟอร์มลงทะเบียน'
+              : 'แบบประเมินกิจกรรม'}
         </span>
         <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-foreground">
-          {surveyConfig.title?.trim() || 'แบบประเมินความพึงพอใจกิจกรรม'}
+          {surveyConfig.title?.trim() || (isSignupMode ? 'ฟอร์มลงทะเบียนเข้าร่วมกิจกรรม' : 'แบบประเมินความพึงพอใจกิจกรรม')}
         </h2>
         <p className="text-xs sm:text-sm text-muted-foreground">
-          {surveyConfig.description?.trim() || 'กรุณาทำแบบประเมินให้ครบถ้วนเพื่อเสร็จสิ้นการลงทะเบียน'}
+          {surveyConfig.description?.trim() ||
+            (isSignupMode
+              ? 'กรุณากรอกข้อมูลในช่องที่มีเครื่องหมาย * ให้ครบถ้วน'
+              : 'กรุณาทำแบบประเมินให้ครบถ้วนเพื่อเสร็จสิ้นการลงทะเบียน')}
         </p>
       </div>
 
@@ -557,12 +572,18 @@ export default function SurveyForm({
             {submitting ? (
               <>
                 <Spinner size="sm" className="text-primary-foreground" />
-                กำลังส่งแบบประเมิน...
+                {isSignupMode ? 'กำลังส่งข้อมูล...' : 'กำลังส่งแบบประเมิน...'}
               </>
             ) : (
               <>
                 <Send className="size-4" />
-                {previewMode ? 'ทดลองส่งแบบประเมิน' : 'ส่งแบบประเมิน'}
+                {previewMode
+                  ? isSignupMode
+                    ? 'ทดลองส่งฟอร์ม'
+                    : 'ทดลองส่งแบบประเมิน'
+                  : isSignupMode
+                    ? 'ส่งข้อมูล'
+                    : 'ส่งแบบประเมิน'}
               </>
             )}
           </Button>

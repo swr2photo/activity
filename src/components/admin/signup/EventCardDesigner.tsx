@@ -9,7 +9,8 @@ import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import EventCard from '@/components/event/EventCard';
 import { CARD_THEMES, DEFAULT_CARD_DESIGN, type CardDesign, type CardHolder, type CardTheme } from '@/lib/eventCardDesign';
-import { api, Field, Group, Segmented, selectCls, ToggleRow, type AdminForm } from './shared';
+import { CustomSelect } from '@/components/ui/custom-select';
+import { api, Field, Group, Segmented, ToggleRow, type AdminForm } from './shared';
 
 type CardResp = { enabled: boolean; design: CardDesign; updatedAt: string | null; stats: { holders: number; checked_in: number } };
 
@@ -172,14 +173,15 @@ export default function EventCardDesigner({ eventKey, form }: { eventKey: string
 
         <Group icon={<BadgeCheck className="h-5 w-5" />} title="ข้อมูลผู้ถือบัตร">
           <Field label="แสดงชื่อเล่นตัวใหญ่จากคำถาม" hint="ฟอร์มน้องและพี่ควรใช้คำถามรหัสเดียวกัน (ชุดเริ่มต้นใช้ “nickname”)">
-            <select value={design.nicknameQuestionId ?? ''} onChange={(e) => set('nicknameQuestionId', e.target.value || null)} className={selectCls}>
-              <option value="">ไม่แสดงชื่อเล่น</option>
-              {textQuestions.map((q) => (
-                <option key={q.id} value={q.id}>
-                  {q.question}
-                </option>
-              ))}
-            </select>
+            <CustomSelect
+              value={design.nicknameQuestionId ?? ''}
+              onChange={(v) => set('nicknameQuestionId', v || null)}
+              placeholder="ไม่แสดงชื่อเล่น"
+              options={[
+                { value: '', label: 'ไม่แสดงชื่อเล่น' },
+                ...textQuestions.map((q) => ({ value: q.id, label: q.question, description: q.id })),
+              ]}
+            />
           </Field>
           <div className="mt-2 grid sm:grid-cols-3">
             <ToggleRow title="รหัสนักศึกษา" checked={design.showStudentId} onChange={(v) => set('showStudentId', v)} />
