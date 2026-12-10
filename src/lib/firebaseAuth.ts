@@ -102,19 +102,130 @@ export const isInAppBrowser = (): boolean => {
 
 function shouldFallbackToRedirect(err: unknown): boolean {
   const code = String((err as { code?: string })?.code || '');
+  // ผู้ใช้ปิดหน้าต่างล็อกอินเอง (popup-closed-by-user / cancelled-popup-request) = ยกเลิก
+  // → ไม่เปิดหน้าล็อกอินแบบเต็มหน้าซ้ำ ให้ปุ่มกลับมากดได้ทันที
   return (
     code === 'auth/popup-blocked' ||
-    code === 'auth/popup-closed-by-user' ||
-    code === 'auth/cancelled-popup-request' ||
     code === 'auth/operation-not-supported-in-this-environment' ||
     code === 'auth/web-storage-unsupported'
   );
 }
 
+/** หลังหน้าต่างล็อกอินปิดลง รอผลอีกเท่านี้ก่อนถือว่าผู้ใช้ยกเลิก (Firebase เองรอราว 8–10 วินาที) */
+const POPUP_CLOSED_GRACE_MS = 2000;
+const POPUP_POLL_MS = 300;
+
+function messageText(data: unknown): string {
+  if (typeof data === 'string') return data;
+  try {
+    return JSON.stringify(data) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+function isWindowClosed(w: Window | null): boolean {
+  try {
+    return Boolean(w?.closed);
+  } catch {
+    return false;
+  }
+}
+
+class PopupDismissedError extends Error {
+  readonly code = 'auth/popup-closed-by-user';
+  constructor() {
+    super('popup closed by user');
+    this.name = 'PopupDismissedError';
+  }
+}
+
+/**
+ * signInWithPopup ที่รู้ตัวเร็วเมื่อผู้ใช้ปิดหน้าต่างล็อกอิน
+ * Firebase ตรวจว่าหน้าต่างปิดทุก 2 วิ แล้วรออีก 8 วิ ก่อนแจ้ง popup-closed-by-user → ปุ่มค้าง "กำลังเข้าสู่ระบบ..." ราว 10 วิ
+ * ที่นี่จับหน้าต่างที่ Firebase เปิด (ครอบ window.open ชั่วคราวจนได้หน้าต่าง) แล้วเช็กเองทุก 0.3 วิ
+ * ยกเลิกเร็วเฉพาะเมื่อ: หน้าต่างปิดแล้ว + ยังไม่มีข้อความจาก authDomain (= ยังไม่มีผลล็อกอินส่งกลับมา) + ผู้ใช้ยังไม่เปลี่ยน
+ * ถ้ามีผลส่งกลับมาแล้ว ปล่อยให้ Firebase ทำต่อตามปกติ
+ */
+function signInWithPopupFast(provider: AuthProvider): Promise<UserCredential> {
+  if (typeof window === 'undefined') return signInWithPopup(auth, provider);
+
+  const authOrigin = (() => {
+    const domain = auth.app.options.authDomain;
+    try {
+      return domain ? new URL(`https://${domain}`).origin : null;
+    } catch {
+      return null;
+    }
+  })();
+  const uidBefore = auth.currentUser?.uid ?? null;
+  const originalOpen = window.open;
+  let popup: Window | null = null;
+  let heardFromAuth = false;
+  let settled = false;
+
+  const wrappedOpen = function (...args: Parameters<typeof window.open>) {
+    const w = originalOpen.apply(window, args);
+    if (!popup && w) popup = w;
+    return w;
+  } as typeof window.open;
+  window.open = wrappedOpen;
+  const restoreOpen = () => {
+    if (window.open === wrappedOpen) window.open = originalOpen;
+  };
+  // iframe ของ authDomain ส่งข้อความหลายแบบ (handshake, ผลเช็ก webStorageSupport, authEvent ว่างตอนเริ่ม)
+  // นับเฉพาะ authEvent ของ popup จริง (type = signInViaPopup) ว่าเป็น "ผลล็อกอินส่งกลับมาแล้ว"
+  const onMessage = (e: MessageEvent) => {
+    if (!popup || !authOrigin || e.origin !== authOrigin) return;
+    const text = messageText(e.data);
+    if (text.includes('authEvent') && text.includes('signInViaPopup')) heardFromAuth = true;
+  };
+  window.addEventListener('message', onMessage);
+
+  return new Promise<UserCredential>((resolve, reject) => {
+    let timer = 0;
+    let closedAt = 0;
+    const finish = () => {
+      settled = true;
+      window.clearTimeout(timer);
+      restoreOpen();
+      window.removeEventListener('message', onMessage);
+    };
+
+    signInWithPopup(auth, provider).then(
+      (cred) => {
+        if (settled) return;
+        finish();
+        resolve(cred);
+      },
+      (err) => {
+        if (settled) return;
+        finish();
+        reject(err);
+      }
+    );
+
+    const poll = () => {
+      if (settled) return;
+      if (popup) restoreOpen();
+      if (isWindowClosed(popup) && !heardFromAuth) {
+        if (!closedAt) closedAt = Date.now();
+        else if (Date.now() - closedAt >= POPUP_CLOSED_GRACE_MS && (auth.currentUser?.uid ?? null) === uidBefore) {
+          finish();
+          reject(new PopupDismissedError());
+          return;
+        }
+      }
+      timer = window.setTimeout(poll, POPUP_POLL_MS);
+    };
+    timer = window.setTimeout(poll, POPUP_POLL_MS);
+  });
+}
+
 async function signInWithPopupOrRedirect(provider: AuthProvider): Promise<UserCredential> {
   await setPersistence(auth, browserLocalPersistence);
   try {
-    return await signInWithPopup(auth, provider);
+    return await signInWithPopupFast(provider);
   } catch (err) {
     if (!shouldFallbackToRedirect(err)) throw err;
     await signInWithRedirect(auth, provider);
