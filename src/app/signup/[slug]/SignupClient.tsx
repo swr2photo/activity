@@ -37,7 +37,7 @@ import FormCover from '@/components/event/FormCover';
 import EventDetails, { eventWhenShort, hasEventDetails } from '@/components/event/EventDetails';
 import LinkedActivityJourneyCard, { LinkedActivityPhaseBadge } from '@/components/event/LinkedActivityJourneyCard';
 import ContactLinksBar, { ContactAnswerLinks } from '@/components/event/ContactLinksBar';
-import BuddyMatchCard from '@/components/event/BuddyMatchCard';
+import BuddyMatchCard, { type BuddyMatchData } from '@/components/event/BuddyMatchCard';
 import {
   buildSignupTabs,
   pickDefaultSignupTab,
@@ -63,7 +63,7 @@ import { enqueueSnackbar } from '@/lib/toast';
 import { accentVars } from '@/lib/signupTheme';
 import { useConfirm } from '@/components/providers/ConfirmDialogProvider';
 import { useRealtimeSignal } from '@/lib/useRealtimeSignal';
-import type { CardContact, CardDesign, CardHolder } from '@/lib/eventCardDesign';
+import type { CardDesign, CardHolder } from '@/lib/eventCardDesign';
 import {
   buddyRoleLabel,
   canStudentSubmitClues,
@@ -85,7 +85,7 @@ import {
 // บัตรเข้างาน (มี QR) โหลดเฉพาะเมื่อผู้ใช้มีบัตร — ไม่เพิ่ม JS ให้หน้าฟอร์มทั่วไป
 const EventCard = dynamic(() => import('@/components/event/EventCard'), {
   ssr: false,
-  loading: () => <Skeleton className="mx-auto aspect-[16/25] w-full max-w-[340px] rounded-[22px]" />,
+  loading: () => <Skeleton className="mx-auto aspect-[20/31] w-full max-w-[360px] rounded-[22px]" />,
 });
 
 type Status = 'open' | 'upcoming' | 'closed' | 'full';
@@ -139,28 +139,7 @@ type FormInfo = {
   eventSchedule?: ScheduleItem[];
   form: { sections?: SurveySection[]; questions: SurveyQuestion[] };
 };
-type Match = {
-  role: 'junior' | 'senior';
-  pairKind?: PairKind;
-  published: boolean;
-  isDemo?: boolean;
-  revealAt?: string | null;
-  senior?: {
-    name: string | null;
-    studentId: string | null;
-    nickname?: string | null;
-    photoUrl?: string | null;
-    contacts?: CardContact[];
-    clues: { question: string; answer: string }[];
-  };
-  juniors?: {
-    name: string;
-    studentId: string | null;
-    nickname?: string | null;
-    photoUrl?: string | null;
-    contacts?: CardContact[];
-  }[];
-};
+type Match = BuddyMatchData;
 type Me = {
   eligible: boolean;
   reason: string | null;
@@ -914,7 +893,7 @@ export default function SignupClient({ slug }: { slug: string }) {
                         className={cn(
                           'flex min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold transition-all sm:flex-none sm:justify-start sm:px-3.5 sm:py-2 sm:text-sm',
                           active
-                            ? 'signup-accent-bg text-white shadow-sm'
+                            ? 'bg-[var(--acc-a,#0a6bcf)] text-white shadow-sm'
                             : 'text-[var(--page-text-secondary)] hover:bg-[var(--page-bg)] hover:text-[var(--page-text)]'
                         )}
                       >
@@ -1105,7 +1084,7 @@ export default function SignupClient({ slug }: { slug: string }) {
               {/* แท็บ: สายฉลาก / สายรหัส */}
               {user && me?.match?.published && ((hasActiveApp && !editing && app?.attending && (!useTabs || effectiveTab === 'match')) || (me.match.isDemo && !hasActiveApp)) && (
                 <div role="tabpanel" className="animate-fade-up">
-                  <BuddyMatchCard match={me.match} onExitDemo={exitDemoMatch} />
+                  <BuddyMatchCard match={me.match} onExitDemo={exitDemoMatch} onFound={() => void load(true)} />
                 </div>
               )}
 
@@ -1254,7 +1233,7 @@ export default function SignupClient({ slug }: { slug: string }) {
                       <FormStep n={1} title="ผู้สมัคร">
                         {me?.roster ? (
                           <div className="flex items-center gap-3 rounded-2xl bg-[var(--page-bg)] p-3">
-                            <span className="signup-accent-bg flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-sm font-bold text-white">
+                            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--acc-a,#0a6bcf)] text-sm font-bold text-white">
                               {(me.roster.firstName || '?').slice(0, 1)}
                             </span>
                             <div className="min-w-0">
@@ -1319,7 +1298,7 @@ export default function SignupClient({ slug }: { slug: string }) {
                                   <span
                                     className={cn(
                                       'flex h-9 w-9 shrink-0 items-center justify-center rounded-xl transition-colors',
-                                      on && o.v ? 'signup-accent-bg text-white' : on ? 'bg-slate-500 text-white' : 'bg-[var(--page-bg)] text-muted-foreground'
+                                      on && o.v ? 'bg-[var(--acc-a,#0a6bcf)] text-white' : on ? 'bg-slate-500 text-white' : 'bg-[var(--page-bg)] text-muted-foreground'
                                     )}
                                   >
                                     <o.icon className="mi mi-wiggle h-5 w-5" />
@@ -1708,7 +1687,7 @@ function FormStep({ n, title, required, id, children }: { n: number; title: stri
   return (
     <div id={id} className="scroll-mt-28">
       <div className="mb-3 flex items-start gap-2.5">
-        <span className="signup-accent-bg mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold text-white">{n}</span>
+        <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--acc-a,#0a6bcf)] text-xs font-bold text-white">{n}</span>
         <h3 className="font-bold leading-snug">
           {title}
           {required && <span className="text-rose-500"> *</span>}

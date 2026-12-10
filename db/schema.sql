@@ -432,3 +432,46 @@ create table if not exists event_sheet_syncs (
 );
 
 insert into schema_migrations (version) values ('2026-12-09_event_sheet_syncs') on conflict do nothing;
+
+-- ═══════════════════════════════════════════════════════════════════
+-- สแกนตามหาพี่ (น้องสแกน QR บนบัตรพี่ → ยืนยันคู่/เฉลย/เช็กอิน) — โค้ดสร้างให้อัตโนมัติด้วย (buddyScanStore.ts)
+-- ═══════════════════════════════════════════════════════════════════
+alter table event_matches add column if not exists found_at timestamptz;
+
+create table if not exists event_buddy_settings (
+  event_key   text primary key,
+  settings    jsonb not null default '{}'::jsonb,
+  updated_at  timestamptz not null default now()
+);
+
+create table if not exists buddy_scan_attempts (
+  id              bigserial primary key,
+  event_key       text not null,
+  junior_app_id   bigint not null,
+  scanned_app_id  bigint,
+  ok              boolean not null,
+  created_at      timestamptz not null default now()
+);
+create index if not exists buddy_scan_attempts_junior_idx on buddy_scan_attempts (junior_app_id, created_at desc);
+
+-- ═══════════════════════════════════════════════════════════════════
+-- กันโกงตอนเช็กอินกิจกรรม (อุปกรณ์ + ผลตรวจพิกัด + เหตุการณ์น่าสงสัย) — โค้ดสร้างให้อัตโนมัติด้วย (geoGuard.ts)
+-- ═══════════════════════════════════════════════════════════════════
+alter table activity_records add column if not exists device_id text;
+alter table activity_records add column if not exists device_fp text;
+alter table activity_records add column if not exists geo_risk jsonb;
+create index if not exists activity_records_device_idx on activity_records (activity_code, device_id);
+
+create table if not exists checkin_security_events (
+  id             bigserial primary key,
+  activity_code  text not null,
+  user_id        text not null,
+  code           text not null,
+  detail         jsonb not null default '{}'::jsonb,
+  ip_address     text not null default '',
+  user_agent     text not null default '',
+  created_at     timestamptz not null default now()
+);
+create index if not exists checkin_security_events_act_idx on checkin_security_events (activity_code, created_at desc);
+
+insert into schema_migrations (version) values ('2026-12-11_buddy_scan_checkin_guard') on conflict do nothing;

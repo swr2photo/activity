@@ -38,6 +38,8 @@ import { useLoginProviders } from '@/lib/useLoginProviders';
 import { getLoginProvidersHint } from '@/lib/loginProviders';
 import { AuthProviderButtons } from '@/components/auth/AuthProviderButtons';
 import FullPageError from '@/components/common/FullPageError';
+import QrScanDialog from '@/components/common/QrScanDialog';
+import { parseVenueQr, venueQrMatches } from '@/lib/venueQr';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -59,6 +61,8 @@ import {
 } from '@/lib/firebaseAuth';
 import type { ServerActivityDetail } from '@/lib/activitiesServer';
 import { getSurveyWindowStatus } from '@/lib/surveyWindow';
+import { normalizeGeoGuard, toleranceFor, type GeoSample } from '@/lib/geoGuardCore';
+import { collectGeoFix, deviceFingerprint, GeoCollectError, getDeviceId, type GeoProgress } from '@/lib/geoCollect';
 import { sanitizeRichHtml } from '@/lib/sanitizeHtml';
 import {
   dynamicQrExpiredMessage,
@@ -216,6 +220,9 @@ export default function RegisterClient({
   const [qrClaim, setQrClaim] = useState('');
   const [qrChecking, setQrChecking] = useState(Boolean(initialActivity?.dynamicQREnabled));
   const [qrExpireMeta, setQrExpireMeta] = useState<DynamicQrExpiredContext | null>(null);
+  /** รหัสเวลา (dt) จากการสแกน QR หน้าจอจุดลงทะเบียนในหน้านี้ (แทนการให้ผู้ใช้ออกไปสแกนใหม่) */
+  const [scannedDt, setScannedDt] = useState('');
+  const [venueScanOpen, setVenueScanOpen] = useState(false);
 
   // Registration & survey state
   const [checkingRecord, setCheckingRecord] = useState(false);
@@ -249,6 +256,11 @@ export default function RegisterClient({
   const [showMap, setShowMap] = useState(false);
   const [showFullDetails, setShowFullDetails] = useState(false);
   const geoReqRef = useRef(0);
+  /** ผลตรวจตำแหน่งล่าสุด (หลายค่า + รหัสรอบตรวจจากเซิร์ฟเวอร์) ใช้ส่งตอนยืนยัน */
+  const geoFixRef = useRef<{ challenge: string | null; samples: GeoSample[]; at: number } | null>(null);
+  const [geoProgress, setGeoProgress] = useState<GeoProgress | null>(null);
+  const [geoFailed, setGeoFailed] = useState(false);
+  const [useQrFallback, setUseQrFallback] = useState(false);
 
   // โหลดรายละเอียดกิจกรรมจาก Neon API (ใช้ทั้งกรณี Server prefetch ไม่เจอ และ polling อัปเดตสถานะ)
   const fetchActivityFromApi = useCallback(
@@ -419,7 +431,7 @@ export default function RegisterClient({
       });
 
       const stored = readDynamicQrClaim(activity.activityCode);
-      let dt = initialDt || '';
+      let dt = scannedDt || initialDt || '';
       if (!dt && stored?.dt) {
         dt = stored.dt;
       }
@@ -478,7 +490,29 @@ export default function RegisterClient({
     return () => {
       cancelled = true;
     };
-  }, [activity?.activityCode, activity?.dynamicQREnabled, activity?.location, activity?.onsiteRegistrationPoint, initialDt]);
+  }, [activity?.activityCode, activity?.dynamicQREnabled, activity?.location, activity?.onsiteRegistrationPoint, initialDt, scannedDt]);
+
+  /** สแกน QR หน้าจอจุดลงทะเบียนในหน้านี้ → ใช้รหัสเวลาใหม่ตรวจซ้ำทันที (ไม่ต้องออกจากหน้า) */
+  const onVenueScan = useCallback(
+    (text: string): string | null => {
+      const qr = parseVenueQr(text);
+      if (!qr) return 'นี่ไม่ใช่ QR จากจอจุดลงทะเบียน — เล็งไปที่ QR บนจอหน้างาน';
+      if (!activity) return null;
+      if (!venueQrMatches(qr, { activityCode: activity.activityCode, customCode: (activity as { customCode?: string | null }).customCode })) {
+        // QR ของกิจกรรมอื่น → ไปหน้ากิจกรรมนั้น (เส้นทางภายในเว็บนี้เท่านั้น)
+        window.location.assign(new URL(`/r/${encodeURIComponent(qr.code)}?dt=${encodeURIComponent(qr.dt)}`, window.location.origin).href);
+        return null;
+      }
+      // เก็บรหัสใหม่ไว้ใน URL ด้วย (รีเฟรชหน้าแล้วไม่กลับไปใช้รหัสเก่าที่หมดอายุ)
+      const u = new URL(window.location.href);
+      u.searchParams.set('dt', qr.dt);
+      window.history.replaceState(window.history.state, '', u);
+      setScannedDt(qr.dt);
+      setVenueScanOpen(false);
+      return null;
+    },
+    [activity]
+  );
 
   // คำอธิบายกิจกรรม (HTML จาก Quill) — กรองแท็ก/แอตทริบิวต์อันตรายก่อนแสดง
   // กรองด้วย DOMParser ได้เฉพาะในเบราว์เซอร์ → ฝั่งเซิร์ฟเวอร์ render ว่างไว้ก่อน (ไม่ส่ง HTML ดิบออกไปเลย)
@@ -584,50 +618,75 @@ export default function RegisterClient({
   const actRadius = activity?.checkInRadius ?? 0;
   const needsGps = actRadius > 0 && Number.isFinite(actLat) && Number.isFinite(actLng);
 
-  const triggerGeoCheck = useCallback(() => {
+  const geoCfg = useMemo(() => normalizeGeoGuard((activity as { geoGuard?: unknown } | null)?.geoGuard), [activity]);
+  const activityCodeForGeo = activity?.activityCode ?? '';
+
+  const triggerGeoCheck = useCallback(async () => {
     if (!needsGps) {
       setInRadius(true);
       setGeoLoading(false);
       setGeoError('');
       return;
     }
-    if (typeof navigator === 'undefined' || !navigator.geolocation) {
-      setGeoError('อุปกรณ์ของคุณไม่รองรับการระบุตำแหน่ง GPS');
-      setInRadius(false);
-      return;
-    }
     const reqId = ++geoReqRef.current;
     setGeoLoading(true);
     setGeoError('');
+    setGeoProgress(null);
+    setGeoFailed(false);
+    setUseQrFallback(false);
 
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        if (reqId !== geoReqRef.current) return;
-        const { latitude, longitude, accuracy } = pos.coords;
-        const dist = Math.round(haversineMeters(latitude, longitude, actLat, actLng));
-        const tolerance = Math.min(25, Math.max(0, (accuracy || 0) * 0.25));
-        const ok = dist <= actRadius + tolerance;
-        setUserPos({ lat: latitude, lng: longitude, accuracy });
-        setDistanceM(dist);
-        setInRadius(ok);
-        setGeoLoading(false);
-        if (!ok) setShowMap(true); // แสดงแผนที่ช่วยนำทางอัตโนมัติเมื่ออยู่นอกรัศมี
-      },
-      (err) => {
-        if (reqId !== geoReqRef.current) return;
-        setGeoLoading(false);
-        setInRadius(false);
-        if (err.code === err.PERMISSION_DENIED) {
-          setGeoError('กรุณาอนุญาตการเข้าถึงตำแหน่ง (Location) ในเบราว์เซอร์แล้วกดลองใหม่');
-        } else if (err.code === err.TIMEOUT) {
-          setGeoError('ค้นหาสัญญาณ GPS นานเกินไป กรุณาลองอีกครั้งในที่โล่ง');
-        } else {
-          setGeoError('ไม่สามารถระบุตำแหน่งได้ กรุณาเปิด GPS บนอุปกรณ์แล้วลองใหม่');
-        }
-      },
-      { enableHighAccuracy: true, timeout: 12000, maximumAge: 30000 }
-    );
-  }, [needsGps, actLat, actLng, actRadius]);
+    // ขอรหัสรอบตรวจจากเซิร์ฟเวอร์พร้อมกับเริ่มเก็บพิกัด (พิกัดต้องเก็บหลังเวลานี้ → กันส่งพิกัดเก่าซ้ำ)
+    const challengeP = (async () => {
+      try {
+        const token = await auth.currentUser?.getIdToken();
+        const r = await fetch(`/api/register/geo-challenge?code=${encodeURIComponent(activityCodeForGeo)}`, {
+          headers: token ? { Authorization: `Bearer ${token}` } : {},
+          cache: 'no-store',
+        });
+        return r.ok ? ((await r.json()) as { challenge?: string }).challenge ?? null : null;
+      } catch {
+        return null;
+      }
+    })();
+
+    try {
+      const fix = await collectGeoFix({
+        onProgress: (p) => {
+          if (reqId === geoReqRef.current) setGeoProgress(p);
+        },
+      });
+      const challenge = await challengeP;
+      if (reqId !== geoReqRef.current) return;
+      const { lat, lng, acc } = fix.fused;
+      const dist = Math.round(haversineMeters(lat, lng, actLat, actLng));
+      const accurate = acc <= geoCfg.maxAccuracyM;
+      const ok = accurate && dist <= actRadius + toleranceFor(acc);
+      geoFixRef.current = { challenge, samples: fix.samples, at: Date.now() };
+      setUserPos({ lat, lng, accuracy: acc });
+      setDistanceM(dist);
+      setInRadius(ok);
+      setGeoLoading(false);
+      if (!accurate) {
+        setGeoFailed(true);
+        setGeoError(`สัญญาณตำแหน่งยังไม่แม่นพอ (±${acc} ม.) — ออกไปที่โล่ง/ใกล้หน้าต่าง เปิด Wi-Fi แล้วกดตรวจใหม่`);
+      } else if (!ok) {
+        setShowMap(true); // แสดงแผนที่ช่วยนำทางอัตโนมัติเมื่ออยู่นอกรัศมี
+      }
+    } catch (e) {
+      if (reqId !== geoReqRef.current) return;
+      geoFixRef.current = null;
+      setGeoLoading(false);
+      setInRadius(false);
+      setGeoFailed(true);
+      setGeoError(e instanceof GeoCollectError ? e.message : 'ไม่สามารถระบุตำแหน่งได้ กรุณาเปิด GPS บนอุปกรณ์แล้วลองใหม่');
+    }
+  }, [needsGps, actLat, actLng, actRadius, activityCodeForGeo, geoCfg.maxAccuracyM]);
+
+  /** ระบบสำรอง: GPS ใช้ไม่ได้ แต่สแกน QR เปลี่ยนรหัสที่หน้างานมาแล้ว (แอดมินเปิดให้ใช้) */
+  const canQrFallback = Boolean(
+    needsGps && geoCfg.qrFallback && (activity as { dynamicQREnabled?: boolean } | null)?.dynamicQREnabled && dtToken && geoFailed && !geoLoading
+  );
+  const gpsSatisfied = !needsGps || inRadius || (useQrFallback && canQrFallback);
 
   const shouldRunGps = Boolean(
     user &&
@@ -648,7 +707,7 @@ export default function RegisterClient({
     }
     if (gpsAutoStartedRef.current) return;
     gpsAutoStartedRef.current = true;
-    triggerGeoCheck();
+    void triggerGeoCheck();
   }, [shouldRunGps, triggerGeoCheck]);
 
   const handleLogin = async (provider: 'microsoft' | 'google', opts?: SignInOptions) => {
@@ -675,8 +734,15 @@ export default function RegisterClient({
     if (!activity || !auth?.currentUser) return;
     setActionError('');
 
-    if (needsGps && (!userPos || !inRadius)) {
+    if (!gpsSatisfied) {
       setActionError('กรุณาอยู่ในรัศมีพื้นที่กิจกรรมและตรวจพิกัดให้ผ่านก่อนกดยืนยัน');
+      return;
+    }
+    const viaFallback = needsGps && useQrFallback && canQrFallback && !inRadius;
+    // รหัสรอบตรวจตำแหน่งใช้ได้ 5 นาที — ค้างไว้นานเกิน → ตรวจตำแหน่งใหม่ก่อน
+    if (needsGps && !viaFallback && (!geoFixRef.current || Date.now() - geoFixRef.current.at > 4 * 60_000)) {
+      setActionError('ตำแหน่งที่ตรวจไว้เก่าเกินไป ระบบกำลังตรวจใหม่ — เมื่อผ่านแล้วกดยืนยันอีกครั้ง');
+      void triggerGeoCheck();
       return;
     }
 
@@ -692,9 +758,19 @@ export default function RegisterClient({
         body: JSON.stringify({
           activityCode: activity.activityCode,
           activityDocId: activity.id,
-          location: userPos
+          location: userPos && !viaFallback
             ? { latitude: userPos.lat, longitude: userPos.lng, accuracy: userPos.accuracy }
             : null,
+          geo:
+            needsGps && !viaFallback && geoFixRef.current
+              ? {
+                  challenge: geoFixRef.current.challenge,
+                  samples: geoFixRef.current.samples,
+                  clientNow: Date.now(),
+                  tz: Intl.DateTimeFormat().resolvedOptions().timeZone,
+                }
+              : null,
+          device: { id: getDeviceId(), fp: await deviceFingerprint() },
           userCode: userCodeInput.trim(),
           dt: dtToken || undefined,
           claim: qrClaim || undefined,
@@ -786,22 +862,38 @@ export default function RegisterClient({
     );
   }
 
-  if (qrExpireMeta) {
+  // QR หมดอายุ/ไม่มี → ให้สแกน QR หน้างาน เฉพาะช่วงที่กิจกรรมเปิดรับอยู่
+  // (ยังไม่เปิด / ปิดรับ / จบแล้ว / เต็ม → แสดงรายละเอียดกิจกรรมตามปกติพร้อมแจ้งสถานะ และยังทำแบบประเมินได้)
+  if (qrExpireMeta && statusInfo?.status === 'active') {
+    const point = qrExpireMeta.onsiteRegistrationPoint || qrExpireMeta.location || '';
     return (
-      <FullPageError
-        variant="expired"
-        code="DYNAMIC_QR_EXPIRED"
-        title={dynamicQrExpiredTitle(qrExpireMeta)}
-        message={dynamicQrExpiredMessage(qrExpireMeta)}
-        actions={[{ label: 'กลับหน้าหลัก', href: '/' }]}
-      />
+      <>
+        <FullPageError
+          variant="expired"
+          code="DYNAMIC_QR_EXPIRED"
+          title={dynamicQrExpiredTitle(qrExpireMeta)}
+          message={dynamicQrExpiredMessage(qrExpireMeta)}
+          actions={[
+            { label: 'สแกน QR หน้างาน', onClick: () => setVenueScanOpen(true), kind: 'primary' },
+            { label: 'กลับหน้าหลัก', href: '/', kind: 'ghost' },
+          ]}
+          footerText="กด “สแกน QR หน้างาน” แล้วเล็งกล้องไปที่ QR บนจอจุดลงทะเบียน — ลงทะเบียนต่อได้ทันทีโดยไม่ต้องออกจากหน้านี้"
+        />
+        <QrScanDialog
+          open={venueScanOpen}
+          onOpenChange={setVenueScanOpen}
+          title="สแกน QR หน้างาน"
+          description={`เล็งกล้องไปที่ QR บนจอที่จุดลงทะเบียน${point ? `: ${point}` : ''}`}
+          onScan={onVenueScan}
+        />
+      </>
     );
   }
 
   /* ============================= Computed UX Helpers ============================= */
   const isAccessBlocked = Boolean(user && !hasRegistered && eligibility && !eligibility.eligible);
   const stepAuthDone = Boolean(user && !needsProfileSetup && !isUniversityOnlyBlocked && !isAccessBlocked);
-  const stepGpsDone = stepAuthDone && (!needsGps || inRadius);
+  const stepGpsDone = stepAuthDone && gpsSatisfied;
   const stepDone = isCurrentSessionAlreadyCheckedIn;
 
   const seatsLeft =
@@ -1136,7 +1228,12 @@ export default function RegisterClient({
                   className="rounded-xl"
                 >
                   <AlertTitle>{statusLabel}</AlertTitle>
-                  <AlertDescription>{statusInfo?.message}</AlertDescription>
+                  <AlertDescription>
+                    {statusInfo?.message}
+                    {activity.dynamicQREnabled && (statusInfo?.status === 'upcoming' || statusInfo?.status === 'inactive')
+                      ? ' — เมื่อถึงเวลาเปิด ให้สแกน QR จากจอที่จุดลงทะเบียนหน้างาน'
+                      : ''}
+                  </AlertDescription>
                 </Alert>
                 {canDoSurvey && activity.surveyConfig && (
                   <SurveyForm
@@ -1210,7 +1307,11 @@ export default function RegisterClient({
                         <div>
                           <p className="text-sm font-bold">
                             {geoLoading
-                              ? 'กำลังตรวจสอบพิกัด GPS...'
+                              ? geoProgress?.source === 'network'
+                                ? 'GPS ไม่ตอบ — กำลังใช้ตำแหน่งจากเครือข่ายแทน...'
+                                : geoProgress?.bestAcc != null
+                                  ? `กำลังเก็บพิกัด... ความแม่นยำ ±${geoProgress.bestAcc} ม. (${geoProgress.samples} ค่า)`
+                                  : 'กำลังค้นหาสัญญาณ GPS...'
                               : geoError
                                 ? 'ยังไม่ได้รับพิกัด GPS'
                                 : inRadius
@@ -1221,7 +1322,7 @@ export default function RegisterClient({
                             {geoError
                               ? geoError
                               : typeof distanceM === 'number'
-                                ? `ห่างจากจุดเช็กอินประมาณ ${distanceM} ม. (รัศมี ${actRadius} ม.)`
+                                ? `ห่างจากจุดเช็กอินประมาณ ${distanceM} ม. (รัศมี ${actRadius} ม.${userPos?.accuracy ? ` · แม่นยำ ±${Math.round(userPos.accuracy)} ม.` : ''})`
                                 : `ต้องอยู่ในรัศมี ${actRadius} เมตร`}
                           </p>
                         </div>
@@ -1232,7 +1333,7 @@ export default function RegisterClient({
                           size="sm"
                           variant="outline"
                           disabled={geoLoading}
-                          onClick={triggerGeoCheck}
+                          onClick={() => void triggerGeoCheck()}
                           className="h-8 rounded-lg px-2.5 text-xs font-bold"
                         >
                           <RefreshCw className={cn('h-3.5 w-3.5', geoLoading && 'animate-spin')} />
@@ -1251,6 +1352,21 @@ export default function RegisterClient({
                       </div>
                     </div>
 
+                    {canQrFallback && (
+                      <label className="mt-3 flex cursor-pointer items-start gap-2.5 rounded-lg border border-sky-500/30 bg-sky-500/5 p-2.5 text-xs">
+                        <input
+                          type="checkbox"
+                          className="mt-0.5 h-4 w-4 accent-sky-600"
+                          checked={useQrFallback}
+                          onChange={(e) => setUseQrFallback(e.target.checked)}
+                        />
+                        <span>
+                          <b className="block text-sm">ใช้ QR หน้างานยืนยันแทน GPS</b>
+                          คุณสแกน QR ที่จุดลงทะเบียนมาแล้ว — ระบบจะใช้ QR นั้นยืนยันว่าอยู่ที่งาน (บันทึกไว้ให้เจ้าหน้าที่ตรวจสอบ)
+                        </span>
+                      </label>
+                    )}
+
                     {showMap && (
                       <div className="mt-3">
                         <GeofenceMap
@@ -1258,7 +1374,7 @@ export default function RegisterClient({
                           radius={actRadius}
                           userPos={userPos}
                           inRadius={inRadius}
-                          onUseCurrentLocation={triggerGeoCheck}
+                          onUseCurrentLocation={() => void triggerGeoCheck()}
                           title={activity.activityName}
                           height={280}
                         />
@@ -1271,7 +1387,7 @@ export default function RegisterClient({
                 <Button
                   type="button"
                   size="lg"
-                  disabled={submitting || (needsGps && (!inRadius || geoLoading))}
+                  disabled={submitting || (needsGps && (!gpsSatisfied || geoLoading))}
                   onClick={handleSubmitRegistration}
                   className="h-13 w-full rounded-xl bg-[#0071e3] text-base font-extrabold text-white shadow-[0_6px_20px_rgba(0,113,227,0.32)] transition-all hover:bg-[#0063c7] disabled:opacity-50"
                 >

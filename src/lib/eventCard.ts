@@ -16,6 +16,7 @@ import { parseContactsFromAnswer } from '@/lib/contactLinks';
 import type { SignupApplication, SignupForm } from '@/lib/signup';
 import { buddyRoleLabel, pairLabels } from '@/lib/signupBuddy';
 import { resolveEventPairKind } from '@/lib/eventMatch';
+import { resolveUserPhotoMap, type AvatarLookupTarget } from '@/lib/userAvatarServer';
 
 const sign = (appId: number) => createHmac('sha256', getDynamicQrSecret()).update(`event-card:${appId}`).digest('base64url').slice(0, 22);
 
@@ -146,4 +147,50 @@ export async function buildCardHolder(
     serial: `${form.slug.slice(0, 6).toUpperCase()}-${String(app.id).padStart(5, '0')}`,
     csIndex,
   };
+}
+
+type PhotoTarget = Omit<AvatarLookupTarget, 'key'>;
+
+/** รูปโปรไฟล์ต้นทางของผู้ถือบัตร (URL https / data:) — null เมื่อไม่มีรูป */
+export async function resolveCardPhotoSource(target: PhotoTarget): Promise<string | null> {
+  const map = await resolveUserPhotoMap([{ key: 'holder', ...target }]).catch(() => new Map<string, string | null>());
+  return map.get('holder') ?? null;
+}
+
+const shortHash = (s: string) => createHmac('sha256', 'card-photo').update(s).digest('base64url').slice(0, 10);
+
+/**
+ * URL รูปบนบัตร — ผ่าน /api/card-photo/<token> (โดเมนเดียวกัน จึงวาดลง canvas / Three.js ได้โดยไม่ติด CORS)
+ * ?v= เปลี่ยนตามรูปต้นทาง → เปลี่ยนรูปโปรไฟล์แล้วบัตรได้รูปใหม่ทันที
+ */
+export async function resolveCardPhotoUrl(design: CardDesign, appId: number, target: PhotoTarget): Promise<string | null> {
+  if (!design.showPhoto) return null;
+  const src = await resolveCardPhotoSource(target);
+  return src ? `/api/card-photo/${makeCardToken(appId)}?v=${shortHash(src)}` : null;
+}
+
+const PHOTO_HOSTS = [/^firebasestorage\.googleapis\.com$/, /^storage\.googleapis\.com$/, /^lh\d\.googleusercontent\.com$/];
+const PHOTO_TYPES = /^image\/(jpeg|png|webp|gif)$/;
+const MAX_PHOTO_BYTES = 1_500_000;
+
+/** ดึงไบต์รูปจากต้นทางที่อนุญาตเท่านั้น (กัน SSRF) — ไม่รับ SVG/HTML */
+export async function fetchCardPhotoBytes(src: string): Promise<{ bytes: Uint8Array; type: string } | null> {
+  const data = /^data:(image\/(?:jpeg|png|webp|gif));base64,([A-Za-z0-9+/=]+)$/.exec(src);
+  if (data) {
+    const bytes = Buffer.from(data[2], 'base64');
+    return bytes.length && bytes.length <= MAX_PHOTO_BYTES ? { bytes: new Uint8Array(bytes), type: data[1] } : null;
+  }
+  let url: URL;
+  try {
+    url = new URL(src);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== 'https:' || !PHOTO_HOSTS.some((re) => re.test(url.hostname))) return null;
+  const res = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(5000) }).catch(() => null);
+  if (!res?.ok) return null;
+  const type = (res.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+  if (!PHOTO_TYPES.test(type)) return null;
+  const buf = new Uint8Array(await res.arrayBuffer());
+  return buf.length && buf.length <= MAX_PHOTO_BYTES ? { bytes: buf, type } : null;
 }

@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Atom, BadgeCheck, FlaskConical, Heart, IdCard, Palette, Save, ScanLine, Star, Type } from 'lucide-react';
+import { Atom, BadgeCheck, FlaskConical, Heart, IdCard, Palette, Save, ScanLine, Sparkles, Star, Type } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { enqueueSnackbar } from '@/lib/toast';
 import { Button } from '@/components/ui/button';
@@ -16,6 +16,7 @@ import {
   formatCardName,
   guessNicknameQuestionId,
   type CardDesign,
+  type CardFinish,
   type CardHolder,
   type CardTheme,
   type NameStyle,
@@ -212,6 +213,42 @@ export default function EventCardDesigner({ eventKey, form }: { eventKey: string
           </div>
         </Group>
 
+        <Group
+          icon={<Sparkles className="h-5 w-5" />}
+          title="ความสมจริงของบัตร"
+          description="บัตรพลาสติกแบบ 3 มิติ ผิวเคลือบ สายคล้อง และรูปผู้ถือบัตร — ดูผลได้ทันทีในตัวอย่างด้านขวา"
+        >
+          <ToggleRow
+            title="รูปโปรไฟล์ผู้ถือบัตร"
+            description="ใช้รูปจากบัญชีที่เข้าสู่ระบบ (Google / รูปที่อัปโหลดในโปรไฟล์) — ไม่มีรูปจะแสดงอักษรตัวแรกของชื่อแทน"
+            checked={design.showPhoto}
+            onChange={(v) => set('showPhoto', v)}
+          />
+          <ToggleRow
+            title="แสดงแบบ 3 มิติ"
+            description="บัตร PVC มีความหนา หมุน/พลิกดูด้านหลังได้ — เครื่องที่ไม่รองรับจะเห็นแบบเรียบอัตโนมัติ และผู้ใช้สลับเป็นแบบเรียบเพื่อสแกนได้"
+            checked={design.view3d}
+            onChange={(v) => set('view3d', v)}
+          />
+          <ToggleRow
+            title="สายคล้องคอ"
+            description="ห่วงโลหะร้อยช่องบัตร + สายผ้าสีตามธีม (มุมมอง 3 มิติ)"
+            checked={design.lanyard}
+            onChange={(v) => set('lanyard', v)}
+          />
+          <Field label="ผิวเคลือบบัตร" hint="โฮโลแกรม = ตราและแถบบนหัวบัตรสะท้อนแสงรุ้งเมื่อเอียงบัตร" className="mt-3">
+            <Segmented<CardFinish>
+              value={design.finish}
+              onChange={(v) => set('finish', v)}
+              options={[
+                { value: 'holo', label: 'โฮโลแกรม' },
+                { value: 'gloss', label: 'มันเงา' },
+                { value: 'matte', label: 'ด้าน' },
+              ]}
+            />
+          </Field>
+        </Group>
+
         <Group icon={<Type className="h-5 w-5" />} title="ข้อความบนบัตร">
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="ชื่องาน (ตัวใหญ่)">
@@ -294,7 +331,9 @@ export default function EventCardDesigner({ eventKey, form }: { eventKey: string
       </div>
 
       <div className="space-y-3 lg:sticky lg:top-20">
-        <p className="text-center text-xs font-semibold text-muted-foreground">ตัวอย่างสด — ลองเลื่อนเมาส์บนบัตร</p>
+        <p className="text-center text-xs font-semibold text-muted-foreground">
+          {design.view3d ? 'ตัวอย่างสด — ลากเพื่อหมุน แตะเพื่อพลิกดูด้านหลัง' : 'ตัวอย่างสด — ลองเลื่อนเมาส์บนบัตร'}
+        </p>
         <EventCard design={design} holder={sample} />
         <Button onClick={() => void save()} disabled={saving || !dirty} className="motion-trigger shine w-full">
           <Save className="mi mi-pop h-4 w-4" />

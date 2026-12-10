@@ -30,7 +30,18 @@ export type CardDesign = {
   contactQuestionIds: string[];
   footerNote: string;
   requireApproved: boolean;
+  /** แสดงรูปโปรไฟล์ของผู้ถือบัตร (ไม่มีรูป → ใช้อักษรย่อชื่อแทน) */
+  showPhoto: boolean;
+  /** แสดงบัตรแบบ 3 มิติ (Three.js) — ปิด = แสดงภาพบัตรแบบเรียบ */
+  view3d: boolean;
+  /** ผิวเคลือบบัตร: gloss = มันเงา / matte = ด้าน / holo = มันเงา + แถบโฮโลแกรม */
+  finish: CardFinish;
+  /** แสดงสายคล้องคอและตัวหนีบโลหะในมุมมอง 3 มิติ */
+  lanyard: boolean;
 };
+
+export type CardFinish = 'gloss' | 'matte' | 'holo';
+export const CARD_FINISHES: CardFinish[] = ['gloss', 'matte', 'holo'];
 
 export type NameStyle = 'full' | 'noTitle' | 'first' | 'none';
 export const NAME_STYLES: NameStyle[] = ['full', 'noTitle', 'first', 'none'];
@@ -52,6 +63,10 @@ export const DEFAULT_CARD_DESIGN: CardDesign = {
   contactQuestionIds: [],
   footerNote: 'แสดงบัตรนี้ที่จุดลงทะเบียนหน้างาน',
   requireApproved: false,
+  showPhoto: true,
+  view3d: true,
+  finish: 'holo',
+  lanyard: true,
 };
 
 const str = (v: unknown, max: number, fallback = '') => (typeof v === 'string' ? v.slice(0, max) : fallback);
@@ -79,6 +94,11 @@ export function normalizeCardDesign(raw: unknown): CardDesign {
       : [],
     footerNote: str(d.footerNote, 80, DEFAULT_CARD_DESIGN.footerNote),
     requireApproved: d.requireApproved === true,
+    // ดีไซน์ที่บันทึกก่อนมีตัวเลือกเหล่านี้ → ใช้ค่าเริ่มต้น (เปิด)
+    showPhoto: d.showPhoto !== false,
+    view3d: d.view3d !== false,
+    finish: CARD_FINISHES.includes(d.finish as CardFinish) ? (d.finish as CardFinish) : DEFAULT_CARD_DESIGN.finish,
+    lanyard: d.lanyard !== false,
   };
 }
 
@@ -103,6 +123,8 @@ export type CardHolder = {
   serial: string;
   /** ลำดับป้ายชื่อน้องในลิสต์ของพี่ (แสดงเป็น CS<เลข> มุมขวาบนบัตร เฉพาะน้องที่จับคู่เผยแพร่แล้ว) */
   csIndex?: number | null;
+  /** รูปโปรไฟล์ผ่าน /api/card-photo/<token> (โดเมนเดียวกัน วาดลง canvas ได้) — null = ไม่มีรูป */
+  photoUrl?: string | null;
 };
 
 export const ROLE_LABEL: Record<CardHolder['role'], string> = {

@@ -60,3 +60,19 @@ test('normalizeCardDesign sanitizes nameStyle and deduplicates/caps contactQuest
   assert.equal(fallback.nameStyle, 'full');
   assert.deepEqual(fallback.contactQuestionIds, []);
 });
+
+test('normalizeCardDesign defaults the realistic-card options for older saved designs', () => {
+  const legacy = normalizeCardDesign({ theme: 'midnight', title: 'SCI WELCOME DAY' });
+  assert.equal(legacy.showPhoto, true);
+  assert.equal(legacy.view3d, true);
+  assert.equal(legacy.finish, 'holo');
+  assert.equal(legacy.lanyard, true);
+
+  const custom = normalizeCardDesign({ showPhoto: false, view3d: false, finish: 'matte', lanyard: false });
+  assert.equal(custom.showPhoto, false);
+  assert.equal(custom.view3d, false);
+  assert.equal(custom.finish, 'matte');
+  assert.equal(custom.lanyard, false);
+
+  assert.equal(normalizeCardDesign({ finish: 'chrome' }).finish, 'holo');
+});

@@ -18,7 +18,7 @@ import {
 import { buildDemoMatch } from '@/lib/signupBuddy';
 import { getMyMatch } from '@/lib/eventMatch';
 import { resolveUserPhotoMap, sanitizeAccountPhotoUrl } from '@/lib/userAvatarServer';
-import { buildCardHolder, getCardDesign } from '@/lib/eventCard';
+import { buildCardHolder, getCardDesign, resolveCardPhotoUrl } from '@/lib/eventCard';
 import { getLinkedActivitySummaryForUser } from '@/lib/eventActivityLink';
 import { publishEventForms, publishRealtime, RealtimeChannel } from '@/lib/realtime';
 import { triggerEventSheetAutoSync } from '@/lib/googleSheetsSync';
@@ -118,8 +118,14 @@ export async function GET(req: NextRequest, { params }: Ctx) {
       const match = canUseDemoMatch
         ? buildDemoMatch(form.role as 'junior' | 'senior', form.pairKind, demoPhotoUrl)
         : realMatch;
-      const card =
-        active && cardCfg?.enabled ? await buildCardHolder(form, active, cardCfg.design, req.nextUrl.origin) : null;
+      const [card, cardPhotoUrl] =
+        active && cardCfg?.enabled
+          ? await Promise.all([
+              buildCardHolder(form, active, cardCfg.design, req.nextUrl.origin),
+              resolveCardPhotoUrl(cardCfg.design, active.id, { firebaseUid: uid, studentId: effectiveSid, email }),
+            ])
+          : [null, null];
+      if (card) card.photoUrl = cardPhotoUrl;
 
       const clueEligible = canStudentSubmitClues(form.clueWindow, effectiveSid);
       const clueStatus = computeClueWindowStatus(form.clueWindow, form.clueQuestionIds, Date.now(), effectiveSid);

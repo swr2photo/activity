@@ -83,7 +83,65 @@ function Paragraphs({ text }: { text: string }) {
   );
 }
 
-/* ───────────────────────── 1) แถบวันเวลา (กราฟิกตามธีม) ───────────────────────── */
+/* ───────────────────────── 1) แถบวันเวลา (โทนอ่อน + หน้าปัดนาฬิกาแสดงช่วงเวลางาน) ───────────────────────── */
+
+/** "17:30" → นาทีบนหน้าปัด 12 ชม. */
+const dialMin = (hhmm: string) => {
+  const [h, m] = hhmm.split(':').map(Number);
+  return ((h % 12) * 60 + m) % 720;
+};
+const polar = (r: number, min: number) => {
+  const a = (min / 720) * Math.PI * 2 - Math.PI / 2;
+  return { x: 100 + r * Math.cos(a), y: 100 + r * Math.sin(a) };
+};
+
+/** หน้าปัดนาฬิกา: เข็มชี้เวลาเริ่ม + ส่วนโค้งแสดงช่วงเวลาของงาน (เฉพาะงานไม่เกิน 12 ชม.) */
+function ClockArt({ start, end, className }: { start: Date; end: Date | null; className?: string }) {
+  const sMin = dialMin(time(start));
+  const durMin = end ? Math.round((end.getTime() - start.getTime()) / 60_000) : 0;
+  const showArc = durMin > 0 && durMin < 720;
+  const a0 = polar(84, sMin);
+  const a1 = polar(84, sMin + durMin);
+  const hourHand = polar(46, sMin);
+  const minuteHand = polar(66, (sMin % 60) * 12);
+  return (
+    <svg aria-hidden viewBox="0 0 200 200" className={className}>
+      <circle cx="100" cy="100" r="96" fill="var(--page-card-solid)" fillOpacity="0.55" />
+      <circle cx="100" cy="100" r="96" fill="none" stroke="var(--acc-a, #0a6bcf)" strokeOpacity="0.18" strokeWidth="2" />
+      {Array.from({ length: 60 }, (_, i) => {
+        const major = i % 5 === 0;
+        const p0 = polar(major ? 74 : 79, i * 12);
+        const p1 = polar(88, i * 12);
+        return (
+          <line
+            key={i}
+            x1={p0.x}
+            y1={p0.y}
+            x2={p1.x}
+            y2={p1.y}
+            stroke="var(--acc-a, #0a6bcf)"
+            strokeOpacity={major ? 0.35 : 0.14}
+            strokeWidth={major ? 2.4 : 1.2}
+            strokeLinecap="round"
+          />
+        );
+      })}
+      {showArc && (
+        <path
+          d={`M${a0.x} ${a0.y} A84 84 0 ${durMin > 360 ? 1 : 0} 1 ${a1.x} ${a1.y}`}
+          fill="none"
+          stroke="var(--acc-a, #0a6bcf)"
+          strokeOpacity="0.42"
+          strokeWidth="9"
+          strokeLinecap="round"
+        />
+      )}
+      <line x1="100" y1="100" x2={hourHand.x} y2={hourHand.y} stroke="var(--page-text)" strokeOpacity="0.55" strokeWidth="5" strokeLinecap="round" />
+      <line x1="100" y1="100" x2={minuteHand.x} y2={minuteHand.y} stroke="var(--page-text)" strokeOpacity="0.4" strokeWidth="3" strokeLinecap="round" />
+      <circle cx="100" cy="100" r="5.5" fill="var(--acc-a, #0a6bcf)" />
+    </svg>
+  );
+}
 
 function WhenHero({ data, now }: { data: EventDetailsData; now: number | null }) {
   const s = new Date(data.eventStartsAt!);
@@ -94,34 +152,28 @@ function WhenHero({ data, now }: { data: EventDetailsData; now: number | null })
   const cal = googleCalendarUrl(data);
 
   return (
-    <div className="signup-accent-bg relative isolate overflow-hidden rounded-2xl p-4 text-white shadow-[0_10px_30px_-12px_color-mix(in_oklab,var(--acc-a,#0a6bcf)_60%,transparent)] sm:p-5">
-      {/* ลวดลายพื้นหลัง: วงโคจร + จุดดาว */}
-      <svg aria-hidden viewBox="0 0 400 160" preserveAspectRatio="xMaxYMid slice" className="pointer-events-none absolute inset-0 -z-10 h-full w-full">
-        <defs>
-          <radialGradient id="eh-glow" cx="85%" cy="20%" r="65%">
-            <stop offset="0%" stopColor="#fff" stopOpacity="0.3" />
-            <stop offset="100%" stopColor="#fff" stopOpacity="0" />
-          </radialGradient>
-        </defs>
-        <rect width="400" height="160" fill="url(#eh-glow)" />
-        <g fill="none" stroke="#fff" strokeOpacity="0.18" strokeWidth="1.2">
-          <ellipse cx="340" cy="70" rx="110" ry="34" transform="rotate(-16 340 70)" />
-          <ellipse cx="340" cy="70" rx="110" ry="34" transform="rotate(44 340 70)" />
-          <circle cx="30" cy="150" r="70" strokeOpacity="0.12" />
-        </g>
-        <g fill="#fff">
-          <circle cx="340" cy="70" r="7" fillOpacity="0.7" />
-          <circle cx="250" cy="40" r="2.5" fillOpacity="0.6" />
-          <circle cx="388" cy="128" r="3" fillOpacity="0.5" />
-        </g>
-      </svg>
+    <div
+      className="relative isolate overflow-hidden rounded-2xl border p-4 sm:p-5"
+      style={{ borderColor: tint(20), background: `linear-gradient(120deg, ${tint(11)}, ${tint(4)} 55%, transparent)` }}
+    >
+      {/* หน้าปัดนาฬิกาแสดงเวลางาน (กราฟิกประกอบด้านขวา) */}
+      <ClockArt
+        start={s}
+        end={multiDay ? null : e}
+        className="pointer-events-none absolute -right-8 top-1/2 -z-10 h-44 w-44 -translate-y-1/2 opacity-90 sm:-right-4 sm:h-52 sm:w-52"
+      />
 
-      <div className="flex items-center gap-4">
-        {/* ปฏิทินกราฟิก */}
-        <div className="w-[76px] shrink-0 overflow-hidden rounded-2xl bg-white text-center text-slate-900 shadow-lg ring-1 ring-black/5 sm:w-[84px]">
-          <div className="signup-accent-bg py-1 text-[11px] font-bold uppercase tracking-wide text-white">{p.month}</div>
-          <div className="pb-0.5 pt-1 text-[2rem] font-extrabold leading-none tabular-nums sm:text-[2.25rem]">{p.day}</div>
-          <div className="pb-1.5 text-[11px] font-semibold text-slate-500">{p.weekday}</div>
+      <div className="flex items-center gap-4 pr-16 sm:pr-40">
+        {/* ปฏิทินฉีก */}
+        <div
+          className="w-[72px] shrink-0 overflow-hidden rounded-2xl border bg-[var(--page-card-solid)] text-center shadow-sm sm:w-[80px]"
+          style={{ borderColor: tint(22) }}
+        >
+          <div className="signup-accent-text py-1 text-[11px] font-bold tracking-wide" style={{ background: tint(13) }}>
+            {p.month}
+          </div>
+          <div className="pt-1 text-[1.9rem] font-extrabold leading-none tabular-nums text-[var(--page-text)] sm:text-[2.15rem]">{p.day}</div>
+          <div className="pb-1.5 pt-0.5 text-[11px] font-semibold text-[var(--page-text-secondary)]">{p.weekday}</div>
         </div>
 
         <div className="min-w-0 flex-1">
@@ -129,32 +181,43 @@ function WhenHero({ data, now }: { data: EventDetailsData; now: number | null })
             <span
               className={cn(
                 'mb-1.5 inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-bold',
-                phase.phase === 'past' ? 'bg-black/20 text-white/85' : 'bg-white/20 text-white'
+                phase.phase === 'live'
+                  ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+                  : phase.phase === 'past'
+                    ? 'bg-muted text-muted-foreground'
+                    : 'signup-accent-text'
               )}
+              style={phase.phase === 'live' || phase.phase === 'past' ? undefined : { background: tint(12) }}
             >
               {phase.phase === 'live' && (
                 <span className="relative flex h-2 w-2">
-                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-white opacity-75" />
-                  <span className="relative inline-flex h-2 w-2 rounded-full bg-white" />
+                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-500 opacity-70" />
+                  <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-500" />
                 </span>
               )}
               {phase.label}
             </span>
           )}
-          <p className="truncate text-sm font-semibold text-white/90">{fullDate(s)}</p>
-          {multiDay && e && <p className="truncate text-xs text-white/75">ถึง {fullDate(e)}</p>}
-          <p className="mt-0.5 flex items-center gap-1.5 text-xl font-extrabold tabular-nums sm:text-2xl">
-            <Clock className="h-5 w-5 shrink-0 opacity-80" />
+          <p className="truncate text-sm font-semibold text-[var(--page-text-secondary)]">{fullDate(s)}</p>
+          {multiDay && e && <p className="truncate text-xs text-[var(--page-text-secondary)]">ถึง {fullDate(e)}</p>}
+          <p className="mt-0.5 flex items-center gap-1.5 text-xl font-extrabold tabular-nums text-[var(--page-text)] sm:text-2xl">
+            <Clock className="signup-accent-text h-5 w-5 shrink-0" />
             {time(s)}
-            {e ? `–${time(e)}` : ''} น.
+            {e && !multiDay ? `–${time(e)}` : ''} น.
           </p>
         </div>
       </div>
 
       {cal && (
         <div className="mt-3.5 flex flex-wrap gap-2">
-          <a href={cal} target="_blank" rel="noopener noreferrer" className={cn(pill, 'bg-white text-slate-900 hover:bg-white/90')}>
-            <CalendarPlus className="mi mi-pop h-4 w-4" />
+          <a
+            href={cal}
+            target="_blank"
+            rel="noopener noreferrer"
+            className={cn(pill, 'border bg-[var(--page-card-solid)] text-[var(--page-text)] shadow-sm hover:bg-[var(--page-bg)]')}
+            style={{ borderColor: tint(22) }}
+          >
+            <CalendarPlus className="signup-accent-text mi mi-pop h-4 w-4" />
             เพิ่มลงปฏิทิน
           </a>
         </div>
@@ -191,14 +254,19 @@ function PlaceCard({ location, mapUrl }: { location: string | null; mapUrl: stri
           </div>
         )}
         <div className="flex flex-wrap items-center gap-3 p-3.5 sm:p-4">
-          <span className="signup-accent-bg flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-white shadow-md">
+          <span className="signup-accent-text flex h-10 w-10 shrink-0 items-center justify-center rounded-xl" style={{ background: tint(12) }}>
             <MapPin className="h-5 w-5" />
           </span>
           <p className="min-w-0 flex-1 break-words text-sm font-semibold leading-snug text-[var(--page-text)]">
             {location || 'ดูตำแหน่งบนแผนที่'}
           </p>
           {link && (
-            <a href={link} target="_blank" rel="noopener noreferrer" className={cn(pill, 'signup-accent-bg text-white shadow-sm hover:brightness-110')}>
+            <a
+              href={link}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={cn(pill, 'bg-[var(--acc-a,#0a6bcf)] text-white shadow-sm hover:brightness-110')}
+            >
               <Navigation className="mi mi-nudge h-4 w-4" />
               นำทาง
             </a>
@@ -303,11 +371,11 @@ function ScheduleTimeline({ items, startsAt, endsAt, now }: { items: ScheduleIte
                   aria-hidden
                   className={cn(
                     'relative mt-1 flex h-3.5 w-3.5 items-center justify-center rounded-full ring-4 ring-[var(--page-card-solid)]',
-                    isActive || isDone ? 'signup-accent-bg' : 'border-2 bg-[var(--page-card-solid)]'
+                    isActive || isDone ? 'bg-[var(--acc-a,#0a6bcf)]' : 'border-2 bg-[var(--page-card-solid)]'
                   )}
                   style={isActive || isDone ? undefined : { borderColor: tint(60) }}
                 >
-                  {isActive && <span className="signup-accent-bg absolute inline-flex h-full w-full animate-ping rounded-full opacity-60" />}
+                  {isActive && <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[var(--acc-a,#0a6bcf)] opacity-50" />}
                 </span>
               </div>
 
@@ -316,7 +384,7 @@ function ScheduleTimeline({ items, startsAt, endsAt, now }: { items: ScheduleIte
                 <p className="break-words text-sm font-bold leading-snug text-[var(--page-text)]">
                   {it.title}
                   {isActive && (
-                    <span className="signup-accent-bg ml-2 inline-flex translate-y-[-1px] items-center rounded-full px-2 py-0.5 align-middle text-[10px] font-bold text-white">
+                    <span className="ml-2 inline-flex translate-y-[-1px] items-center rounded-full bg-[var(--acc-a,#0a6bcf)] px-2 py-0.5 align-middle text-[10px] font-bold text-white">
                       ตอนนี้
                     </span>
                   )}
@@ -350,7 +418,7 @@ function PrepCards({ dress, bring }: { dress: string | null; bring: string | nul
             <ul className="space-y-1.5">
               {items.map((x, i) => (
                 <li key={i} className="flex items-start gap-2 text-sm font-semibold text-[var(--page-text)]">
-                  <span className="signup-accent-bg mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-white">
+                  <span className="signup-accent-text mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full" style={{ background: tint(16) }}>
                     <Check className="h-3 w-3" strokeWidth={3} />
                   </span>
                   <span className="min-w-0 break-words">{x}</span>

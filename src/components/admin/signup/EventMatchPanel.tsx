@@ -15,6 +15,7 @@ import CountUp from '@/components/graphics/CountUp';
 import { pairLabels, type PairKind } from '@/lib/signupBuddy';
 import type { CardContact } from '@/lib/eventCardDesign';
 import ContactLinksBar from '@/components/event/ContactLinksBar';
+import BuddyScanSettings from './BuddyScanSettings';
 import { api, downloadCsv, Field, firstYearCohort, fromLocalInput, Group, toLocalInput, ToggleRow, yearLabel } from './shared';
 
 type CohortBucket = { role: 'junior' | 'senior'; cohort: string; count: number };
@@ -717,6 +718,8 @@ export default function EventMatchPanel({ eventKey }: { eventKey: string }) {
           </div>
         </Group>
       )}
+
+      <BuddyScanSettings eventKey={eventKey} seniorLabel={labels.senior} juniorLabel={labels.junior} />
 
       {summary.pairs > 0 && (
         <Group icon={<Users className="h-5 w-5" />} title={`ผลจับคู่ (${groups.length} พี่)`}>

@@ -2,6 +2,7 @@
  * จับคู่สายรหัส + คำใบ้ (ฝั่งเซิร์ฟเวอร์) — อ่านผู้เข้าร่วมจาก Neon แล้วใช้อัลกอริทึมใน eventMatchCore
  */
 import 'server-only';
+import { getBuddyScanSettings } from '@/lib/buddyScanStore';
 import { randomBytes, randomInt } from 'crypto';
 import { getSql } from '@/lib/db';
 import { formatAnswerForDisplay, type SurveyQuestion } from '@/lib/surveyModel';
@@ -284,11 +285,13 @@ function cluesOf(seniorForm: SignupForm, answers: Record<string, any>, other: Re
 export async function getMyMatch(appId: number, role: string, eventKey: string | null) {
   if (!eventKey || (role !== 'junior' && role !== 'senior')) return null;
   const sql = getSql();
-  const pairKind = await resolveEventPairKind(eventKey);
+  const [pairKind, scanSettings] = await Promise.all([resolveEventPairKind(eventKey), getBuddyScanSettings(eventKey)]);
+  // ส่งเฉพาะค่าที่หน้าเว็บต้องใช้แสดงปุ่ม/คำอธิบาย
+  const scan = { enabled: scanSettings.enabled, revealOnScan: scanSettings.revealOnScan, checkInOnScan: scanSettings.checkInOnScan };
 
   if (role === 'junior') {
     const [m] = await sql`
-      select m.published, m.reveal_name_at, s.id as senior_app_id, s.firebase_uid, s.email,
+      select m.published, m.reveal_name_at, m.found_at, s.id as senior_app_id, s.firebase_uid, s.email,
              s.title, s.first_name, s.last_name, s.student_id,
              s.answers, s.other_answers, s.form_id
       from event_matches m
@@ -296,7 +299,9 @@ export async function getMyMatch(appId: number, role: string, eventKey: string |
       where m.event_key = ${eventKey} and m.junior_app_id = ${appId}
     `;
     if (!m || !m.published) return { role, pairKind, published: false } as const;
-    const revealed = !m.reveal_name_at || Date.now() >= Date.parse(m.reveal_name_at);
+    const foundAt = m.found_at ? new Date(m.found_at).toISOString() : null;
+    // เฉลยเมื่อถึงเวลา หรือเมื่อน้องสแกนบัตรพี่ถูกแล้ว (ถ้างานตั้งให้เฉลยทันที)
+    const revealed = !m.reveal_name_at || Date.now() >= Date.parse(m.reveal_name_at) || Boolean(foundAt && scanSettings.revealOnScan);
     const [formRows, photoMap] = await Promise.all([
       sql`select * from signup_forms where id = ${m.form_id}`,
       revealed
@@ -321,6 +326,8 @@ export async function getMyMatch(appId: number, role: string, eventKey: string |
       pairKind,
       published: true,
       revealAt: m.reveal_name_at ? new Date(m.reveal_name_at).toISOString() : null,
+      foundAt,
+      scan,
       senior: {
         name: revealed ? fullName(m.title, m.first_name, m.last_name) : null,
         studentId: revealed ? m.student_id : null,
@@ -333,7 +340,7 @@ export async function getMyMatch(appId: number, role: string, eventKey: string |
   }
 
   const rows = (await sql`
-    select m.published, j.id as junior_app_id, j.firebase_uid, j.email,
+    select m.published, m.found_at, j.id as junior_app_id, j.firebase_uid, j.email,
            j.title, j.first_name, j.last_name, j.student_id,
            j.answers, j.other_answers, j.form_id
     from event_matches m join signup_applications j on j.id = m.junior_app_id
@@ -363,6 +370,7 @@ export async function getMyMatch(appId: number, role: string, eventKey: string |
     role,
     pairKind,
     published: true,
+    scan,
     juniors: rows.map((r) => {
       const jf = formsById.get(String(r.form_id || ''));
       const extras = jf
@@ -374,6 +382,7 @@ export async function getMyMatch(appId: number, role: string, eventKey: string |
         nickname: extras.nickname,
         photoUrl: photoMap.get(String(r.junior_app_id)) ?? null,
         contacts: extras.contacts,
+        foundAt: r.found_at ? new Date(r.found_at).toISOString() : null,
       };
     }),
   } as const;

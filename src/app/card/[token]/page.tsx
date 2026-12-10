@@ -3,7 +3,7 @@ import { headers } from 'next/headers';
 import Link from 'next/link';
 import { BadgeCheck, CircleAlert, Clock3, ShieldX } from 'lucide-react';
 import { getSql, isDbConfigured } from '@/lib/db';
-import { buildCardHolder, getCardDesign, verifyCardToken } from '@/lib/eventCard';
+import { buildCardHolder, getCardDesign, resolveCardPhotoUrl, verifyCardToken } from '@/lib/eventCard';
 import { DEFAULT_CARD_DESIGN } from '@/lib/eventCardDesign';
 import { mapApplication, mapForm } from '@/lib/signup';
 import { buddyRoleLabel } from '@/lib/signupBuddy';
@@ -53,7 +53,11 @@ async function resolve(token: string): Promise<Verdict> {
   const design = cfg?.design ?? DEFAULT_CARD_DESIGN;
   const h = await headers();
   const origin = `${h.get('x-forwarded-proto') ?? 'https'}://${h.get('x-forwarded-host') ?? h.get('host')}`;
-  const card = await buildCardHolder(form, app, design, origin);
+  const [card, photoUrl] = await Promise.all([
+    buildCardHolder(form, app, design, origin),
+    resolveCardPhotoUrl(design, app.id, { firebaseUid: appRow.firebase_uid, studentId: app.studentId, email: app.email }),
+  ]);
+  if (card) card.photoUrl = photoUrl;
 
   const base = {
     token,

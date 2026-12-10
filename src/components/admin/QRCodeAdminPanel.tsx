@@ -44,6 +44,8 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import ActivityAccessConfigurator from './ActivityAccessConfigurator';
+import { DEFAULT_GEO_GUARD, normalizeGeoGuard, type GeoGuardConfig } from '@/lib/geoGuardCore';
+import GeoGuardSettings from './GeoGuardSettings';
 import {
   DEFAULT_ACTIVITY_ACCESS_RULES,
   normalizeActivityAccessRules,
@@ -469,6 +471,8 @@ type CreateForm = {
   latitude?: number;
   longitude?: number;
   checkInRadius: number;
+  /** ระบบกันโกงตอนเช็กอิน (เก็บใน extra.geoGuard) */
+  geoGuard: GeoGuardConfig;
   startDateTime: Dayjs | null;
   endDateTime: Dayjs | null;
   isActive: boolean;
@@ -534,6 +538,7 @@ const defaultForm: CreateForm = {
   latitude: undefined,
   longitude: undefined,
   checkInRadius: 100,
+  geoGuard: DEFAULT_GEO_GUARD,
   startDateTime: dayjs().startOf('minute'),
   endDateTime: dayjs().add(2, 'hour').startOf('minute'),
   isActive: false,
@@ -1234,6 +1239,8 @@ const QRCodeAdminPanel: React.FC<QRCodeAdminPanelProps> = ({ currentAdmin }) => 
     if (!saving) setOpenCreate(false);
   };
 
+  // ฉบับร่างเก่าที่บันทึกไว้ก่อนมีตัวเลือกนี้อาจไม่มี geoGuard → ใช้ค่าเริ่มต้น
+  const geoGuardForm = normalizeGeoGuard(form.geoGuard);
   const updateForm = <K extends keyof CreateForm>(key: K, value: CreateForm[K]) => {
     setForm((prev) => {
       const next = { ...prev, [key]: value };
@@ -1433,6 +1440,7 @@ const QRCodeAdminPanel: React.FC<QRCodeAdminPanelProps> = ({ currentAdmin }) => 
         latitude: lat,
         longitude: lng,
         checkInRadius: radius,
+        geoGuard: normalizeGeoGuard(form.geoGuard),
         startDateTime: createStart?.toDate(),
         endDateTime: createEnd?.toDate(),
         isActive: willPublish,
@@ -1542,6 +1550,7 @@ const QRCodeAdminPanel: React.FC<QRCodeAdminPanelProps> = ({ currentAdmin }) => 
         latitude: qr?.latitude,
         longitude: qr?.longitude,
         checkInRadius: a.checkInRadius ?? qr?.checkInRadius ?? 100,
+        geoGuard: normalizeGeoGuard((a as { geoGuard?: unknown }).geoGuard),
         startDateTime: a.startDateTime
           ? dayjs(a.startDateTime)
           : qr?.startDateTime
@@ -1864,6 +1873,7 @@ const QRCodeAdminPanel: React.FC<QRCodeAdminPanelProps> = ({ currentAdmin }) => 
           latitude: lat,
           longitude: lng,
           checkInRadius: radius,
+          geoGuard: normalizeGeoGuard(form.geoGuard),
           startDateTime: saveStart?.toDate()?.toISOString() ?? null,
           endDateTime: saveEnd?.toDate()?.toISOString() ?? null,
           isActive: willPublish,
@@ -3074,6 +3084,9 @@ const QRCodeAdminPanel: React.FC<QRCodeAdminPanelProps> = ({ currentAdmin }) => 
                 />
               </div>
 
+              {/* ระบบกันโกงตอนเช็กอิน */}
+              <GeoGuardSettings className="col-span-12" value={geoGuardForm} onChange={(v) => updateForm('geoGuard', v)} />
+
               {/* เวลา */}
               <div className="col-span-12 md:col-span-6 space-y-1">
                 <Label className="text-xs text-muted-foreground">วันที่และเวลาเริ่มต้น</Label>
@@ -3633,6 +3646,8 @@ const QRCodeAdminPanel: React.FC<QRCodeAdminPanelProps> = ({ currentAdmin }) => 
                         max={2000}
                       />
                     </div>
+                    {/* ระบบกันโกงตอนเช็กอิน (หน้าแก้ไขกิจกรรม) */}
+                    <GeoGuardSettings className="col-span-12" value={geoGuardForm} onChange={(v) => updateForm('geoGuard', v)} />
                   </div>
                 )}
 

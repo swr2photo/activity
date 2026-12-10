@@ -10,6 +10,16 @@ import {
   verifyDynamicQrClaim,
   verifyDynamicQrToken,
 } from '@/lib/dynamicQrToken';
+import { assessGeo, normalizeGeoGuard, sanitizeSamples, type GeoAssessment } from '@/lib/geoGuardCore';
+import {
+  cleanDeviceId,
+  cleanFingerprint,
+  isDeviceShared,
+  logSecurityEvent,
+  riskSummary,
+  saveCheckinRisk,
+  verifyGeoChallenge,
+} from '@/lib/geoGuard';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -18,6 +28,10 @@ type RegisterBody = {
   activityCode: string;
   activityDocId?: string;
   location?: { latitude: number; longitude: number; accuracy?: number } | null;
+  /** ตรวจตำแหน่งแบบหลายค่า + รหัสรอบตรวจ (ดู /api/register/geo-challenge) */
+  geo?: { challenge?: string; samples?: unknown; clientNow?: number; tz?: string } | null;
+  /** อุปกรณ์ (กันเครื่องเดียวเช็กอินแทนหลายบัญชี) */
+  device?: { id?: string; fp?: string } | null;
   userCode?: string;
   dt?: string;
   claim?: string;
@@ -33,17 +47,6 @@ type RegisterBody = {
     institutionName?: string;
   };
 };
-
-const toRad = (deg: number) => (deg * Math.PI) / 180;
-function haversineMeters(lat1: number, lon1: number, lat2: number, lon2: number): number {
-  const R = 6371000;
-  const dLat = toRad(lat2 - lat1);
-  const dLon = toRad(lon2 - lon1);
-  const a =
-    Math.sin(dLat / 2) ** 2 +
-    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
-  return 2 * R * Math.asin(Math.sqrt(a));
-}
 
 function toDateSafe(v: unknown): Date | null {
   if (!v) return null;
@@ -66,6 +69,10 @@ const ERROR_MESSAGES: Record<string, { status: number; message: string }> = {
   INVALID_DYNAMIC_QR: { status: 400, message: 'QR Code หมดอายุหรือไม่ถูกต้อง กรุณาสแกนใหม่ที่หน้างาน' },
   OUT_OF_RANGE: { status: 400, message: 'ตำแหน่งของคุณอยู่นอกรัศมีเช็กอินที่กำหนด' },
   LOCATION_REQUIRED: { status: 400, message: 'กรุณาเปิด GPS เพื่อยืนยันตำแหน่งก่อนลงทะเบียน' },
+  LOCATION_STALE: { status: 400, message: 'ข้อมูลตำแหน่งหมดอายุ — กรุณารีเฟรชหน้าแล้วกดตรวจตำแหน่งใหม่' },
+  ACCURACY_TOO_LOW: { status: 400, message: 'สัญญาณ GPS ยังไม่แม่นพอ — ออกไปที่โล่ง/ใกล้หน้าต่าง เปิด Wi-Fi แล้วตรวจตำแหน่งใหม่' },
+  LOCATION_SUSPICIOUS: { status: 403, message: 'ระบบตรวจพบตำแหน่งผิดปกติ (อาจมีการจำลองตำแหน่ง) — ปิดแอปจำลองตำแหน่ง/โหมดนักพัฒนา แล้วลองใหม่ หรือติดต่อเจ้าหน้าที่หน้างาน' },
+  DEVICE_SHARED: { status: 403, message: 'อุปกรณ์นี้ถูกใช้เช็กอินกิจกรรมนี้ด้วยบัญชีอื่นแล้ว — ผู้เข้าร่วมแต่ละคนต้องเช็กอินด้วยเครื่องของตัวเอง หากมีปัญหาโปรดติดต่อเจ้าหน้าที่'},
 };
 
 const PSU_FACULTY_BY_CODE: Record<string, string> = {
@@ -266,21 +273,56 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // ตรวจพิกัด Geofence ฝั่งเซิร์ฟเวอร์
+    // ── ตรวจพิกัด + กันโกง (หลายชั้น ดู geoGuardCore) ──
+    const geoCfg = normalizeGeoGuard((act.extra as Record<string, unknown> | null)?.geoGuard);
+    const deviceId = cleanDeviceId(body?.device?.id);
+    const deviceFp = cleanFingerprint(body?.device?.fp);
     const actLat = Number(act.latitude);
     const actLng = Number(act.longitude);
     const radius = Number(act.check_in_radius || 0);
     const loc = body?.location;
-    if (Number.isFinite(actLat) && Number.isFinite(actLng) && radius > 0) {
-      if (!loc || !Number.isFinite(loc.latitude) || !Number.isFinite(loc.longitude)) {
-        throw new Error('LOCATION_REQUIRED');
+    const hasGeofence = Number.isFinite(actLat) && Number.isFinite(actLng) && radius > 0;
+    const deviceShared = geoCfg.level !== 'off' ? await isDeviceShared(activityCode, authUser.uid, deviceId) : false;
+    let geoAssessment: GeoAssessment | null = null;
+    let geoFallback: string | null = null;
+    const securityLog = (code: string, detail: unknown) =>
+      after(() => logSecurityEvent({ activityCode, uid: authUser.uid, code, detail, ip: clientIp, userAgent }));
+
+    if (hasGeofence) {
+      const samples = sanitizeSamples(body?.geo?.samples);
+      const dynamicQrPassed = act.dynamic_qr_enabled === true; // ผ่านการตรวจ Dynamic QR ด้านบนแล้ว
+      if (!samples.length && geoCfg.qrFallback && dynamicQrPassed && !deviceShared) {
+        // ระบบสำรอง: GPS ใช้ไม่ได้ (เครื่องบางรุ่น/ในอาคาร) แต่สแกน QR เปลี่ยนรหัสที่หน้างานถูกต้อง
+        geoFallback = 'dynamic_qr';
+      } else {
+        // รองรับหน้าเว็บรุ่นเก่าที่ส่งพิกัดเดียว (จะติด LOCATION_STALE เมื่อเปิดระบบกันโกง → ให้รีเฟรชหน้า)
+        if (!samples.length && loc && Number.isFinite(loc.latitude) && Number.isFinite(loc.longitude)) {
+          samples.push({ lat: loc.latitude, lng: loc.longitude, acc: Number(loc.accuracy || 0), t: Date.now() });
+        }
+        geoAssessment = assessGeo({
+          samples,
+          target: { lat: actLat, lng: actLng, radius },
+          config: geoCfg,
+          challengeIssuedAt: verifyGeoChallenge(body?.geo?.challenge, authUser.uid, activityCode),
+          serverNow: Date.now(),
+          clientNow: Number.isFinite(Number(body?.geo?.clientNow)) ? Number(body?.geo?.clientNow) : null,
+          clientTz: typeof body?.geo?.tz === 'string' ? body.geo.tz.slice(0, 64) : null,
+          deviceShared,
+        });
+        if (geoAssessment.verdict === 'block') {
+          if (geoAssessment.code === 'LOCATION_SUSPICIOUS' || geoAssessment.code === 'LOCATION_STALE') {
+            securityLog(geoAssessment.code, riskSummary(geoAssessment, { deviceId, deviceFp }));
+          }
+          throw new Error(deviceShared && geoAssessment.code === 'LOCATION_SUSPICIOUS' && geoAssessment.score <= 3 ? 'DEVICE_SHARED' : geoAssessment.code);
+        }
       }
-      const dist = haversineMeters(loc.latitude, loc.longitude, actLat, actLng);
-      const tolerance = Math.min(25, Math.max(0, Number(loc.accuracy || 0) * 0.25));
-      if (dist > radius + tolerance) {
-        throw new Error('OUT_OF_RANGE');
-      }
+    } else if (deviceShared) {
+      // ไม่มีจุดเช็กอิน GPS แต่เครื่องเดียวกันเช็กอินหลายบัญชี
+      securityLog('DEVICE_SHARED', { deviceId, deviceFp });
+      throw new Error('DEVICE_SHARED');
     }
+    const checkinRisk = riskSummary(geoAssessment, { deviceId, deviceFp, ...(geoFallback ? { fallback: geoFallback } : {}) });
+    if (geoAssessment?.verdict === 'flag') securityLog('FLAGGED', checkinRisk);
 
     // Single user mode claim
     if (isNewRecord && act.single_user_mode === true) {
@@ -323,8 +365,14 @@ export async function POST(req: NextRequest) {
     const degree = String(ov.degree ?? fbProfile?.educationLevel ?? fbProfile?.degreeLevel ?? '').trim();
     const institutionName = String(ov.institutionName ?? fbProfile?.institutionName ?? '').trim();
     const expectedUserCode = String(act.user_code || '').trim();
-    const locLat = loc && Number.isFinite(loc.latitude) ? loc.latitude : 0;
-    const locLng = loc && Number.isFinite(loc.longitude) ? loc.longitude : 0;
+    const locLat = geoAssessment?.fused?.lat ?? (loc && Number.isFinite(loc.latitude) ? loc.latitude : 0);
+    const locLng = geoAssessment?.fused?.lng ?? (loc && Number.isFinite(loc.longitude) ? loc.longitude : 0);
+    const persistRisk = () =>
+      after(() =>
+        saveCheckinRisk(recordId, { deviceId, fingerprint: deviceFp, risk: checkinRisk }).catch((err) =>
+          console.warn('[api/register] save risk failed', err instanceof Error ? err.message : err)
+        )
+      );
 
     if (isNewRecord) {
       // จองที่นั่งแบบ atomic ใน Postgres (ป้องกัน race condition เกินจำนวนรับ)
@@ -381,6 +429,7 @@ export async function POST(req: NextRequest) {
       }
 
       revalidateTag('activities', 'max');
+      persistRisk();
       after(() =>
         syncActivityRegistrationToSignups(activityCode, {
           uid: authUser.uid,
@@ -429,6 +478,7 @@ export async function POST(req: NextRequest) {
         where id = ${recordId}
       `;
 
+      persistRisk();
       after(() =>
         syncActivityRegistrationToSignups(activityCode, {
           uid: authUser.uid,
