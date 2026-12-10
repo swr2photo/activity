@@ -1,24 +1,30 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import Link from 'next/link';
 import dynamic from 'next/dynamic';
 import {
   ArrowLeft,
+  ArrowRight,
+  CalendarCheck2,
   CalendarClock,
+  CalendarDays,
   CheckCircle2,
-  ChevronDown,
+  ClipboardPenLine,
   Clock3,
+  FileText,
   HeartHandshake,
   IdCard,
   Info,
   Lightbulb,
   Lock,
   LogIn,
+  MapPin,
   MessageCircle,
   PartyPopper,
   Pencil,
   RotateCcw,
+  Save,
   Send,
   Users,
   XCircle,
@@ -28,13 +34,28 @@ import Navbar from '@/components/Navbar';
 import Footer from '@/components/Footer';
 import AnnouncementList from '@/components/event/AnnouncementList';
 import FormCover from '@/components/event/FormCover';
-import EventDetails, { hasEventDetails } from '@/components/event/EventDetails';
+import EventDetails, { eventWhenShort, hasEventDetails } from '@/components/event/EventDetails';
+import LinkedActivityJourneyCard, { LinkedActivityPhaseBadge } from '@/components/event/LinkedActivityJourneyCard';
+import ContactLinksBar, { ContactAnswerLinks } from '@/components/event/ContactLinksBar';
+import BuddyMatchCard from '@/components/event/BuddyMatchCard';
+import {
+  buildSignupTabs,
+  pickDefaultSignupTab,
+  type SignupTabBadgeTone,
+  type SignupTabContext,
+  type SignupTabId,
+} from '@/lib/signupPageTabs';
+import type { ScheduleItem } from '@/lib/eventDetails';
+import type { LinkedActivitySummary } from '@/lib/signupActivityLink';
 import { SurveyFields } from '@/components/activity/SurveyFields';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
 import { notifyAuthError, useAuth } from '@/lib/firebaseAuth';
+import { useLoginProviders } from '@/lib/useLoginProviders';
+import { getLoginProvidersHint } from '@/lib/loginProviders';
+import { AuthProviderButtons } from '@/components/auth/AuthProviderButtons';
 import { auth } from '@/lib/firebase';
 import { cn } from '@/lib/utils';
 import { formatThai } from '@/lib/datetime';
@@ -42,7 +63,15 @@ import { enqueueSnackbar } from '@/lib/toast';
 import { accentVars } from '@/lib/signupTheme';
 import { useConfirm } from '@/components/providers/ConfirmDialogProvider';
 import { useRealtimeSignal } from '@/lib/useRealtimeSignal';
-import type { CardDesign, CardHolder } from '@/lib/eventCardDesign';
+import type { CardContact, CardDesign, CardHolder } from '@/lib/eventCardDesign';
+import {
+  buddyRoleLabel,
+  canStudentSubmitClues,
+  pairLabels,
+  type ClueWindow,
+  type ClueWindowStatus,
+  type PairKind,
+} from '@/lib/signupBuddy';
 import {
   formatAnswerForDisplay,
   getOrderedSections,
@@ -91,6 +120,9 @@ type FormInfo = {
   allowEdit: boolean;
   editUntil: string | null;
   role: Role;
+  pairKind?: PairKind;
+  clueQuestionIds?: string[];
+  clueWindow?: ClueWindow;
   rsvpEnabled: boolean;
   rsvpQuestion: string | null;
   showCount: boolean;
@@ -104,14 +136,30 @@ type FormInfo = {
   eventMapUrl: string | null;
   eventDress: string | null;
   eventBring: string | null;
+  eventSchedule?: ScheduleItem[];
   form: { sections?: SurveySection[]; questions: SurveyQuestion[] };
 };
 type Match = {
   role: 'junior' | 'senior';
+  pairKind?: PairKind;
   published: boolean;
+  isDemo?: boolean;
   revealAt?: string | null;
-  senior?: { name: string | null; studentId: string | null; clues: { question: string; answer: string }[] };
-  juniors?: { name: string; studentId: string | null }[];
+  senior?: {
+    name: string | null;
+    studentId: string | null;
+    nickname?: string | null;
+    photoUrl?: string | null;
+    contacts?: CardContact[];
+    clues: { question: string; answer: string }[];
+  };
+  juniors?: {
+    name: string;
+    studentId: string | null;
+    nickname?: string | null;
+    photoUrl?: string | null;
+    contacts?: CardContact[];
+  }[];
 };
 type Me = {
   eligible: boolean;
@@ -120,14 +168,18 @@ type Me = {
   roster: Roster;
   application: Application | null;
   canEdit: boolean;
+  clueEligible?: boolean;
+  clueStatus?: ClueWindowStatus;
   match: Match | null;
   card: { design: CardDesign; holder: CardHolder } | null;
   cardPending: boolean;
+  linkedActivity?: LinkedActivitySummary | null;
 };
 type Resp = {
   form: FormInfo;
   status: Status;
   activeCount: number | null;
+  linkedActivity?: LinkedActivitySummary | null;
   /** ช่องสัญญาณเรียลไทม์ของฟอร์มนี้ */
   live?: string;
   me: Me | null;
@@ -162,8 +214,30 @@ const dt = (iso: string, style: 'medium' | 'full' = 'medium') => formatThai(new 
 /** วันเวลาแบบสั้น เช่น 10 ธ.ค. 23:59 */
 const dts = (iso: string) => formatThai(new Date(iso), { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 
+function subscribeLocation(cb: () => void) {
+  window.addEventListener('popstate', cb);
+  return () => window.removeEventListener('popstate', cb);
+}
+function getTabQuerySnapshot(): string | null {
+  try {
+    return new URLSearchParams(window.location.search).get('tab');
+  } catch {
+    return null;
+  }
+}
+function getDemoMatchSnapshot(): boolean {
+  try {
+    return new URLSearchParams(window.location.search).get('demoMatch') === '1';
+  } catch {
+    return false;
+  }
+}
+const getServerTabSnapshot = () => null;
+const getServerDemoMatchSnapshot = () => false;
+
 export default function SignupClient({ slug }: { slug: string }) {
   const { user, userData, loading: authLoading, login, loginWithGoogle } = useAuth();
+  const { providers: siteLoginProviders } = useLoginProviders();
   const confirm = useConfirm();
   const [data, setData] = useState<Resp | null>(null);
   const [notFound, setNotFound] = useState(false);
@@ -176,14 +250,42 @@ export default function SignupClient({ slug }: { slug: string }) {
   const [submitting, setSubmitting] = useState(false);
   const [draftSavedAt, setDraftSavedAt] = useState<number | null>(null);
   const [draftRestoredAt, setDraftRestoredAt] = useState<number | null>(null);
+  const [selectedTab, setSelectedTab] = useState<SignupTabId | null>(null);
+  const urlTab = useSyncExternalStore(subscribeLocation, getTabQuerySnapshot, getServerTabSnapshot);
+  const demoMatch = useSyncExternalStore(subscribeLocation, getDemoMatchSnapshot, getServerDemoMatchSnapshot);
   const draftHydratedRef = React.useRef(false);
   const applyDraftKey = user?.uid ? `signup_apply_draft_v1:${slug}:${user.uid}` : null;
+
+  const exitDemoMatch = useCallback(() => {
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.delete('demoMatch');
+      if (url.searchParams.get('tab') === 'match') url.searchParams.delete('tab');
+      window.history.replaceState(null, '', url.toString());
+      window.dispatchEvent(new PopStateEvent('popstate'));
+      setSelectedTab(null);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const selectTab = useCallback((tabId: SignupTabId) => {
+    setSelectedTab(tabId);
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.set('tab', tabId);
+      window.history.replaceState(null, '', url.toString());
+    } catch {
+      // ignore
+    }
+  }, []);
 
   const load = useCallback(
     async (silent = false) => {
       try {
         const token = user ? await auth.currentUser?.getIdToken() : undefined;
-        const res = await fetch(`/api/signup/${encodeURIComponent(slug)}`, {
+        const apiUrl = `/api/signup/${encodeURIComponent(slug)}${demoMatch ? '?demoMatch=1' : ''}`;
+        const res = await fetch(apiUrl, {
           headers: token ? { Authorization: `Bearer ${token}` } : {},
           cache: 'no-store',
         });
@@ -198,7 +300,7 @@ export default function SignupClient({ slug }: { slug: string }) {
         if (!silent) enqueueSnackbar(e?.message || 'โหลดข้อมูลไม่สำเร็จ', { variant: 'error' });
       }
     },
-    [slug, user]
+    [slug, user, demoMatch]
   );
 
   useEffect(() => {
@@ -211,14 +313,16 @@ export default function SignupClient({ slug }: { slug: string }) {
     if (!editing) void load(true);
   });
 
-  // ตรงเวลา: ดึงสถานะใหม่ทันทีที่ถึงเวลาเปิดรับ / ปิดรับ / หมดเวลาแก้ไข / เฉลยชื่อพี่รหัส
+  // ตรงเวลา: ดึงสถานะใหม่ทันทีที่ถึงเวลาเปิดรับ / ปิดรับ / หมดเวลาแก้ไข / เปิด-ปิดคำใบ้ / เฉลยชื่อพี่
   const opensAt = data?.form.opensAt ?? null;
   const closesAt = data?.form.closesAt ?? null;
   const editUntil = data?.form.editUntil ?? null;
+  const clueOpensAt = data?.form.clueWindow?.separate ? data.form.clueWindow.opensAt : null;
+  const clueClosesAt = data?.form.clueWindow?.separate ? data.form.clueWindow.closesAt : null;
   const revealAt = data?.me?.match?.revealAt ?? null;
   useEffect(() => {
     const now = Date.now();
-    const next = [opensAt, closesAt, editUntil, revealAt]
+    const next = [opensAt, closesAt, editUntil, clueOpensAt, clueClosesAt, revealAt]
       .map((iso) => (iso ? Date.parse(iso) : NaN))
       .filter((t) => Number.isFinite(t) && t > now)
       .sort((a, b) => a - b)[0];
@@ -226,7 +330,7 @@ export default function SignupClient({ slug }: { slug: string }) {
     if (next === undefined || next - now > 2_000_000_000) return;
     const id = window.setTimeout(() => void load(true), next - now + 300);
     return () => window.clearTimeout(id);
-  }, [opensAt, closesAt, editUntil, revealAt, load]);
+  }, [opensAt, closesAt, editUntil, clueOpensAt, clueClosesAt, revealAt, load]);
 
   // เติมคำตอบเดิม/ชื่อเมื่อโหลดข้อมูลของผู้ใช้
   const app = data?.me?.application ?? null;
@@ -251,34 +355,46 @@ export default function SignupClient({ slug }: { slug: string }) {
   }, [data?.me?.roster, userData, app]);
 
   const form = data?.form;
+  const me = data?.me ?? null;
   const questions = useMemo(() => form?.form.questions ?? [], [form]);
+  const clueIdSet = useMemo(() => new Set(form?.clueQuestionIds ?? []), [form?.clueQuestionIds]);
+  const clueEligible = useMemo(
+    () => me?.clueEligible ?? canStudentSubmitClues(form?.clueWindow, app?.studentId || me?.studentId),
+    [me?.clueEligible, form?.clueWindow, app?.studentId, me?.studentId]
+  );
+  const separateClues = Boolean(form?.clueWindow?.separate && clueIdSet.size > 0);
+  const hideCluesInMainForm = clueIdSet.size > 0 && (separateClues || !clueEligible);
+  const clueQuestions = useMemo(() => questions.filter((q) => clueIdSet.has(q.id)), [questions, clueIdSet]);
+  const regQuestions = useMemo(
+    () => (hideCluesInMainForm ? questions.filter((q) => !clueIdSet.has(q.id)) : questions),
+    [questions, hideCluesInMainForm, clueIdSet]
+  );
   const sections = useMemo(
-    () => (form ? getOrderedSections({ title: 'ข้อมูลเพิ่มเติม', sections: form.form.sections, questions }) : []),
-    [form, questions]
+    () => (form ? getOrderedSections({ title: 'ข้อมูลเพิ่มเติม', sections: form.form.sections, questions: regQuestions }) : []),
+    [form, regQuestions]
   );
   // คำถามแยกตามส่วน + เลขข้อเริ่มต้นของแต่ละส่วน (คำนวณครั้งเดียว ไม่เปลี่ยนค่าระหว่าง render)
   const sectionGroups = useMemo(() => {
-    const groups = sections.map((sec) => ({ sec, qs: questions.filter((q) => getQuestionSectionId(q, sections) === sec.id) }));
+    const groups = sections.map((sec) => ({ sec, qs: regQuestions.filter((q) => getQuestionSectionId(q, sections) === sec.id) }));
     return groups
       .map((g, i) => ({ ...g, start: groups.slice(0, i).reduce((n, p) => n + p.qs.length, 0) }))
       .filter((g) => g.qs.length > 0);
-  }, [sections, questions]);
+  }, [sections, regQuestions]);
   const rsvp = Boolean(form?.rsvpEnabled);
   // ความคืบหน้าข้อบังคับ (แสดงในแถบส่ง)
   const requiredProgress = useMemo(() => {
-    const req = questions.filter((q) => q.required);
+    const req = regQuestions.filter((q) => q.required);
     return { total: req.length, done: req.filter((q) => !validateSurveyQuestion(q, answers[q.id], other[q.id])).length };
-  }, [questions, answers, other]);
+  }, [regQuestions, answers, other]);
   // เมื่อเลือก “ไม่เข้าร่วม” ไม่ต้องกรอกคำถาม
   const needAnswers = !rsvp || attending === true;
 
-  const me = data?.me ?? null;
   const hasActiveApp = Boolean(app && app.status !== 'cancelled');
   const canEdit = Boolean(me?.canEdit) && (app?.status === 'submitted' || app?.status === 'approved');
   // เต็มแล้วแต่ยังแจ้ง “ไม่เข้าร่วม” ได้ (ไม่ใช้ที่นั่ง)
   const canDeclineWhenFull = rsvp && data?.status === 'full';
   const showForm =
-    Boolean(user && me?.eligible) &&
+    Boolean(user && (me?.eligible || hasActiveApp)) &&
     ((!hasActiveApp && (data?.status === 'open' || canDeclineWhenFull)) || (hasActiveApp && editing));
 
   useEffect(() => {
@@ -362,7 +478,7 @@ export default function SignupClient({ slug }: { slug: string }) {
     const bad: string[] = [];
     let firstError: string | null = null;
     if (needAnswers) {
-      for (const q of questions) {
+      for (const q of regQuestions) {
         const err = validateSurveyQuestion(q, answers[q.id], other[q.id]);
         if (err) {
           bad.push(q.id);
@@ -406,6 +522,7 @@ export default function SignupClient({ slug }: { slug: string }) {
       setDraftSavedAt(null);
       setDraftRestoredAt(null);
       setEditing(false);
+      setSelectedTab(null);
       await load(true);
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (e: any) {
@@ -443,32 +560,87 @@ export default function SignupClient({ slug }: { slug: string }) {
   const startEdit = (nextAttending?: boolean) => {
     if (nextAttending !== undefined) setAttending(nextAttending);
     setEditing(true);
+    setSelectedTab('form');
     requestAnimationFrame(() => document.getElementById('signup-form')?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
   };
 
-  const isIneligible = Boolean(user && me && !me.eligible);
-  // คอลัมน์หลักมีเนื้อหาไหม — ไม่มีก็แสดงคอลัมน์เดียว (ไม่ให้การ์ดลอยอยู่ข้างที่ว่าง)
-  const hasMain = Boolean(
-    form && (hasEventDetails(form) || showForm || (user && hasActiveApp && !editing && app?.attending && (questions.length > 0 || me?.match?.published)))
+  const isIneligible = Boolean(user && me && !me.eligible && !hasActiveApp);
+  const showSeparateClueBox = Boolean(
+    user && hasActiveApp && !editing && app?.attending && separateClues && clueEligible && clueQuestions.length > 0
   );
-  const hasAside = Boolean(
-    form &&
-      ((!authLoading && !user) ||
-        (user && !me) ||
-        (user && me?.eligible && hasActiveApp && !editing) ||
-        (user && me?.eligible && !hasActiveApp && data?.status !== 'open' && !canDeclineWhenFull) ||
-        form.contactInfo)
+  const linkedActivity = me?.linkedActivity ?? data?.linkedActivity ?? null;
+  const hasDetailsOrContact = Boolean(form && (hasEventDetails(form) || form.contactInfo));
+  const clueFilledCount = useMemo(() => {
+    if (!app) return 0;
+    return clueQuestions.filter((q) => Boolean(formatAnswerForDisplay(q, app.answers[q.id], app.otherAnswers[q.id]))).length;
+  }, [app, clueQuestions]);
+
+  const tabCtx: SignupTabContext = useMemo(
+    () => ({
+      isAuthenticated: Boolean(user),
+      authLoading,
+      showForm,
+      editing,
+      hasActiveApp,
+      attending: Boolean(app?.attending),
+      appStatus: app?.status,
+      checkedIn: Boolean(app?.checkedInAt),
+      hasCard: Boolean(me?.card),
+      cardPending: Boolean(me?.cardPending),
+      linkedActivityPhase: linkedActivity?.phase ?? null,
+      hasMatchPublished: Boolean(me?.match?.published),
+      matchRole: me?.match?.role ?? null,
+      matchPairKind: me?.match?.pairKind ?? form?.pairKind,
+      matchJuniorsCount: me?.match?.juniors?.length ?? 0,
+      showSeparateClueBox,
+      clueStatus: me?.clueStatus ?? 'closed',
+      clueFilledCount,
+      hasDetailsOrContact,
+      hasQuestions: questions.length > 0,
+      isIneligible,
+    }),
+    [
+      user,
+      authLoading,
+      showForm,
+      editing,
+      hasActiveApp,
+      app?.attending,
+      app?.status,
+      app?.checkedInAt,
+      me?.card,
+      me?.cardPending,
+      linkedActivity?.phase,
+      me?.match?.published,
+      me?.match?.role,
+      me?.match?.pairKind,
+      me?.match?.juniors?.length,
+      form?.pairKind,
+      showSeparateClueBox,
+      me?.clueStatus,
+      clueFilledCount,
+      hasDetailsOrContact,
+      questions.length,
+      isIneligible,
+    ]
   );
-  // สองคอลัมน์เมื่อทั้งสองฝั่งมีเนื้อหาและไม่ได้กำลังกรอกฟอร์ม — นอกนั้นจัดกลางคอลัมน์เดียว
-  const twoCol = hasMain && hasAside && !showForm;
+
+  const tabs = useMemo(() => buildSignupTabs(tabCtx), [tabCtx]);
+  const effectiveTab = useMemo<SignupTabId | null>(() => {
+    if (tabs.length === 0) return null;
+    if (selectedTab && tabs.some((t) => t.id === selectedTab)) return selectedTab;
+    if (me?.match?.isDemo && !urlTab && tabs.some((t) => t.id === 'match')) return 'match';
+    return pickDefaultSignupTab(tabs, tabCtx, urlTab);
+  }, [tabs, selectedTab, me?.match?.isDemo, urlTab, tabCtx]);
+  const useTabs = tabs.length > 1 && effectiveTab !== null;
   const pct = form?.capacity && data?.activeCount != null ? Math.min(100, Math.round((data.activeCount / form.capacity) * 100)) : null;
 
   return (
     <div className="relative flex min-h-screen flex-col bg-[var(--page-bg)] text-[var(--page-text)]" style={accentVars(form?.accent)}>
       <Navbar />
 
-      <main className="relative mx-auto w-full max-w-5xl flex-1 px-4 pb-28 pt-6 lg:pb-12">
-        <Link href="/signup" className="mb-4 inline-flex items-center gap-1.5 text-sm font-semibold text-muted-foreground hover:text-foreground">
+      <main className="relative mx-auto w-full max-w-4xl flex-1 px-4 pb-28 pt-5 lg:pb-12">
+        <Link href="/signup" className="mb-3 inline-flex items-center gap-1.5 text-sm font-semibold text-muted-foreground hover:text-foreground">
           <ArrowLeft className="h-4 w-4" />
           งานทั้งหมด
         </Link>
@@ -483,12 +655,13 @@ export default function SignupClient({ slug }: { slug: string }) {
           </Panel>
         ) : !data || !form ? (
           <div className="space-y-4">
-            <Skeleton className="aspect-[16/6] w-full rounded-3xl" />
+            <Skeleton className="aspect-[16/5] w-full rounded-3xl" />
+            <Skeleton className="h-12 w-full rounded-2xl" />
             <Skeleton className="h-60 rounded-3xl" />
           </div>
         ) : (
           <>
-            {/* หัวฟอร์ม: รูปหัว + ชื่อ + สถานะ (ปรับเป็นโทนสีเทาเมื่อไม่ตรงเงื่อนไข) */}
+            {/* หัวฟอร์มแบบกระชับ: รูปหัว + ชื่อ + สถานะ + แถบสถานะผู้สมัคร */}
             <header
               className={cn(
                 'animate-fade-up overflow-hidden rounded-3xl border border-[var(--page-border)] shadow-[var(--page-shadow)] transition-colors',
@@ -501,15 +674,15 @@ export default function SignupClient({ slug }: { slug: string }) {
                 alt={form.title}
                 priority
                 className={cn(
-                  'aspect-[16/7] w-full sm:aspect-[16/5] transition-[filter,opacity]',
+                  'aspect-[16/6] max-h-[190px] w-full sm:aspect-[21/5] sm:max-h-[205px] transition-[filter,opacity]',
                   (isIneligible || data.status === 'closed') && 'grayscale opacity-70'
                 )}
               />
-              <div className={cn('p-5 sm:p-6', isIneligible && 'text-muted-foreground')}>
+              <div className={cn('px-5 py-4 sm:px-6 sm:py-5', isIneligible && 'text-muted-foreground')}>
                 <div className="flex flex-wrap items-center gap-2 text-xs font-bold">
                   <span
                     className={cn(
-                      'rounded-full px-2.5 py-1',
+                      'rounded-full px-2.5 py-0.5',
                       isIneligible ? 'bg-muted text-muted-foreground' : STATUS_UI[data.status].tag
                     )}
                   >
@@ -518,20 +691,26 @@ export default function SignupClient({ slug }: { slug: string }) {
                   {ROLE_LABEL[form.role] && (
                     <span
                       className={cn(
-                        'rounded-full px-2.5 py-1',
+                        'rounded-full px-2.5 py-0.5',
                         isIneligible
                           ? 'bg-muted text-muted-foreground'
                           : 'signup-accent-text bg-[color-mix(in_oklab,var(--acc-a)_10%,transparent)]'
                       )}
                     >
-                      {ROLE_LABEL[form.role]}
+                      {buddyRoleLabel(form.role, form.pairKind)}
+                    </span>
+                  )}
+                  {form.eventStartsAt && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-[var(--page-bg)] px-2.5 py-0.5 font-semibold text-[var(--page-text-secondary)]">
+                      <CalendarDays className="h-3.5 w-3.5" />
+                      {eventWhenShort(form.eventStartsAt, form.eventEndsAt)}
                     </span>
                   )}
                 </div>
-                <h1 className={cn('mt-2 text-2xl font-extrabold leading-tight sm:text-[1.75rem]', isIneligible && 'text-foreground/75')}>
+                <h1 className={cn('mt-2 text-xl font-extrabold leading-tight sm:text-2xl', isIneligible && 'text-foreground/75')}>
                   {form.title}
                 </h1>
-                <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1.5 text-sm text-[var(--page-text-secondary)]">
+                <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-[var(--page-text-secondary)] sm:text-sm">
                   {form.closesAt && (
                     <span className="inline-flex items-center gap-1.5">
                       <CalendarClock className="h-4 w-4" />
@@ -558,7 +737,7 @@ export default function SignupClient({ slug }: { slug: string }) {
                   )}
                 </div>
                 {pct !== null && (
-                  <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-[var(--page-bg)]">
+                  <div className="mt-2.5 h-1.5 overflow-hidden rounded-full bg-[var(--page-bg)]">
                     <div
                       className={cn(
                         'h-full origin-left animate-grow-x rounded-full',
@@ -570,15 +749,15 @@ export default function SignupClient({ slug }: { slug: string }) {
                 )}
               </div>
 
-              {/* แถบสถานะแบบทันสมัยรวมไว้ในหัวการ์ด (ไม่ลอยแยกซ้ำซ้อน) */}
+              {/* แถบสถานะบัญชีไม่ตรงเงื่อนไข */}
               {isIneligible && me && (
-                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--page-border)] bg-muted/60 px-5 py-3.5 sm:px-6">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--page-border)] bg-muted/60 px-5 py-3 sm:px-6">
                   <div className="flex min-w-0 items-start gap-2.5">
-                    <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-background/90 text-muted-foreground border border-border/60">
+                    <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-border/60 bg-background/90 text-muted-foreground">
                       <Lock className="h-4 w-4" />
                     </span>
                     <div className="min-w-0 text-sm">
-                      <p className="font-medium text-foreground/85 leading-snug">
+                      <p className="font-medium leading-snug text-foreground/85">
                         {me.reason || 'บัญชีของคุณไม่ตรงเงื่อนไขของฟอร์มนี้'}
                       </p>
                       <p className="mt-0.5 truncate font-mono text-xs text-muted-foreground">
@@ -591,198 +770,459 @@ export default function SignupClient({ slug }: { slug: string }) {
                   </Button>
                 </div>
               )}
+
+              {/* แถบสถานะใบสมัครของผู้ใช้ (รวมไว้ที่หัวการ์ดเพื่อให้เห็นทุกแท็บโดยไม่กินพื้นที่แนวตั้ง) */}
+              {user && hasActiveApp && !editing && app && (
+                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--page-border)] bg-[color-mix(in_srgb,var(--page-bg)_55%,var(--page-card-solid))] px-5 py-3 sm:px-6">
+                  {rsvp && !app.attending ? (
+                    <>
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-slate-500/12 text-slate-500">
+                          <HeartHandshake className="h-4 w-4" />
+                        </span>
+                        <div className="min-w-0">
+                          <p className="text-sm font-bold">แจ้งไม่เข้าร่วมแล้ว</p>
+                          <p className="text-xs text-muted-foreground">เปลี่ยนใจได้ระหว่างที่ยังเปิดให้แก้ไข</p>
+                        </div>
+                      </div>
+                      {canEdit && (
+                        <Button size="sm" onClick={() => startEdit(true)} className="motion-trigger shrink-0">
+                          <PartyPopper className="mi mi-wiggle h-4 w-4" />
+                          เปลี่ยนใจ — เข้าร่วม
+                        </Button>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <span
+                          className={cn(
+                            'flex h-9 w-9 shrink-0 animate-pop-in items-center justify-center rounded-full',
+                            app.status === 'rejected' ? 'bg-rose-500/12 text-rose-500' : 'bg-emerald-500/12 text-emerald-500'
+                          )}
+                        >
+                          {app.status === 'rejected' ? <XCircle className="h-4 w-4" /> : <CheckCircle2 className="h-4 w-4" />}
+                        </span>
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                            <span className={cn('text-sm font-bold', APP_UI[app.status].cls)}>{APP_UI[app.status].label}</span>
+                            <span className="truncate text-sm font-medium">
+                              {app.title ?? ''}
+                              {app.firstName} {app.lastName}
+                              {app.studentId ? <span className="font-mono text-xs text-muted-foreground"> · {app.studentId}</span> : null}
+                            </span>
+                          </div>
+                          <p className="text-xs text-muted-foreground">
+                            ส่ง {dts(app.createdAt)}
+                            {app.updatedAt !== app.createdAt && ` · แก้ไข ${dts(app.updatedAt)}`}
+                          </p>
+                        </div>
+                      </div>
+                      {(canEdit && app.attending) || ((app.status === 'submitted' || app.status === 'approved') && data.status !== 'closed' && !rsvp) ? (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {canEdit && app.attending && (
+                            <Button size="sm" variant="outline" onClick={() => startEdit()} className="motion-trigger h-8 rounded-xl bg-background text-xs">
+                              <Pencil className="mi mi-wiggle h-3.5 w-3.5" />
+                              แก้ไขคำตอบ
+                            </Button>
+                          )}
+                          {canEdit && rsvp && app.attending && (
+                            <Button size="sm" variant="ghost" onClick={() => startEdit(false)} className="h-8 rounded-xl text-xs text-muted-foreground">
+                              แจ้งไม่เข้าร่วม
+                            </Button>
+                          )}
+                          {(app.status === 'submitted' || app.status === 'approved') && data.status !== 'closed' && !rsvp && (
+                            <Button size="sm" variant="ghost" onClick={() => void cancelApp()} className="h-8 rounded-xl text-xs text-rose-600 hover:bg-rose-500/10 hover:text-rose-600">
+                              ยกเลิกการสมัคร
+                            </Button>
+                          )}
+                        </div>
+                      ) : null}
+                    </>
+                  )}
+                </div>
+              )}
+
+              {/* แถบสรุป "สถานะกิจกรรม" มองเห็นได้ทันทีที่ส่วนหัวทุกแท็บ */}
+              {user && hasActiveApp && !editing && app?.attending && app.status !== 'rejected' && linkedActivity && (
+                <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-[var(--page-border)] bg-[color-mix(in_oklab,var(--acc-a)_5%,var(--page-card-solid))] px-5 py-2.5 sm:px-6">
+                  <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs sm:text-sm">
+                    <span className="inline-flex items-center gap-1.5 font-bold text-[var(--page-text)]">
+                      <CalendarCheck2 className="signup-accent-text h-4 w-4 shrink-0" />
+                      สถานะกิจกรรม:
+                    </span>
+                    <LinkedActivityPhaseBadge
+                      phase={linkedActivity.phase}
+                      label={linkedActivity.phaseLabel}
+                    />
+                    <span className="truncate text-xs text-[var(--page-text-secondary)]">
+                      {linkedActivity.activityName}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {linkedActivity.phase === 'checkin_open' && (
+                      <Button asChild size="sm" className="h-7 rounded-xl px-2.5 text-xs">
+                        <Link href={linkedActivity.registerUrl}>
+                          ลงทะเบียนเข้าร่วมงาน
+                          <ArrowRight className="h-3.5 w-3.5" />
+                        </Link>
+                      </Button>
+                    )}
+                    {linkedActivity.phase === 'survey_open' && (
+                      <Button asChild size="sm" className="h-7 rounded-xl bg-amber-500 px-2.5 text-xs text-white hover:bg-amber-600">
+                        <Link href={`${linkedActivity.registerUrl}#survey`}>
+                          ทำแบบประเมิน
+                          <ArrowRight className="h-3.5 w-3.5" />
+                        </Link>
+                      </Button>
+                    )}
+                    {useTabs && effectiveTab !== 'activity' && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => selectTab('activity')}
+                        className="h-7 rounded-xl bg-background px-2.5 text-xs"
+                      >
+                        ดูขั้นตอนกิจกรรม
+                        <ArrowRight className="h-3.5 w-3.5" />
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              )}
             </header>
 
-            <AnnouncementList formSlug={form.slug} className="mt-4" />
+            <AnnouncementList formSlug={form.slug} className="mt-3" />
 
-            <div className={cn("mt-4 grid items-start gap-4", twoCol ? "lg:grid-cols-[minmax(0,1fr)_360px]" : hasMain ? "mx-auto w-full max-w-3xl" : "mx-auto w-full max-w-xl")}>
-              {/* คอลัมน์ขวา (มือถือ: ขึ้นก่อน) — สถานะของฉัน + บัตร */}
-              <aside className={cn("min-w-0 space-y-4", !hasAside && "hidden", twoCol ? "lg:order-2 lg:sticky lg:top-24" : showForm && "order-2")}>
-                {!authLoading && !user && (
+            {/* แถบแยกหัวปุ่มด้านบน — กดสลับดูแต่ละหมวดได้ทันทีโดยไม่ต้องเลื่อนลงยาว */}
+            {useTabs && (
+              <nav
+                role="tablist"
+                aria-label="หมวดข้อมูลการสมัครงาน"
+                className="mt-3.5 rounded-2xl border border-[var(--page-border)] bg-[var(--page-card-solid)] p-1.5 shadow-[var(--page-shadow)]"
+              >
+                <div className="grid grid-cols-2 gap-1.5 sm:flex sm:flex-wrap sm:items-center">
+                  {tabs.map((tab) => {
+                    const active = effectiveTab === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => selectTab(tab.id)}
+                        className={cn(
+                          'flex min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold transition-all sm:flex-none sm:justify-start sm:px-3.5 sm:py-2 sm:text-sm',
+                          active
+                            ? 'signup-accent-bg text-white shadow-sm'
+                            : 'text-[var(--page-text-secondary)] hover:bg-[var(--page-bg)] hover:text-[var(--page-text)]'
+                        )}
+                      >
+                        <TabIcon id={tab.id} matchRole={me?.match?.role} editing={editing} />
+                        <span className="truncate">{tab.label}</span>
+                        {tab.badge && (
+                          <span
+                            className={cn(
+                              'shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none',
+                              tabBadgeClass(tab.badgeTone, active)
+                            )}
+                          >
+                            {tab.badge}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </nav>
+            )}
+
+            {/* เนื้อหาหลักตามหัวปุ่มที่เลือก */}
+            <div className="mt-4 space-y-4">
+              {user && !me && <Skeleton className="h-36 rounded-3xl" />}
+
+              {/* สถานะปิดรับ/เต็มแล้ว/ยังไม่เปิด สำหรับผู้ที่มีสิทธิ์แต่ยังไม่ได้สมัคร */}
+              {user && me?.eligible && !hasActiveApp && !showForm && data.status !== 'open' && !canDeclineWhenFull && (
+                <Panel className="animate-fade-up">
+                  <div className="flex items-center gap-3">
+                    <Lock className="h-5 w-5 shrink-0 text-muted-foreground" />
+                    <div>
+                      <p className="font-bold">
+                        {data.status === 'full' ? 'เต็มแล้ว' : data.status === 'upcoming' ? 'ยังไม่เปิดรับ' : 'ปิดรับสมัครแล้ว'}
+                      </p>
+                      {data.status === 'upcoming' && form.opensAt && <p className="text-sm text-muted-foreground">เปิดรับ {dts(form.opensAt)}</p>}
+                    </div>
+                  </div>
+                </Panel>
+              )}
+
+              {/* แท็บ: เข้าสู่ระบบเพื่อสมัคร */}
+              {!authLoading && !user && (!useTabs || effectiveTab === 'login') && (() => {
+                const universityOnly = form.eligibility !== 'anyone';
+                return (
                   <Panel className="animate-fade-up">
-                    <p className="font-bold">เข้าสู่ระบบเพื่อสมัคร</p>
+                    <p className="font-display text-lg font-extrabold">เข้าสู่ระบบเพื่อสมัคร</p>
                     <p className="mt-1 text-sm text-muted-foreground">
-                      {form.eligibility === 'anyone' ? 'บัญชี PSU หรือ Google' : 'บัญชี PSU (@psu.ac.th) — ระบบกรอกชื่อและรหัสให้'}
+                      {getLoginProvidersHint(siteLoginProviders, { universityOnly })}
                     </p>
-                    <div className="mt-4 flex flex-col gap-2">
-                      <Button onClick={() => login().catch(notifyAuthError)} className="motion-trigger w-full">
-                        <LogIn className="mi mi-nudge h-4 w-4" />
-                        PSU Microsoft
-                      </Button>
-                      {form.eligibility === 'anyone' && (
-                        <Button variant="outline" className="w-full" onClick={() => loginWithGoogle().catch(notifyAuthError)}>
-                          Google
+                    {(form.eventStartsAt || form.eventLocation) && (
+                      <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1.5 rounded-2xl bg-[var(--page-bg)] px-3.5 py-2.5 text-xs text-[var(--page-text-secondary)]">
+                        {form.eventStartsAt && (
+                          <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--page-text)]">
+                            <CalendarDays className="signup-accent-text h-4 w-4 shrink-0" />
+                            {eventWhenShort(form.eventStartsAt, form.eventEndsAt)}
+                          </span>
+                        )}
+                        {form.eventLocation && (
+                          <span className="inline-flex items-center gap-1.5">
+                            <MapPin className="signup-accent-text h-4 w-4 shrink-0" />
+                            {form.eventLocation}
+                          </span>
+                        )}
+                      </div>
+                    )}
+                    <AuthProviderButtons
+                      className="mt-4"
+                      size="md"
+                      universityOnly={universityOnly}
+                      providers={siteLoginProviders}
+                      onMicrosoft={(opts) => login(opts).catch(notifyAuthError)}
+                      onGoogle={(opts) => loginWithGoogle(opts).catch(notifyAuthError)}
+                    />
+                    {useTabs && hasDetailsOrContact && (
+                      <div className="mt-4 flex justify-end border-t border-[var(--page-border)] pt-3">
+                        <Button size="sm" variant="ghost" onClick={() => selectTab('details')} className="text-xs">
+                          ดูรายละเอียดงานและแผนที่
+                          <ArrowRight className="h-3.5 w-3.5" />
+                        </Button>
+                      </div>
+                    )}
+                  </Panel>
+                );
+              })()}
+
+              {/* แท็บ: บัตรเข้างาน */}
+              {user && hasActiveApp && !editing && app?.attending && (me?.card || me?.cardPending) && (!useTabs || effectiveTab === 'card') && (
+                <div role="tabpanel" className="animate-fade-up">
+                  {me?.card ? (
+                    <Panel>
+                      <div className="grid items-start gap-6 md:grid-cols-[340px_minmax(0,1fr)]">
+                        <div className="mx-auto w-full max-w-[340px]">
+                          <EventCard design={me.card.design} holder={me.card.holder} />
+                        </div>
+                        <div className="min-w-0 space-y-4">
+                          <div>
+                            <h2 className="flex items-center gap-2 text-lg font-extrabold">
+                              <IdCard className="signup-accent-text h-5 w-5" />
+                              บัตรเข้างานของคุณ
+                            </h2>
+                            <p className="mt-1 text-sm text-muted-foreground">
+                              {app?.checkedInAt
+                                ? `เช็กอินเข้างานเรียบร้อยแล้วเมื่อ ${dts(app.checkedInAt)}`
+                                : 'แสดง QR Code นี้ที่จุดลงทะเบียนหน้างาน หรือบันทึกภาพเก็บไว้ในเครื่อง'}
+                            </p>
+                          </div>
+
+                          <div
+                            className={cn(
+                              'inline-flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-bold',
+                              app?.checkedInAt
+                                ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                                : 'border-[var(--page-border)] bg-[var(--page-bg)] text-[var(--page-text-secondary)]'
+                            )}
+                          >
+                            {app?.checkedInAt ? <CheckCircle2 className="h-4 w-4 text-emerald-500" /> : <Clock3 className="h-4 w-4" />}
+                            {app?.checkedInAt ? 'เช็กอินหน้างานแล้ว' : 'รอเช็กอินในวันงาน'}
+                          </div>
+
+                          {me.card.holder.contacts && me.card.holder.contacts.length > 0 && (
+                            <div className="space-y-1.5">
+                              <p className="text-xs font-semibold text-muted-foreground">ช่องทางติดต่อบนบัตร</p>
+                              <ContactLinksBar contacts={me.card.holder.contacts} size="sm" />
+                            </div>
+                          )}
+
+                          {form.confirmMessage && app.status !== 'rejected' && (
+                            <p className="signup-accent-ring whitespace-pre-line rounded-2xl border p-3.5 text-sm leading-relaxed">
+                              {form.confirmMessage}
+                            </p>
+                          )}
+
+                          {useTabs && (
+                            <div className="flex flex-wrap gap-2 border-t border-[var(--page-border)] pt-3">
+                              {tabs.some((t) => t.id === 'activity') && (
+                                <Button size="sm" variant="outline" onClick={() => selectTab('activity')} className="rounded-xl">
+                                  <CalendarCheck2 className="h-4 w-4" />
+                                  ดูสถานะกิจกรรม
+                                </Button>
+                              )}
+                              {tabs.some((t) => t.id === 'match') && (
+                                <Button size="sm" variant="outline" onClick={() => selectTab('match')} className="rounded-xl">
+                                  <HeartHandshake className="h-4 w-4" />
+                                  {tabs.find((t) => t.id === 'match')?.label}
+                                </Button>
+                              )}
+                              {tabs.some((t) => t.id === 'details') && (
+                                <Button size="sm" variant="ghost" onClick={() => selectTab('details')} className="rounded-xl">
+                                  <Info className="h-4 w-4" />
+                                  รายละเอียดงานและแผนที่
+                                </Button>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </Panel>
+                  ) : (
+                    <Panel>
+                      <div className="flex items-start gap-3">
+                        <Clock3 className="mt-0.5 h-5 w-5 shrink-0 text-muted-foreground" />
+                        <div className="space-y-2">
+                          <p className="font-bold">บัตรเข้างานจะออกเมื่อได้รับอนุมัติ</p>
+                          <p className="text-sm text-muted-foreground">เมื่อเจ้าหน้าที่อนุมัติใบสมัครแล้ว บัตรเข้างานและ QR Code จะแสดงในหน้านี้โดยอัตโนมัติ</p>
+                          {form.confirmMessage && app.status !== 'rejected' && (
+                            <p className="signup-accent-ring whitespace-pre-line rounded-xl border p-3 text-sm leading-relaxed">{form.confirmMessage}</p>
+                          )}
+                        </div>
+                      </div>
+                    </Panel>
+                  )}
+                </div>
+              )}
+
+              {/* แท็บ: กิจกรรมวันงาน */}
+              {user && hasActiveApp && !editing && app?.attending && linkedActivity && (!useTabs || effectiveTab === 'activity') && (
+                <div role="tabpanel" className="animate-fade-up space-y-4">
+                  <LinkedActivityJourneyCard activity={linkedActivity} signupStatus={app.status} />
+                  {form.confirmMessage && app.status !== 'rejected' && !me?.card && !me?.cardPending && (
+                    <Panel className="!p-4">
+                      <p className="whitespace-pre-line text-sm leading-relaxed">{form.confirmMessage}</p>
+                    </Panel>
+                  )}
+                </div>
+              )}
+
+              {/* แท็บ: สายฉลาก / สายรหัส */}
+              {user && me?.match?.published && ((hasActiveApp && !editing && app?.attending && (!useTabs || effectiveTab === 'match')) || (me.match.isDemo && !hasActiveApp)) && (
+                <div role="tabpanel" className="animate-fade-up">
+                  <BuddyMatchCard match={me.match} onExitDemo={exitDemoMatch} />
+                </div>
+              )}
+
+              {/* แท็บ: คำใบ้ของฉัน (คง mount ไว้เพื่อไม่ให้ข้อความที่กำลังพิมพ์หายเมื่อสลับแท็บ) */}
+              {showSeparateClueBox && app && form.clueWindow && (
+                <div role="tabpanel" hidden={useTabs && effectiveTab !== 'clues'} className={cn(useTabs && effectiveTab !== 'clues' && 'hidden')}>
+                  <ClueEditorPanel
+                    key={app.id}
+                    slug={slug}
+                    pairKind={form.pairKind}
+                    clueWindow={form.clueWindow}
+                    clueStatus={me?.clueStatus ?? 'closed'}
+                    questions={clueQuestions}
+                    app={app}
+                    onSaved={() => void load(true)}
+                  />
+                </div>
+              )}
+
+              {/* แท็บ: รายละเอียดงานและติดต่อผู้จัด */}
+              {hasDetailsOrContact && (!useTabs || effectiveTab === 'details') && (
+                <div role="tabpanel" className="animate-fade-up space-y-4">
+                  {hasEventDetails(form) && (
+                    <Panel>
+                      <h2 className="mb-4 flex items-center gap-2 font-bold">
+                        <Info className="signup-accent-text h-5 w-5" />
+                        รายละเอียดงาน
+                      </h2>
+                      <EventDetails data={form} />
+                      {useTabs && showForm && (
+                        <div className="mt-5 flex justify-end border-t border-[var(--page-border)] pt-4">
+                          <Button onClick={() => selectTab('form')} className="motion-trigger">
+                            <ClipboardPenLine className="h-4 w-4" />
+                            {editing ? 'กลับไปแก้ไขใบสมัคร' : 'ไปกรอกใบสมัคร'}
+                            <ArrowRight className="mi mi-nudge h-4 w-4" />
+                          </Button>
+                        </div>
+                      )}
+                      {useTabs && !authLoading && !user && (
+                        <div className="mt-5 flex justify-end border-t border-[var(--page-border)] pt-4">
+                          <Button onClick={() => selectTab('login')} className="motion-trigger">
+                            <LogIn className="h-4 w-4" />
+                            เข้าสู่ระบบเพื่อสมัคร
+                            <ArrowRight className="mi mi-nudge h-4 w-4" />
+                          </Button>
+                        </div>
+                      )}
+                    </Panel>
+                  )}
+
+                  {form.contactInfo && (
+                    <Panel className="!p-4">
+                      <p className="flex items-start gap-2 text-sm">
+                        <MessageCircle className="signup-accent-text mt-0.5 h-4 w-4 shrink-0" />
+                        <span className="min-w-0 break-words">
+                          <span className="font-semibold">ติดต่อผู้จัด</span>
+                          <span className="block text-muted-foreground">{form.contactInfo}</span>
+                          <ContactAnswerLinks question="ติดต่อผู้จัด" answer={form.contactInfo} size="sm" className="mt-1.5" />
+                        </span>
+                      </p>
+                    </Panel>
+                  )}
+                </div>
+              )}
+
+              {/* แท็บ: คำตอบของฉัน */}
+              {user && hasActiveApp && !editing && app?.attending && questions.length > 0 && (!useTabs || effectiveTab === 'answers') && (
+                <div role="tabpanel" className="animate-fade-up">
+                  <Panel>
+                    <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-[var(--page-border)] pb-3">
+                      <h2 className="flex items-center gap-2 font-bold">
+                        <FileText className="signup-accent-text h-5 w-5" />
+                        คำตอบของฉัน
+                      </h2>
+                      {canEdit && (
+                        <Button size="sm" variant="outline" onClick={() => startEdit()} className="motion-trigger h-8 rounded-xl text-xs">
+                          <Pencil className="mi mi-wiggle h-3.5 w-3.5" />
+                          แก้ไขคำตอบ
                         </Button>
                       )}
                     </div>
+                    <dl className="space-y-3 text-sm">
+                      {questions
+                        .filter((q) => {
+                          if (!clueIdSet.has(q.id) || clueEligible) return true;
+                          return Boolean(formatAnswerForDisplay(q, app.answers[q.id], app.otherAnswers[q.id]));
+                        })
+                        .map((q) => {
+                          const display = formatAnswerForDisplay(q, app.answers[q.id], app.otherAnswers[q.id]);
+                          return (
+                            <div key={q.id} className="grid gap-0.5 border-b border-[var(--page-border)]/60 pb-2.5 last:border-b-0 last:pb-0 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)] sm:gap-3">
+                              <dt className="text-muted-foreground">{q.question}</dt>
+                              <dd className="min-w-0 break-words font-semibold">
+                                <span>{display || '—'}</span>
+                                {display && (
+                                  <ContactAnswerLinks question={q.question} answer={display} size="sm" className="mt-1.5" />
+                                )}
+                              </dd>
+                            </div>
+                          );
+                        })}
+                    </dl>
                   </Panel>
-                )}
+                </div>
+              )}
 
-                {/* สถานะใบสมัครของฉัน */}
-                {user && me?.eligible && hasActiveApp && !editing && app && (
-                  <Panel className="animate-scale-in">
-                    {rsvp && !app.attending ? (
-                      <>
-                        <div className="flex items-start gap-3">
-                          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-slate-500/12 text-slate-500">
-                            <HeartHandshake className="h-5 w-5" />
-                          </span>
-                          <div className="min-w-0">
-                            <p className="font-bold">แจ้งไม่เข้าร่วมแล้ว</p>
-                            <p className="text-sm text-muted-foreground">เปลี่ยนใจได้ระหว่างที่ยังเปิดให้แก้ไข</p>
-                          </div>
-                        </div>
-                        {canEdit && (
-                          <Button onClick={() => startEdit(true)} className="motion-trigger mt-4 w-full">
-                            <PartyPopper className="mi mi-wiggle h-4 w-4" />
-                            เปลี่ยนใจ — เข้าร่วม
-                          </Button>
-                        )}
-                      </>
-                    ) : (
-                      <>
-                        <div className="flex items-start gap-3">
-                          <span
-                            className={cn(
-                              'flex h-10 w-10 shrink-0 animate-pop-in items-center justify-center rounded-full',
-                              app.status === 'rejected' ? 'bg-rose-500/12 text-rose-500' : 'bg-emerald-500/12 text-emerald-500'
-                            )}
-                          >
-                            {app.status === 'rejected' ? <XCircle className="h-5 w-5" /> : <CheckCircle2 className="h-5 w-5" />}
-                          </span>
-                          <div className="min-w-0">
-                            <p className={cn('font-bold', APP_UI[app.status].cls)}>{APP_UI[app.status].label}</p>
-                            <p className="truncate text-sm">
-                              {app.title ?? ''}
-                              {app.firstName} {app.lastName}
-                              {app.studentId ? <span className="text-muted-foreground"> · {app.studentId}</span> : null}
-                            </p>
-                            <p className="text-xs text-muted-foreground">
-                              ส่ง {dts(app.createdAt)}
-                              {app.updatedAt !== app.createdAt && ` · แก้ไข ${dts(app.updatedAt)}`}
-                            </p>
-                          </div>
-                        </div>
-                        {form.confirmMessage && app.status !== 'rejected' && (
-                          <p className="signup-accent-ring mt-4 whitespace-pre-line rounded-xl border p-3 text-sm leading-relaxed">{form.confirmMessage}</p>
-                        )}
-                        {(canEdit && app.attending) || ((app.status === 'submitted' || app.status === 'approved') && data.status !== 'closed' && !rsvp) ? (
-                          <div className="mt-4 flex flex-wrap gap-2">
-                            {canEdit && app.attending && (
-                              <Button size="sm" variant="outline" onClick={() => startEdit()} className="motion-trigger">
-                                <Pencil className="mi mi-wiggle h-4 w-4" />
-                                แก้ไขคำตอบ
-                              </Button>
-                            )}
-                            {canEdit && rsvp && app.attending && (
-                              <Button size="sm" variant="ghost" onClick={() => startEdit(false)} className="text-muted-foreground">
-                                แจ้งไม่เข้าร่วม
-                              </Button>
-                            )}
-                            {(app.status === 'submitted' || app.status === 'approved') && data.status !== 'closed' && !rsvp && (
-                              <Button size="sm" variant="ghost" onClick={() => void cancelApp()} className="text-rose-600 hover:bg-rose-500/10 hover:text-rose-600">
-                                ยกเลิกการสมัคร
-                              </Button>
-                            )}
-                          </div>
-                        ) : null}
-                      </>
-                    )}
-                  </Panel>
-                )}
-
-                {/* บัตรเข้างาน */}
-                {user && hasActiveApp && !editing && me?.card && (
-                  <Panel className="animate-fade-up [animation-delay:120ms]">
-                    <div className="mb-4 flex items-center justify-between gap-2">
-                      <h2 className="flex items-center gap-2 font-bold">
-                        <IdCard className="signup-accent-text h-5 w-5" />
-                        บัตรเข้างาน
-                      </h2>
-                      <span className="text-xs text-muted-foreground">
-                        {app?.checkedInAt ? `เช็กอินแล้ว ${dts(app.checkedInAt)}` : 'แสดง QR ที่จุดลงทะเบียน'}
-                      </span>
-                    </div>
-                    <EventCard design={me.card.design} holder={me.card.holder} />
-                  </Panel>
-                )}
-                {user && hasActiveApp && !editing && me?.cardPending && (
-                  <Panel className="animate-fade-up">
-                    <p className="flex items-center gap-2 text-sm text-muted-foreground">
-                      <Clock3 className="h-4 w-4 shrink-0" />
-                      บัตรเข้างานจะออกเมื่อได้รับอนุมัติ
-                    </p>
-                  </Panel>
-                )}
-
-                {user && me?.eligible && !hasActiveApp && data.status !== 'open' && !canDeclineWhenFull && (
-                  <Panel className="animate-fade-up">
-                    <div className="flex items-center gap-3">
-                      <Lock className="h-5 w-5 shrink-0 text-muted-foreground" />
-                      <div>
-                        <p className="font-bold">
-                          {data.status === 'full' ? 'เต็มแล้ว' : data.status === 'upcoming' ? 'ยังไม่เปิดรับ' : 'ปิดรับสมัครแล้ว'}
-                        </p>
-                        {data.status === 'upcoming' && form.opensAt && <p className="text-sm text-muted-foreground">เปิดรับ {dts(form.opensAt)}</p>}
-                      </div>
-                    </div>
-                  </Panel>
-                )}
-
-                {form.contactInfo && (
-                  <Panel className="!p-4">
-                    <p className="flex items-start gap-2 text-sm">
-                      <MessageCircle className="signup-accent-text mt-0.5 h-4 w-4 shrink-0" />
-                      <span className="min-w-0 break-words">
-                        <span className="font-semibold">ติดต่อผู้จัด</span>
-                        <span className="block text-muted-foreground">{form.contactInfo}</span>
-                      </span>
-                    </p>
-                  </Panel>
-                )}
-
-                {user && !me && <Skeleton className="h-32 rounded-3xl" />}
-              </aside>
-
-              {/* คอลัมน์หลัก — รายละเอียดงาน / จับคู่ / คำตอบ / ฟอร์ม */}
-              <div className={cn("min-w-0 space-y-4", !hasMain && "hidden", twoCol ? "lg:order-1" : showForm && "order-1")}>
-                {hasEventDetails(form) && (
-                  <Panel className="animate-fade-up">
-                    <h2 className="mb-4 flex items-center gap-2 font-bold">
-                      <Info className="signup-accent-text h-5 w-5" />
-                      รายละเอียดงาน
-                    </h2>
-                    <EventDetails data={form} />
-                  </Panel>
-                )}
-
-                {user && hasActiveApp && !editing && app?.attending && me?.match && <MatchPanel match={me.match} />}
-
-                {user && me?.eligible && hasActiveApp && !editing && app?.attending && questions.length > 0 && (
-                  <Panel className="!p-0">
-                    <details className="group">
-                      <summary className="flex cursor-pointer list-none items-center justify-between px-5 py-4 font-bold marker:hidden sm:px-6">
-                        คำตอบของฉัน
-                        <ChevronDown className="h-4 w-4 text-muted-foreground transition-transform group-open:rotate-180" />
-                      </summary>
-                      <dl className="space-y-2.5 border-t border-[var(--page-border)] px-5 py-4 text-sm sm:px-6">
-                        {questions.map((q) => (
-                          <div key={q.id} className="grid gap-0.5 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)] sm:gap-3">
-                            <dt className="text-muted-foreground">{q.question}</dt>
-                            <dd className="break-words font-semibold">{formatAnswerForDisplay(q, app.answers[q.id], app.otherAnswers[q.id]) || '—'}</dd>
-                          </div>
-                        ))}
-                      </dl>
-                    </details>
-                  </Panel>
-                )}
-
-                {/* ฟอร์มสมัคร — แบ่งเป็นขั้น ๆ + แถบส่งติดขอบล่างจอ */}
-                {showForm && (
-                  <section
-                    id="signup-form"
-                    className="animate-fade-up scroll-mt-24 rounded-3xl border border-[var(--page-border)] bg-[var(--page-card-solid)] shadow-[var(--page-shadow)]"
-                  >
+              {/* แท็บ: ฟอร์มสมัคร (คง mount ไว้เพื่อไม่ให้คำตอบที่กำลังกรอกหายเมื่อสลับไปดูรายละเอียดงาน) */}
+              {showForm && (
+                <section
+                  id="signup-form"
+                  role={useTabs ? 'tabpanel' : undefined}
+                  hidden={useTabs && effectiveTab !== 'form'}
+                  className={cn(
+                    'animate-fade-up scroll-mt-24 rounded-3xl border border-[var(--page-border)] bg-[var(--page-card-solid)] shadow-[var(--page-shadow)]',
+                    useTabs && effectiveTab !== 'form' && 'hidden'
+                  )}
+                >
                     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--page-border)] px-5 py-4 sm:px-7">
                       <div>
                         <h2 className="text-lg font-extrabold">{editing ? 'แก้ไขใบสมัคร' : 'ใบสมัคร'}</h2>
@@ -896,7 +1336,7 @@ export default function SignupClient({ slug }: { slug: string }) {
                         </FormStep>
                       )}
 
-                      {needAnswers && questions.length > 0 && (
+                      {needAnswers && regQuestions.length > 0 && (
                         <FormStep n={rsvp ? 3 : 2} title="ข้อมูลเพิ่มเติม">
                           <div className="space-y-6">
                             {sectionGroups.map(({ sec, qs, start }) => (
@@ -950,7 +1390,15 @@ export default function SignupClient({ slug }: { slug: string }) {
                         )}
                       </div>
                       {editing && (
-                        <Button variant="ghost" size="sm" onClick={() => setEditing(false)} disabled={submitting}>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => {
+                            setEditing(false);
+                            setSelectedTab(null);
+                          }}
+                          disabled={submitting}
+                        >
                           ยกเลิก
                         </Button>
                       )}
@@ -969,7 +1417,6 @@ export default function SignupClient({ slug }: { slug: string }) {
                     </div>
                   </section>
                 )}
-              </div>
             </div>
           </>
         )}
@@ -979,85 +1426,279 @@ export default function SignupClient({ slug }: { slug: string }) {
   );
 }
 
-/** ผลจับคู่สายรหัส: น้องเห็นคำใบ้ (และชื่อเมื่อถึงเวลาเฉลย) / พี่เห็นรายชื่อน้อง */
-function MatchPanel({ match }: { match: Match }) {
-  // ยังไม่ประกาศผล → ไม่แสดงอะไรเลย (ส่วนจับคู่จะโผล่เองเมื่อแอดมินประกาศ — หน้าอัปเดตสด)
-  if (!match.published) return null;
-
-  if (match.role === 'senior') {
-    const list = match.juniors ?? [];
-    return (
-      <Panel className="animate-fade-up [animation-delay:80ms]">
-        <h2 className="mb-4 flex items-center gap-2 text-lg font-extrabold">
-          <HeartHandshake className="signup-accent-text h-5 w-5" />
-          น้องรหัสของฉัน ({list.length})
-        </h2>
-        {list.length === 0 ? (
-          <p className="text-sm text-muted-foreground">รอบนี้ยังไม่มีน้องรหัส (น้องมีน้อยกว่าพี่)</p>
-        ) : (
-          <ul className="stagger grid gap-2 sm:grid-cols-2">
-            {list.map((j, i) => (
-              <li key={`${j.studentId}-${i}`} style={{ '--i': i } as React.CSSProperties} className="flex items-center gap-3 rounded-2xl border border-border bg-muted/30 p-3">
-                <span className="signup-accent-bg flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-sm font-extrabold text-white">{i + 1}</span>
-                <span className="min-w-0">
-                  <span className="block truncate font-semibold">{j.name}</span>
-                  {j.studentId && <span className="block font-mono text-xs text-muted-foreground">{j.studentId}</span>}
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
-        <p className="mt-3 flex items-center gap-1.5 text-xs text-muted-foreground">
-          <Info className="h-3.5 w-3.5 shrink-0 text-amber-500" />
-          <span>น้องเห็นคำใบ้ที่พี่กรอกไว้ — อย่าเพิ่งบอกใบ้เกินไปนะ</span>
-        </p>
-      </Panel>
-    );
+/** ไอคอนประจำแต่ละหัวปุ่มแท็บ */
+function TabIcon({ id, matchRole, editing }: { id: SignupTabId; matchRole?: 'junior' | 'senior' | null; editing?: boolean }) {
+  const cls = 'h-4 w-4 shrink-0';
+  switch (id) {
+    case 'form':
+      return editing ? <Pencil className={cls} /> : <ClipboardPenLine className={cls} />;
+    case 'login':
+      return <LogIn className={cls} />;
+    case 'card':
+      return <IdCard className={cls} />;
+    case 'activity':
+      return <CalendarCheck2 className={cls} />;
+    case 'match':
+      return matchRole === 'junior' ? <Lightbulb className={cls} /> : <HeartHandshake className={cls} />;
+    case 'clues':
+      return <Lightbulb className={cls} />;
+    case 'details':
+      return <Info className={cls} />;
+    case 'answers':
+      return <FileText className={cls} />;
   }
+}
 
-  const senior = match.senior;
-  const clues = senior?.clues ?? [];
+function tabBadgeClass(tone: SignupTabBadgeTone | undefined, active: boolean): string {
+  if (active) return 'bg-white/20 text-white';
+  switch (tone) {
+    case 'emerald':
+      return 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300';
+    case 'amber':
+      return 'bg-amber-500/15 text-amber-700 dark:text-amber-300';
+    case 'sky':
+      return 'bg-sky-500/12 text-sky-700 dark:text-sky-300';
+    default:
+      return 'bg-[var(--page-bg)] text-muted-foreground';
+  }
+}
+
+/** การ์ดกรอก/แก้ไขคำใบ้ของพี่ฉลาก/พี่รหัส (ตั้งเวลาเปิด–ปิดแยกจากฟอร์มรับสมัคร) */
+function ClueEditorPanel({
+  slug,
+  pairKind,
+  clueWindow,
+  clueStatus,
+  questions,
+  app,
+  onSaved,
+}: {
+  slug: string;
+  pairKind?: PairKind;
+  clueWindow: ClueWindow;
+  clueStatus: ClueWindowStatus;
+  questions: SurveyQuestion[];
+  app: Application;
+  onSaved: () => void;
+}) {
+  const labels = pairLabels(pairKind);
+  const buildInitialAnswers = () => {
+    const init: Record<string, SurveyAnswerValue> = {};
+    for (const q of questions) {
+      if (app.answers[q.id] !== undefined) init[q.id] = app.answers[q.id];
+    }
+    return init;
+  };
+  const buildInitialOther = () => {
+    const init: Record<string, string> = {};
+    for (const q of questions) {
+      if (app.otherAnswers[q.id]) init[q.id] = app.otherAnswers[q.id];
+    }
+    return init;
+  };
+  const filledCount = questions.filter((q) => Boolean(formatAnswerForDisplay(q, app.answers[q.id], app.otherAnswers[q.id]))).length;
+  const [clueAnswers, setClueAnswers] = useState<Record<string, SurveyAnswerValue>>(buildInitialAnswers);
+  const [clueOther, setClueOther] = useState<Record<string, string>>(buildInitialOther);
+  const [editingClue, setEditingClue] = useState(() => filledCount === 0);
+  const [missing, setMissing] = useState<string[]>([]);
+  const [saving, setSaving] = useState(false);
+
+  const startEditClue = () => {
+    setClueAnswers(buildInitialAnswers());
+    setClueOther(buildInitialOther());
+    setMissing([]);
+    setEditingClue(true);
+  };
+
+  const saveClues = async () => {
+    const bad: string[] = [];
+    let firstError: string | null = null;
+    for (const q of questions) {
+      const err = validateSurveyQuestion(q, clueAnswers[q.id], clueOther[q.id]);
+      if (err) {
+        bad.push(q.id);
+        firstError ??= err;
+      }
+    }
+    setMissing(bad);
+    if (firstError) {
+      enqueueSnackbar(firstError, { variant: 'warning' });
+      return;
+    }
+    setSaving(true);
+    try {
+      const token = await auth.currentUser?.getIdToken();
+      const res = await fetch(`/api/signup/${encodeURIComponent(slug)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+        body: JSON.stringify({ answers: clueAnswers, otherAnswers: clueOther }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        if (json.questionId) setMissing([json.questionId]);
+        throw new Error(json.error || 'บันทึกคำใบ้ไม่สำเร็จ');
+      }
+      enqueueSnackbar('บันทึกคำใบ้เรียบร้อยแล้ว', { variant: 'success' });
+      setEditingClue(false);
+      onSaved();
+    } catch (e: unknown) {
+      enqueueSnackbar(e instanceof Error ? e.message : 'บันทึกคำใบ้ไม่สำเร็จ', { variant: 'error' });
+    } finally {
+      setSaving(false);
+    }
+  };
+
   return (
-    <Panel className="animate-fade-up [animation-delay:80ms]">
-      <h2 className="mb-1 flex items-center gap-2 text-lg font-extrabold">
-        <Lightbulb className="mi mi-pulse mi-loop h-5 w-5 text-amber-500" />
-        คำใบ้จากพี่รหัส
-      </h2>
-      <p className="mb-4 text-sm text-muted-foreground">อ่านคำใบ้แล้วตามหาพี่ให้เจอในวันงาน!</p>
-      {clues.length === 0 ? (
-        <p className="text-sm text-muted-foreground">พี่ยังไม่ได้ให้คำใบ้</p>
-      ) : (
-        <ol className="space-y-2">
-          {clues.map((c, i) => (
-            <li
-              key={i}
-              className="animate-[clue-in_0.6s_var(--ease-out-expo)_backwards] rounded-2xl border border-amber-500/30 bg-amber-500/8 p-4"
-              style={{ animationDelay: `${i * 140}ms` }}
-            >
-              <p className="text-xs font-semibold text-amber-700 dark:text-amber-300">
-                คำใบ้ {i + 1} · {c.question}
-              </p>
-              <p className="mt-1 whitespace-pre-line font-semibold">{c.answer}</p>
-            </li>
-          ))}
-        </ol>
-      )}
-      <div className="mt-4 rounded-2xl border border-dashed border-border p-4 text-center">
-        {senior?.name ? (
-          <div className="animate-pop-in">
-            <p className="text-xs font-semibold text-muted-foreground">เฉลย! พี่รหัสของคุณคือ</p>
-            <p className="signup-accent-text mt-1 text-xl font-extrabold">{senior.name}</p>
-            {senior.studentId && <p className="font-mono text-xs text-muted-foreground">{senior.studentId}</p>}
-          </div>
-        ) : (
-          <p className="inline-flex items-center justify-center gap-1.5 text-sm text-muted-foreground">
-            <Lock className="h-4 w-4 shrink-0" />
-            <span>
-              ชื่อพี่จะเฉลย{match.revealAt ? ` ${dt(match.revealAt)}${remaining(match.revealAt) ? ` (อีก ${remaining(match.revealAt)})` : ''}` : 'เร็ว ๆ นี้'}
-            </span>
+    <Panel className="animate-fade-up border-amber-500/30">
+      <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <h2 className="flex items-center gap-2 text-lg font-extrabold">
+            <Lightbulb className="h-5 w-5 text-amber-500" />
+            คำใบ้จาก{labels.senior} (สำหรับ{labels.junior})
+          </h2>
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            {clueStatus === 'open'
+              ? `${labels.junior}จะเห็นคำใบ้เหล่านี้ก่อนถึงเวลาเฉลยชื่อ — แก้ไขได้ตลอดช่วงเวลาที่เปิด`
+              : clueStatus === 'upcoming'
+                ? 'ส่วนคำใบ้เปิดตามกำหนดเวลาแยกจากการรับสมัคร'
+                : 'ปิดช่วงเวลากรอกคำใบ้แล้ว'}
           </p>
-        )}
+        </div>
+        <span
+          className={cn(
+            'shrink-0 rounded-full px-2.5 py-1 text-xs font-bold',
+            clueStatus === 'open'
+              ? filledCount > 0 && !editingClue
+                ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+                : 'bg-amber-500/12 text-amber-700 dark:text-amber-300'
+              : clueStatus === 'upcoming'
+                ? 'bg-sky-500/12 text-sky-700 dark:text-sky-300'
+                : 'bg-muted text-muted-foreground'
+          )}
+        >
+          {clueStatus === 'open'
+            ? filledCount > 0 && !editingClue
+              ? 'กรอกคำใบ้แล้ว'
+              : 'เปิดให้กรอกคำใบ้'
+            : clueStatus === 'upcoming'
+              ? 'ยังไม่เปิดกรอก'
+              : 'ปิดรับคำใบ้แล้ว'}
+        </span>
       </div>
+
+      {clueStatus === 'upcoming' && (
+        <div className="flex items-center gap-3 rounded-2xl border border-dashed border-border bg-muted/30 p-4 text-sm">
+          <Clock3 className="h-5 w-5 shrink-0 text-sky-500" />
+          <div>
+            <p className="font-semibold">ยังไม่ถึงเวลากรอกคำใบ้</p>
+            {clueWindow.opensAt && (
+              <p className="text-xs text-muted-foreground">
+                เปิดให้กรอก {dts(clueWindow.opensAt)}
+                {remaining(clueWindow.opensAt) ? ` · อีก ${remaining(clueWindow.opensAt)}` : ''}
+              </p>
+            )}
+          </div>
+        </div>
+      )}
+
+      {clueStatus === 'open' && filledCount > 0 && !editingClue && (
+        <div className="space-y-3">
+          <div className="rounded-2xl border border-emerald-500/30 bg-emerald-500/[0.06] p-4">
+            <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+              <p className="flex items-center gap-1.5 text-sm font-bold text-emerald-700 dark:text-emerald-300">
+                <CheckCircle2 className="h-4 w-4 shrink-0" />
+                บันทึกคำใบ้ไว้ในระบบเรียบร้อยแล้ว
+              </p>
+              <Button size="sm" variant="outline" onClick={startEditClue} className="motion-trigger h-8 rounded-xl bg-background">
+                <Pencil className="mi mi-wiggle h-3.5 w-3.5" />
+                แก้ไขคำใบ้
+              </Button>
+            </div>
+            <dl className="space-y-2 border-t border-emerald-500/20 pt-2.5 text-sm">
+              {questions.map((q) => (
+                <div key={q.id}>
+                  <dt className="text-xs font-semibold text-muted-foreground">{q.question}</dt>
+                  <dd className="mt-0.5 whitespace-pre-line font-semibold text-foreground">
+                    {formatAnswerForDisplay(q, app.answers[q.id], app.otherAnswers[q.id]) || '—'}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          </div>
+          {clueWindow.closesAt && (
+            <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+              <CalendarClock className="h-3.5 w-3.5 text-amber-500" />
+              แก้ไขคำใบ้ได้ถึง {dts(clueWindow.closesAt)}
+              {remaining(clueWindow.closesAt) && (
+                <span className="font-semibold text-foreground">· เหลือ {remaining(clueWindow.closesAt)}</span>
+              )}
+            </p>
+          )}
+        </div>
+      )}
+
+      {clueStatus === 'open' && (filledCount === 0 || editingClue) && (
+        <div className="space-y-4">
+          {clueWindow.closesAt && (
+            <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+              <CalendarClock className="h-3.5 w-3.5 text-amber-500" />
+              ปิดรับคำใบ้ {dts(clueWindow.closesAt)}
+              {remaining(clueWindow.closesAt) && (
+                <span className="font-semibold text-foreground">· เหลือ {remaining(clueWindow.closesAt)}</span>
+              )}
+            </p>
+          )}
+          <SurveyFields
+            questions={questions}
+            answers={clueAnswers}
+            otherAnswers={clueOther}
+            onChange={(id, value) => {
+              setClueAnswers((prev) => {
+                const next = { ...prev };
+                if (value === undefined) delete next[id];
+                else next[id] = value;
+                return next;
+              });
+              setMissing((m) => (m.includes(id) ? m.filter((x) => x !== id) : m));
+            }}
+            onOtherChange={(id, value) => setClueOther((prev) => ({ ...prev, [id]: value }))}
+            missingIds={missing}
+            disabled={saving}
+          />
+          <div className="flex items-center justify-end gap-2 border-t border-[var(--page-border)] pt-3">
+            {filledCount > 0 && (
+              <Button variant="ghost" onClick={() => { setEditingClue(false); setMissing([]); }} disabled={saving}>
+                ยกเลิก
+              </Button>
+            )}
+            <Button onClick={() => void saveClues()} disabled={saving} className="motion-trigger">
+              <Save className="mi mi-pop h-4 w-4" />
+              {saving ? 'กำลังบันทึก…' : filledCount > 0 ? 'บันทึกการแก้ไข' : 'บันทึกคำใบ้'}
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {clueStatus === 'closed' && (
+        <div className="space-y-2">
+          {filledCount > 0 ? (
+            <dl className="space-y-2 rounded-2xl border border-amber-500/20 bg-amber-500/[0.05] p-4 text-sm">
+              {questions.map((q) => (
+                <div key={q.id}>
+                  <dt className="text-xs font-semibold text-amber-700 dark:text-amber-300">{q.question}</dt>
+                  <dd className="mt-0.5 whitespace-pre-line font-semibold">
+                    {formatAnswerForDisplay(q, app.answers[q.id], app.otherAnswers[q.id]) || '—'}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          ) : (
+            <p className="rounded-2xl border border-dashed border-border p-4 text-sm text-muted-foreground">
+              ยังไม่ได้กรอกคำใบ้ในช่วงเวลาที่เปิดรับ
+            </p>
+          )}
+        </div>
+      )}
     </Panel>
   );
 }

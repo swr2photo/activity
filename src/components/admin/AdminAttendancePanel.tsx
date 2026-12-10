@@ -11,17 +11,11 @@ import type { AdminProfile, AdminPermission } from '../../types/admin';
 import { normalizeDepartment, getDepartmentLabel } from '../../types/admin';
 
 import {
-  deleteActivityRecord,
-  adjustParticipantsByActivityCode,
   getActivitiesByDepartment,
+  notifyActivitiesChanged,
   type ActivityRecord
 } from '../../lib/adminFirebase';
-
-import { adminDb as db } from '../../lib/firebaseAdminClient';
-import {
-  collection, getDocs, query, where, orderBy, limit,
-  Timestamp, QueryConstraint, startAfter
-} from 'firebase/firestore';
+import { adminFetchJson } from '@/lib/adminApiClient';
 
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -204,7 +198,7 @@ const AdminAttendancePanel: React.FC<Props> = ({
 
   // Data State
   const [records, setRecords] = useState<ActivityRecord[]>([]);
-  const [lastDoc, setLastDoc] = useState<any>(null);
+  const [offset, setOffset] = useState(0);
   const [hasMore, setHasMore] = useState(true);
   const [deptActivityCodes, setDeptActivityCodes] = useState<string[] | null>(null);
   
@@ -256,7 +250,7 @@ const AdminAttendancePanel: React.FC<Props> = ({
   const perms = (currentAdmin.permissions || []) as AdminPermission[];
   const canExport = isSuperAdmin || perms.includes('export_data') || perms.includes('view_reports');
   const allowedDeptKey = normalizeDepartment(currentAdmin.department as any);
-  const isDeptScoped = allowedDeptKey !== 'all' && !fixedActivityCode;
+  const isDeptScoped = !isSuperAdmin && allowedDeptKey !== 'all' && !fixedActivityCode;
 
   // โหลดรหัสกิจกรรมของสังกัด (แทนการเทียบ activityRecords.department ที่เก็บชื่อสาขาภาษาไทย)
   useEffect(() => {
@@ -283,28 +277,16 @@ const AdminAttendancePanel: React.FC<Props> = ({
     return () => { cancelled = true; };
   }, [isDeptScoped, allowedDeptKey]);
 
-  // Batch fetch activity names ด้วย where('activityCode', 'in', chunk30) แทน 3N queries
+  // เติมชื่อกิจกรรมจาก API หากยังไม่รู้จักในแผนที่ชื่อ
   const loadActivityNames = useCallback(async (codes: string[]) => {
     const uniq = Array.from(new Set(codes.filter((c) => c && !activityNameByCode[c])));
     if (uniq.length === 0) return;
 
     const patch: Record<string, string> = {};
-    const chunks: string[][] = [];
-    for (let i = 0; i < uniq.length; i += 30) {
-      chunks.push(uniq.slice(i, i + 30));
-    }
     try {
-      const snaps = await Promise.all(
-        chunks.map((chunk) =>
-          getDocs(query(collection(db, 'activityQRCodes'), where('activityCode', 'in', chunk)))
-        )
-      );
-      snaps.forEach((snap) => {
-        snap.forEach((d) => {
-          const data: any = d.data();
-          const code = String(data.activityCode || '').trim();
-          if (code) patch[code] = data.activityName || data.nameTh || data.name || code;
-        });
+      const acts = await getActivitiesByDepartment(allowedDeptKey);
+      acts.forEach((a) => {
+        if (a.activityCode && a.activityName) patch[a.activityCode] = a.activityName;
       });
     } catch {
       // ignore
@@ -313,106 +295,61 @@ const AdminAttendancePanel: React.FC<Props> = ({
       if (!patch[c]) patch[c] = c;
     });
     setActivityNameByCode((prev) => ({ ...prev, ...patch }));
-  }, [activityNameByCode]);
+  }, [activityNameByCode, allowedDeptKey]);
 
   const loadData = useCallback(async (isLoadMore = false) => {
     if (loading) return;
-    if (isDeptScoped && deptActivityCodes === null) return;
     setLoading(true);
     setProgress(30);
 
     try {
-      const constraints: QueryConstraint[] = [];
-
+      const nextOffset = isLoadMore ? offset : 0;
+      const qs = new URLSearchParams();
+      qs.set('limit', '100');
+      qs.set('offset', String(nextOffset));
       if (fixedActivityCode) {
-        constraints.push(where('activityCode', '==', fixedActivityCode));
+        qs.set('activityCode', fixedActivityCode);
       } else if (isDeptScoped) {
-        if (!deptActivityCodes || deptActivityCodes.length === 0) {
-          setRecords([]);
-          setHasMore(false);
-          setLoading(false);
-          setProgress(0);
-          return;
-        }
-        // Firestore 'in' รองรับสูงสุด 30 ค่า — ถ้าไม่เกินกรองฝั่งเซิร์ฟเวอร์เลย
-        if (deptActivityCodes.length <= 30) {
-          constraints.push(where('activityCode', 'in', deptActivityCodes));
-        }
+        qs.set('department', allowedDeptKey);
       }
-
-      // ใช้ Firestore Timestamp ให้ตรงกับ serverTimestamp() ที่บันทึกไว้จริง
       if (filters.dateRange.start) {
         const startDate = new Date(filters.dateRange.start);
-        if (!Number.isNaN(startDate.getTime())) {
-          constraints.push(where('timestamp', '>=', Timestamp.fromDate(startDate)));
-        }
+        if (!Number.isNaN(startDate.getTime())) qs.set('from', startDate.toISOString());
       }
       if (filters.dateRange.end) {
         const endDate = new Date(filters.dateRange.end);
-        if (!Number.isNaN(endDate.getTime())) {
-          constraints.push(where('timestamp', '<=', Timestamp.fromDate(endDate)));
-        }
+        if (!Number.isNaN(endDate.getTime())) qs.set('to', endDate.toISOString());
       }
 
-      constraints.push(orderBy('timestamp', 'desc'));
-      
-      if (isLoadMore && lastDoc) {
-        constraints.push(startAfter(lastDoc));
-      }
-      
-      constraints.push(limit(100));
-
-      let snap;
-      try {
-        snap = await getDocs(query(collection(db, 'activityRecords'), ...constraints));
-      } catch (indexErr: any) {
-        // Fallback เมื่อยังไม่ได้ deploy composite index สำหรับ fixedActivityCode/dateRange + orderBy
-        if (fixedActivityCode && String(indexErr?.code || '').includes('failed-precondition')) {
-          snap = await getDocs(
-            query(collection(db, 'activityRecords'), where('activityCode', '==', fixedActivityCode), limit(500))
-          );
-        } else {
-          throw indexErr;
-        }
-      }
-      
+      const res = await adminFetchJson<{ records: Record<string, any>[]; hasMore: boolean }>(
+        `/api/admin/records?${qs.toString()}`
+      );
       setProgress(70);
 
-      let newRecords = snap.docs.map(d => {
-        const data = d.data();
-        return {
-          id: d.id,
-          ...data,
-          timestamp: data.timestamp?.toDate ? data.timestamp.toDate() : new Date(data.timestamp || Date.now())
-        } as ActivityRecord;
-      });
+      const newRecords: ActivityRecord[] = (res.records || []).map((data) => ({
+        ...data,
+        id: String(data.id),
+        timestamp: new Date(data.timestamp || Date.now()),
+      })) as ActivityRecord[];
 
-      // กรองตามสังกัดฝั่ง client เฉพาะกรณีสังกัดมีมากกว่า 30 กิจกรรม
-      if (isDeptScoped && deptActivityCodes && deptActivityCodes.length > 30) {
-        const allowedSet = new Set(deptActivityCodes);
-        newRecords = newRecords.filter((r) => allowedSet.has(r.activityCode));
+      const namePatch: Record<string, string> = {};
+      newRecords.forEach((r: any) => {
+        if (r.activityCode && r.activityName) namePatch[r.activityCode] = r.activityName;
+      });
+      if (Object.keys(namePatch).length > 0) {
+        setActivityNameByCode((prev) => ({ ...namePatch, ...prev }));
       }
-      // กรองช่วงวันที่ฝั่ง client ซ้ำกรณีตก fallback ที่ไม่ใส่ where timestamp
-      if (filters.dateRange.start) {
-        const sMs = new Date(filters.dateRange.start).getTime();
-        if (!Number.isNaN(sMs)) newRecords = newRecords.filter((r) => r.timestamp.getTime() >= sMs);
-      }
-      if (filters.dateRange.end) {
-        const eMs = new Date(filters.dateRange.end).getTime();
-        if (!Number.isNaN(eMs)) newRecords = newRecords.filter((r) => r.timestamp.getTime() <= eMs);
-      }
-      newRecords.sort((a, b) => b.timestamp.getTime() - a.timestamp.getTime());
 
       if (isLoadMore) {
-        setRecords(prev => [...prev, ...newRecords]);
+        setRecords((prev) => [...prev, ...newRecords]);
       } else {
         setRecords(newRecords);
       }
 
-      setLastDoc(snap.docs[snap.docs.length - 1]);
-      setHasMore(snap.docs.length === 100);
+      setOffset(nextOffset + newRecords.length);
+      setHasMore(Boolean(res.hasMore));
 
-      loadActivityNames(newRecords.map(r => r.activityCode));
+      void loadActivityNames(newRecords.map((r) => r.activityCode));
       setProgress(100);
     } catch (e: any) {
       console.error(e);
@@ -421,10 +358,10 @@ const AdminAttendancePanel: React.FC<Props> = ({
       setLoading(false);
       setTimeout(() => setProgress(0), 500);
     }
-  }, [allowedDeptKey, isDeptScoped, deptActivityCodes, fixedActivityCode, filters.dateRange, lastDoc, loading, enqueueSnackbar, loadActivityNames]);
+  }, [allowedDeptKey, isDeptScoped, fixedActivityCode, filters.dateRange, offset, loading, enqueueSnackbar, loadActivityNames]);
 
   useEffect(() => {
-    setLastDoc(null);
+    setOffset(0);
     loadData(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [allowedDeptKey, deptActivityCodes, fixedActivityCode, filters.dateRange.start, filters.dateRange.end]); 
@@ -479,12 +416,11 @@ const AdminAttendancePanel: React.FC<Props> = ({
 
     setLoading(true);
     try {
-       const recordsToDelete = records.filter(r => ids.includes(r.id));
-       const countMap: Record<string, number> = {};
-       recordsToDelete.forEach(r => countMap[r.activityCode] = (countMap[r.activityCode] || 0) + 1);
-
-       await Promise.all(ids.map(id => deleteActivityRecord(id)));
-       await Promise.all(Object.entries(countMap).map(([code, count]) => adjustParticipantsByActivityCode(code, -count)));
+       await adminFetchJson('/api/admin/records', {
+         method: 'DELETE',
+         body: JSON.stringify({ ids }),
+       });
+       notifyActivitiesChanged();
 
        setRecords(prev => prev.filter(r => !ids.includes(r.id)));
        setSelected([]);
@@ -503,36 +439,39 @@ const AdminAttendancePanel: React.FC<Props> = ({
         // ส่งออกข้อมูลตามตัวกรองที่ผู้ดูแลเลือกไว้ (รองรับทั้ง fixedActivityCode, activity, faculty, search, dateRange)
         let exportRows: ActivityRecord[] = filteredRecords;
 
-        // กรณีข้อมูลมีมากกว่าที่โหลดมาและไม่ได้กรองข้อความ ให้ดึงเพิ่มแบบจำกัด 5,000 แถว
-        if (hasMore && !filters.search.trim()) {
-          const constraints: QueryConstraint[] = [];
+        // กรณีข้อมูลมีมากกว่าที่โหลดมา ให้ดึงทั้งหมดตามตัวกรองจาก Neon DB
+        if (hasMore) {
+          const qs = new URLSearchParams();
+          qs.set('all', '1');
           const targetCode = fixedActivityCode || (filters.activities.length === 1 ? filters.activities[0] : undefined);
           if (targetCode) {
-            constraints.push(where('activityCode', '==', targetCode));
-          } else if (isDeptScoped && deptActivityCodes && deptActivityCodes.length > 0 && deptActivityCodes.length <= 30) {
-            constraints.push(where('activityCode', 'in', deptActivityCodes));
+            qs.set('activityCode', targetCode);
+          } else if (isDeptScoped) {
+            qs.set('department', allowedDeptKey);
           }
           if (filters.dateRange.start) {
             const s = new Date(filters.dateRange.start);
-            if (!Number.isNaN(s.getTime())) constraints.push(where('timestamp', '>=', Timestamp.fromDate(s)));
+            if (!Number.isNaN(s.getTime())) qs.set('from', s.toISOString());
           }
           if (filters.dateRange.end) {
             const e = new Date(filters.dateRange.end);
-            if (!Number.isNaN(e.getTime())) constraints.push(where('timestamp', '<=', Timestamp.fromDate(e)));
+            if (!Number.isNaN(e.getTime())) qs.set('to', e.toISOString());
           }
-          constraints.push(orderBy('timestamp', 'desc'));
-          constraints.push(limit(5000));
+          if (filters.search.trim()) {
+            qs.set('search', filters.search.trim());
+          }
 
           try {
-            const snap = await getDocs(query(collection(db, 'activityRecords'), ...constraints));
-            exportRows = snap.docs.map((d) => ({
-              id: d.id,
-              ...d.data(),
-              timestamp: d.data().timestamp?.toDate ? d.data().timestamp.toDate() : new Date(d.data().timestamp || Date.now()),
-            } as ActivityRecord));
-            if (isDeptScoped && deptActivityCodes && deptActivityCodes.length > 30) {
-              const set = new Set(deptActivityCodes);
-              exportRows = exportRows.filter((r) => set.has(r.activityCode));
+            const res = await adminFetchJson<{ records: Record<string, any>[] }>(
+              `/api/admin/records?${qs.toString()}`
+            );
+            exportRows = (res.records || []).map((d) => ({
+              ...d,
+              id: String(d.id),
+              timestamp: new Date(d.timestamp || Date.now()),
+            })) as ActivityRecord[];
+            if (filters.activities.length > 1) {
+              exportRows = exportRows.filter((r) => filters.activities.includes(r.activityCode));
             }
             if (filters.faculties.length) {
               exportRows = exportRows.filter((r) => filters.faculties.includes(String(r.faculty || 'ไม่ระบุ')));
@@ -644,7 +583,7 @@ const AdminAttendancePanel: React.FC<Props> = ({
               </div>
 
               <div className="flex gap-2">
-                <Button variant="outline" className="flex-1" onClick={() => { setLastDoc(null); loadData(false); }} disabled={loading}>
+                <Button variant="outline" className="flex-1" onClick={() => { setOffset(0); loadData(false); }} disabled={loading}>
                   <RefreshCw className={cn("h-4 w-4 mr-2", loading && "animate-spin")} /> โหลด
                 </Button>
                 {canExport && (

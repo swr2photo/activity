@@ -43,6 +43,12 @@ import {
   DropdownMenuSeparator,
 } from '@/components/ui/dropdown-menu';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
+import ActivityAccessConfigurator from './ActivityAccessConfigurator';
+import {
+  DEFAULT_ACTIVITY_ACCESS_RULES,
+  normalizeActivityAccessRules,
+  type ActivityAccessRules,
+} from '@/lib/activityEligibility';
 import { cn } from '@/lib/utils';
 import {
   MonitorPlay,
@@ -80,7 +86,8 @@ import {
   toggleActivityLive,
   reopenEndedActivity,
   createActivity,
-  archiveActivityVersion,
+  deleteActivity,
+  notifyActivitiesChanged,
   listActivityVersions,
   restoreActivityVersion,
   compareActivityVersionWithCurrent,
@@ -103,21 +110,8 @@ import SurveyBuilder from './SurveyBuilder';
 import AIImageDialog from './AIImageDialog';
 import { clearLocalDraft, formatDraftTime, loadLocalDraft, saveLocalDraft } from '@/lib/formDraft';
 
-import {
-  addDoc,
-  collection,
-  getDocs,
-  limit,
-  query,
-  serverTimestamp,
-  where,
-  doc,
-  updateDoc,
-  deleteDoc,
-  deleteField,
-  getDoc,
-} from 'firebase/firestore';
-import { adminDb as db, adminAuth as auth } from '../../lib/firebaseAdminClient';
+import { adminAuth as auth } from '../../lib/firebaseAdminClient';
+import { adminFetchJson } from '@/lib/adminApiClient';
 import { adminStorage as storage } from '../../lib/firebaseAdminStorage';
 import { ref, uploadBytes, getDownloadURL, deleteObject } from 'firebase/storage';
 import { blobToDataUrl, compressImageFile } from '../../utils/cropImage';
@@ -526,6 +520,9 @@ type CreateForm = {
 
   // ไฟล์/เอกสารแนบกิจกรรมหลัก
   files: ActivityFile[];
+
+  // สิทธิ์ผู้ลงทะเบียนเข้าร่วมกิจกรรม (บังคับสมัครล่วงหน้า / ชั้นปี / กลุ่มผู้ใช้ / ข้อยกเว้น)
+  accessRules: ActivityAccessRules;
 };
 
 const defaultForm: CreateForm = {
@@ -565,6 +562,7 @@ const defaultForm: CreateForm = {
   
   dynamicQREnabled: false,
   onsiteRegistrationPoint: '',
+  accessRules: { ...DEFAULT_ACTIVITY_ACCESS_RULES },
   sessions: [],
   surveyConfig: {
     enabled: false,
@@ -1104,17 +1102,20 @@ const QRCodeAdminPanel: React.FC<QRCodeAdminPanelProps> = ({ currentAdmin }) => 
 
   const load = async () => {};
 
+  const effectiveAdminDept: AdminDepartment =
+    currentAdmin.role === 'super_admin' ? 'all' : (currentAdmin.department as AdminDepartment);
+
   useEffect(() => {
     setLoading(true);
     const unsubscribe = subscribeActivities(
-      currentAdmin.department as AdminDepartment,
+      effectiveAdminDept,
       (data) => {
         setActivities(data);
         setLoading(false);
       }
     );
     return () => unsubscribe();
-  }, [currentAdmin.department]);
+  }, [effectiveAdminDept]);
 
   /* ---------- Create ---------- */
   const buildFreshCreateForm = (): CreateForm => {
@@ -1328,15 +1329,6 @@ const QRCodeAdminPanel: React.FC<QRCodeAdminPanelProps> = ({ currentAdmin }) => 
       const code = form.activityCode.trim().toUpperCase();
       const willPublish = mode === 'publish';
 
-      // กันซ้ำรหัสกิจกรรมทั้งระบบ (ไม่จำกัดแค่สังกัด และแก้กรณี super_admin department==='all')
-      const qDup = query(
-        collection(db, 'activityQRCodes'),
-        where('activityCode', '==', code),
-        limit(1)
-      );
-      const dupSnap = await getDocs(qDup);
-      if (!dupSnap.empty) return setErrMsg('รหัสกิจกรรมนี้มีอยู่แล้วในระบบ กรุณาใช้รหัสอื่น');
-
       const lat = typeof form.latitude === 'number' ? form.latitude : undefined;
       const lng = typeof form.longitude === 'number' ? form.longitude : undefined;
       const radius = clamp(Number(form.checkInRadius || 0) || 100, 10, 2000);
@@ -1465,18 +1457,16 @@ const QRCodeAdminPanel: React.FC<QRCodeAdminPanelProps> = ({ currentAdmin }) => 
 
         dynamicQREnabled: form.dynamicQREnabled,
         onsiteRegistrationPoint: form.onsiteRegistrationPoint.trim() || undefined,
+        accessRules: normalizeActivityAccessRules(form.accessRules),
 
         sessions: createSessions.map(s => ({
           ...s,
-          startDateTime: s.startDateTime?.toDate() || null,
-          endDateTime: s.endDateTime?.toDate() || null,
+          startDateTime: s.startDateTime?.toDate()?.toISOString() || null,
+          endDateTime: s.endDateTime?.toDate()?.toISOString() || null,
           files: s.files || [],
         })),
         surveyConfig: serializeSurveyConfig(form.surveyConfig),
         files: form.files || [],
-
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
       });
       await createActivity(qrPayload as any);
 
@@ -1519,25 +1509,19 @@ const QRCodeAdminPanel: React.FC<QRCodeAdminPanelProps> = ({ currentAdmin }) => 
       setEditActivityId(a.id);
       setQrDocId(null);
 
-      // ใช้ doc ID ตรงๆ ก่อน (แก้บั๊ก Super Admin ที่ currentAdmin.department === 'all' แล้วหาไม่เจอ)
-      let qr: any = null;
-      let qrId: string | null = null;
-      const directSnap = await getDoc(doc(db, 'activityQRCodes', a.id));
-      if (directSnap.exists()) {
-        qrId = directSnap.id;
-        qr = directSnap.data();
-      } else {
-        const qQr = query(
-          collection(db, 'activityQRCodes'),
-          where('activityCode', '==', a.activityCode),
-          limit(1)
+      // โหลดข้อมูลล่าสุดจาก Neon DB
+      let qr: any = a;
+      let qrId: string | null = a.id;
+      try {
+        const res = await adminFetchJson<{ activity?: Record<string, any> }>(
+          `/api/admin/activities/${encodeURIComponent(a.id)}`
         );
-        const snap = await getDocs(qQr);
-        if (!snap.empty) {
-          const d = snap.docs[0];
-          qrId = d.id;
-          qr = d.data();
+        if (res.activity) {
+          qr = res.activity;
+          qrId = String(res.activity.id || a.id);
         }
+      } catch {
+        /* fallback to list item */
       }
       setQrDocId(qrId);
 
@@ -1597,6 +1581,7 @@ const QRCodeAdminPanel: React.FC<QRCodeAdminPanelProps> = ({ currentAdmin }) => 
           (a as any).onsiteRegistrationPoint ||
           (qr as any)?.onsiteRegistrationPoint ||
           '',
+        accessRules: normalizeActivityAccessRules((a as any).accessRules ?? (qr as any)?.accessRules),
 
         sessions: a.sessions?.map(s => ({
           ...s,
@@ -1870,116 +1855,60 @@ const QRCodeAdminPanel: React.FC<QRCodeAdminPanelProps> = ({ currentAdmin }) => 
         );
       }
 
-      // legacy
-      try {
-        await updateDoc(
-          doc(db, 'activities', editActivityId),
-          clean({
-            activityName: form.activityName,
-            description: form.description || undefined,
-            location: form.location,
-            startDateTime: saveStart?.toDate(),
-            endDateTime: saveEnd?.toDate(),
-            checkInRadius: radius,
-            maxParticipants: max || 0,
-            isActive: willPublish,
-            userCode: form.userCode?.trim() || undefined,
-            bannerUrl: newBannerUrl || undefined,
-            bannerColor: bannerColor || undefined,
-            bannerTintColor: form.bannerTintColor || undefined,
-            bannerTintOpacity: form.bannerTintOpacity,
-
-            // ✅ mirror reg series
-            registrationCodeEnabled: shouldSaveReg ? true : false,
-            registrationCodePrefix: shouldSaveReg ? regPrefix : undefined,
-            registrationCodeDigits: shouldSaveReg ? regDigits : undefined,
-            registrationCodeStart: shouldSaveReg ? regStart : undefined,
-            registrationCodeTotal: shouldSaveReg ? regTotal : undefined,
-
-            updatedAt: serverTimestamp(),
-          })
-        );
-      } catch {}
-
-      // primary — เก็บเวอร์ชันก่อนแก้ แล้วอัปเดต
-      if (qrDocId) {
-        try {
-          const curSnap = await getDoc(doc(db, 'activityQRCodes', qrDocId));
-          if (curSnap.exists()) {
-            await archiveActivityVersion(qrDocId, curSnap.data() as any, {
-              savedBy: currentAdmin.uid || currentAdmin.email || 'admin',
-              mode: willPublish ? 'publish' : 'draft',
-              label: form.activityName || form.activityCode,
-            });
-          }
-        } catch (e) {
-          console.warn('archiveActivityVersion failed', e);
-        }
-
-        const updates: any = clean({
+      const targetId = qrDocId || editActivityId;
+      if (targetId) {
+        const updates: Record<string, any> = clean({
           activityName: form.activityName,
           headerTitle: form.headerTitle,
           location: form.location,
           latitude: lat,
           longitude: lng,
           checkInRadius: radius,
-          startDateTime: saveStart?.toDate(),
-          endDateTime: saveEnd?.toDate(),
+          startDateTime: saveStart?.toDate()?.toISOString() ?? null,
+          endDateTime: saveEnd?.toDate()?.toISOString() ?? null,
           isActive: willPublish,
           scanEnabled: form.scanEnabled,
           requiresUniversityLogin: form.requiresUniversityLogin,
           singleUserMode: form.singleUserMode,
           maxParticipants: max || 0,
-          userCode: form.userCode?.trim() || undefined,
-          bannerUrl: newBannerUrl || undefined,
-          bannerColor: bannerColor || undefined,
-          bannerTintColor: form.bannerTintColor || undefined,
+          userCode: form.userCode?.trim() || '',
+          bannerUrl: newBannerUrl || null,
+          bannerColor: bannerColor || null,
+          bannerTintColor: form.bannerTintColor || null,
           bannerTintOpacity: form.bannerTintOpacity,
 
-          // ✅ reg series config
           registrationCodeEnabled: shouldSaveReg ? true : false,
-          registrationCodePrefix: shouldSaveReg ? regPrefix : undefined,
-          registrationCodeDigits: shouldSaveReg ? regDigits : undefined,
-          registrationCodeStart: shouldSaveReg ? regStart : undefined,
-          registrationCodeTotal: shouldSaveReg ? regTotal : undefined,
-
-          // keep counters if enabled
-          registrationCodeNext: shouldSaveReg ? regNext : undefined,
-          registrationCodeAssigned: shouldSaveReg ? regAssigned : undefined,
+          registrationCodePrefix: shouldSaveReg ? regPrefix : null,
+          registrationCodeDigits: shouldSaveReg ? regDigits : null,
+          registrationCodeStart: shouldSaveReg ? regStart : null,
+          registrationCodeTotal: shouldSaveReg ? regTotal : null,
+          registrationCodeNext: shouldSaveReg ? regNext : null,
+          registrationCodeAssigned: shouldSaveReg ? regAssigned : null,
 
           dynamicQREnabled: form.dynamicQREnabled,
-          onsiteRegistrationPoint: form.onsiteRegistrationPoint.trim() || undefined,
+          onsiteRegistrationPoint: form.onsiteRegistrationPoint.trim(),
+          accessRules: normalizeActivityAccessRules(form.accessRules),
 
           sessions: saveSessions.map((s) => ({
             ...s,
-            startDateTime: s.startDateTime?.toDate() || null,
-            endDateTime: s.endDateTime?.toDate() || null,
+            startDateTime: s.startDateTime?.toDate()?.toISOString() || null,
+            endDateTime: s.endDateTime?.toDate()?.toISOString() || null,
             files: s.files || [],
           })),
           surveyConfig: serializeSurveyConfig(form.surveyConfig),
           files: form.files || [],
-
-          updatedAt: serverTimestamp(),
-          stateVersion: Date.now(),
+          description: (form.description ?? '').trim(),
+          _archiveVersion: {
+            mode: willPublish ? 'publish' : 'draft',
+            label: form.activityName || form.activityCode,
+          },
         });
 
-        if ((form.description ?? '').trim() === '') {
-          updates.description = deleteField();
-        } else {
-          updates.description = form.description.trim();
-        }
-
-        if (!shouldSaveReg) {
-          updates.registrationCodeEnabled = false;
-          updates.registrationCodePrefix = deleteField();
-          updates.registrationCodeDigits = deleteField();
-          updates.registrationCodeStart = deleteField();
-          updates.registrationCodeTotal = deleteField();
-          updates.registrationCodeNext = deleteField();
-          updates.registrationCodeAssigned = deleteField();
-        }
-
-        await updateDoc(doc(db, 'activityQRCodes', qrDocId), updates);
+        await adminFetchJson(`/api/admin/activities/${encodeURIComponent(targetId)}`, {
+          method: 'PATCH',
+          body: JSON.stringify(updates),
+        });
+        notifyActivitiesChanged();
       }
 
       if (editActivityId) clearLocalDraft(`qr_activity_draft_edit_v1:${editActivityId}`);
@@ -2015,45 +1944,13 @@ const QRCodeAdminPanel: React.FC<QRCodeAdminPanelProps> = ({ currentAdmin }) => 
     });
     if (!confirmed) return;
     try {
-      // อ้างอิง doc ID ตรงๆ ก่อน (แก้บั๊ก Super Admin ลบกิจกรรมของหน่วยงานอื่นไม่ติด)
-      let targetSnap = await getDoc(doc(db, 'activityQRCodes', a.id));
-      if (!targetSnap.exists()) {
-        const qQr = query(
-          collection(db, 'activityQRCodes'),
-          where('activityCode', '==', a.activityCode),
-          limit(1)
-        );
-        const snap = await getDocs(qQr);
-        if (!snap.empty) targetSnap = snap.docs[0] as any;
-      }
-
-      if (targetSnap.exists()) {
-        const qdata = targetSnap.data() as any;
-        try {
-          await updateDoc(targetSnap.ref, {
-            isActive: false,
-            scanEnabled: false,
-            forceRefresh: true,
-            updatedAt: serverTimestamp(),
-          });
-        } catch {}
-        try {
-          if (qdata?.bannerUrl) await deleteBannerIfOwned(qdata.bannerUrl);
-        } catch {}
-        await deleteDoc(targetSnap.ref);
-      }
-
-      // best-effort ลบเอกสาร legacy ใน activities ตาม activityCode
       try {
-        const legacySnap = await getDocs(
-          query(collection(db, 'activities'), where('activityCode', '==', a.activityCode), limit(5))
-        );
-        await Promise.all(legacySnap.docs.map((d) => deleteDoc(d.ref)));
+        if (a.bannerUrl) await deleteBannerIfOwned(a.bannerUrl);
       } catch {}
-
+      await deleteActivity(a.id);
       enqueueSnackbar('ลบกิจกรรมสำเร็จ', { variant: 'success' });
-    } catch (e) {
-      enqueueSnackbar('ลบ/ปิดกิจกรรมไม่สำเร็จ (ตรวจสอบสิทธิ์และ rules)', { variant: 'error' });
+    } catch (e: any) {
+      enqueueSnackbar(e?.message || 'ลบ/ปิดกิจกรรมไม่สำเร็จ', { variant: 'error' });
     }
   };
 
@@ -3253,6 +3150,14 @@ const QRCodeAdminPanel: React.FC<QRCodeAdminPanelProps> = ({ currentAdmin }) => 
                 </div>
               </div>
 
+              {/* สิทธิ์ผู้ลงทะเบียนเข้าร่วมกิจกรรม */}
+              <ActivityAccessConfigurator
+                activityCode={form.activityCode}
+                requiresUniversityLogin={form.requiresUniversityLogin}
+                value={form.accessRules}
+                onChange={(next) => updateForm('accessRules', next)}
+              />
+
               {/* ✅ Registration code series */}
               {RegistrationSeriesSection()}
               {SessionsSection()}
@@ -3819,6 +3724,12 @@ const QRCodeAdminPanel: React.FC<QRCodeAdminPanelProps> = ({ currentAdmin }) => 
                         </p>
                       </div>
                     )}
+                    <ActivityAccessConfigurator
+                      activityCode={form.activityCode}
+                      requiresUniversityLogin={form.requiresUniversityLogin}
+                      value={form.accessRules}
+                      onChange={(next) => updateForm('accessRules', next)}
+                    />
                   </div>
                 )}
 

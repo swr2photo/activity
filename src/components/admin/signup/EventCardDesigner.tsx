@@ -8,36 +8,67 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import EventCard from '@/components/event/EventCard';
-import { CARD_THEMES, DEFAULT_CARD_DESIGN, type CardDesign, type CardHolder, type CardTheme } from '@/lib/eventCardDesign';
+import {
+  CARD_THEMES,
+  DEFAULT_CARD_DESIGN,
+  MAX_CARD_CONTACTS,
+  contactLabelOf,
+  formatCardName,
+  guessNicknameQuestionId,
+  type CardDesign,
+  type CardHolder,
+  type CardTheme,
+  type NameStyle,
+} from '@/lib/eventCardDesign';
 import { CustomSelect } from '@/components/ui/custom-select';
+import { buddyRoleLabel, pairLabels } from '@/lib/signupBuddy';
 import { api, Field, Group, Segmented, ToggleRow, type AdminForm } from './shared';
 
-type CardResp = { enabled: boolean; design: CardDesign; updatedAt: string | null; stats: { holders: number; checked_in: number } };
+type CardResp = {
+  enabled: boolean;
+  design: CardDesign;
+  updatedAt: string | null;
+  inherited: boolean;
+  stats: { holders: number; checked_in: number };
+};
 
-/** ออกแบบบัตรเข้างาน (ใช้ร่วมกันทุกฟอร์มในงานเดียวกัน) พร้อมตัวอย่างสด */
+/** ออกแบบบัตรเข้างานของฟอร์มนี้ (แต่ละฟอร์มในงานเดียวกันมีบัตรของตัวเอง) พร้อมตัวอย่างสด */
 export default function EventCardDesigner({ eventKey, form }: { eventKey: string; form: AdminForm }) {
   const [saved, setSaved] = useState<CardResp | null>(null);
   const [design, setDesign] = useState<CardDesign>(DEFAULT_CARD_DESIGN);
   const [enabled, setEnabled] = useState(false);
   const [saving, setSaving] = useState(false);
-  const base = `/api/admin/events/${encodeURIComponent(eventKey)}/card`;
+  const base = `/api/admin/events/${encodeURIComponent(eventKey)}/card?formId=${encodeURIComponent(form.id)}`;
+  const questions = form.form.questions;
 
   const load = useCallback(async () => {
     try {
       const r = await api<CardResp>(base);
+      // ดีไซน์ร่วมเดิมอาจชี้คำถามของอีกฟอร์ม → เลือกคำถามของฟอร์มนี้ให้แทน / ตัดคำถามติดต่อที่ไม่มีในฟอร์มนี้
+      const ids = new Set(questions.map((q) => q.id));
+      const fixed: CardDesign = {
+        ...r.design,
+        nicknameQuestionId:
+          r.design.nicknameQuestionId && !ids.has(r.design.nicknameQuestionId)
+            ? guessNicknameQuestionId(questions)
+            : r.design.nicknameQuestionId,
+        contactQuestionIds: r.design.contactQuestionIds.filter((id) => ids.has(id)),
+      };
       setSaved(r);
-      setDesign(r.design);
+      setDesign(fixed);
       setEnabled(r.enabled);
     } catch (e: any) {
       enqueueSnackbar(e?.message || 'โหลดดีไซน์บัตรไม่สำเร็จ', { variant: 'error' });
     }
-  }, [base]);
+  }, [base, questions]);
   useEffect(() => {
     void load();
   }, [load]);
 
   const set = <K extends keyof CardDesign>(k: K, v: CardDesign[K]) => setDesign((d) => ({ ...d, [k]: v }));
-  const dirty = saved ? JSON.stringify(saved.design) !== JSON.stringify(design) || saved.enabled !== enabled : false;
+  const dirty = saved
+    ? saved.inherited || JSON.stringify(saved.design) !== JSON.stringify(design) || saved.enabled !== enabled
+    : false;
 
   const save = async () => {
     setSaving(true);
@@ -52,18 +83,39 @@ export default function EventCardDesigner({ eventKey, form }: { eventKey: string
     }
   };
 
-  const textQuestions = form.form.questions.filter((q) => q.type === 'text');
+  const textQuestions = questions.filter((q) => q.type === 'text');
+  const contactOptions = questions.filter((q) => q.type === 'text' || q.type === 'textarea');
+  const toggleContact = (id: string) =>
+    setDesign((d) => {
+      const has = d.contactQuestionIds.includes(id);
+      if (!has && d.contactQuestionIds.length >= MAX_CARD_CONTACTS) {
+        enqueueSnackbar(`เลือกช่องทางติดต่อได้สูงสุด ${MAX_CARD_CONTACTS} ช่อง`, { variant: 'warning' });
+        return d;
+      }
+      return { ...d, contactQuestionIds: has ? d.contactQuestionIds.filter((x) => x !== id) : [...d.contactQuestionIds, id] };
+    });
+
+  const labels = pairLabels(form.pairKind);
   const sample: CardHolder = useMemo(
     () => ({
-      name: 'นางสาวตัวอย่าง ใจดีมาก',
+      name: formatCardName(design.nameStyle, 'นางสาว', 'ตัวอย่าง', 'ใจดีมาก'),
       nickname: design.nicknameQuestionId ? 'มิวมิว' : null,
+      contacts: design.contactQuestionIds
+        .map((id) => questions.find((q) => q.id === id))
+        .filter((q): q is NonNullable<typeof q> => Boolean(q))
+        .map((q, i) => ({ label: contactLabelOf(q.question), value: i === 0 ? '@mewmew.sci' : 'mewmew_line' })),
       studentId: form.role === 'senior' ? '6810210123' : '6910210123',
       role: form.role,
-      pairLabel: design.showPair ? (form.role === 'senior' ? 'พี่รหัสของน้อง 3 คน' : 'มีพี่รหัสแล้ว — ตามหาให้เจอ!') : null,
+      roleLabel: buddyRoleLabel(form.role, form.pairKind),
+      pairLabel: design.showPair
+        ? form.role === 'senior'
+          ? `${labels.senior}ของน้อง 3 คน`
+          : `มี${labels.senior}แล้ว — ตามหาให้เจอ!`
+        : null,
       verifyUrl: `${typeof window !== 'undefined' ? window.location.origin : ''}/card/sample`,
       serial: `${form.slug.slice(0, 6).toUpperCase()}-00123`,
     }),
-    [design.nicknameQuestionId, design.showPair, form.role, form.slug]
+    [design.contactQuestionIds, design.nameStyle, design.nicknameQuestionId, design.showPair, form.pairKind, form.role, form.slug, labels.senior, questions]
   );
 
   if (!saved) return <Skeleton className="h-[32rem] rounded-2xl" />;
@@ -72,7 +124,16 @@ export default function EventCardDesigner({ eventKey, form }: { eventKey: string
   return (
     <div className="animate-section grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
       <div className="min-w-0 space-y-4">
-        <Group icon={<IdCard className="h-5 w-5" />} title="บัตรเข้างาน" description={`ใช้กับทุกฟอร์มในงาน “${eventKey}”`}>
+        <Group
+          icon={<IdCard className="h-5 w-5" />}
+          title="บัตรเข้างาน"
+          description={`เฉพาะฟอร์ม “${form.title}” — ฟอร์มอื่นในงาน “${eventKey}” ตั้งบัตรของตัวเองแยกกัน`}
+        >
+          {saved.inherited && (
+            <p className="mb-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-200">
+              ตอนนี้ยังใช้ดีไซน์ร่วมเดิมของงานอยู่ — กด “บันทึกดีไซน์บัตร” เพื่อแยกเป็นของฟอร์มนี้ (ฟอร์มอื่นจะไม่เปลี่ยนตาม)
+            </p>
+          )}
           <ToggleRow
             title="เปิดให้ผู้เข้าร่วมเห็นบัตร"
             description="ผู้ที่ตอบรับเข้าร่วมจะเห็นบัตร + QR ในหน้าสมัครของตัวเอง และบันทึกเป็นรูปได้"
@@ -172,7 +233,7 @@ export default function EventCardDesigner({ eventKey, form }: { eventKey: string
         </Group>
 
         <Group icon={<BadgeCheck className="h-5 w-5" />} title="ข้อมูลผู้ถือบัตร">
-          <Field label="แสดงชื่อเล่นตัวใหญ่จากคำถาม" hint="ฟอร์มน้องและพี่ควรใช้คำถามรหัสเดียวกัน (ชุดเริ่มต้นใช้ “nickname”)">
+          <Field label="แสดงชื่อเล่นตัวใหญ่จากคำถาม" hint="เลือกคำถามชื่อเล่นของฟอร์มนี้ (แต่ละฟอร์มตั้งแยกกันได้ ไม่ทับกัน)">
             <CustomSelect
               value={design.nicknameQuestionId ?? ''}
               onChange={(v) => set('nicknameQuestionId', v || null)}
@@ -182,6 +243,47 @@ export default function EventCardDesigner({ eventKey, form }: { eventKey: string
                 ...textQuestions.map((q) => ({ value: q.id, label: q.question, description: q.id })),
               ]}
             />
+          </Field>
+          <Field label="ชื่อบนบัตร" className="mt-3">
+            <Segmented<NameStyle>
+              value={design.nameStyle}
+              onChange={(v) => set('nameStyle', v)}
+              options={[
+                { value: 'full', label: 'คำนำหน้า+ชื่อ-สกุล' },
+                { value: 'noTitle', label: 'ชื่อ-สกุล' },
+                { value: 'first', label: 'ชื่ออย่างเดียว' },
+                { value: 'none', label: 'ไม่แสดง' },
+              ]}
+            />
+          </Field>
+          <Field
+            label={`ช่องทางติดต่อบนบัตร (เลือกได้สูงสุด ${MAX_CARD_CONTACTS})`}
+            hint="เลือกคำถามในฟอร์มนี้ที่ถาม IG / LINE / Facebook ฯลฯ — แสดงใต้ชื่อบนบัตร"
+            className="mt-3"
+          >
+            {contactOptions.length ? (
+              <div className="flex flex-wrap gap-1.5">
+                {contactOptions.map((q) => {
+                  const on = design.contactQuestionIds.includes(q.id);
+                  return (
+                    <button
+                      key={q.id}
+                      type="button"
+                      aria-pressed={on}
+                      onClick={() => toggleContact(q.id)}
+                      className={cn(
+                        'max-w-full truncate rounded-full border px-3 py-1.5 text-xs font-medium transition-colors',
+                        on ? 'border-primary bg-primary text-primary-foreground' : 'border-border bg-background hover:bg-muted'
+                      )}
+                    >
+                      {q.question}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <p className="text-xs text-muted-foreground">ฟอร์มนี้ยังไม่มีคำถามแบบข้อความให้เลือก</p>
+            )}
           </Field>
           <div className="mt-2 grid sm:grid-cols-3">
             <ToggleRow title="รหัสนักศึกษา" checked={design.showStudentId} onChange={(v) => set('showStudentId', v)} />

@@ -4,56 +4,57 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 /* ═══════════════════════════════════════════════════════════════════
-   Design Tokens — "Science Aurora"
-   น้ำเงิน ม.อ. + ฟ้าไซแอน + เขียวมรกต (ไล่สีแบบแสงออโรรา)
+   Design Tokens — "PSU SCC Twilight & Sky"
+   น้ำเงิน ม.อ. (#0B63CE) + ฟ้าไซแอน (#0EA5E9) + เขียวมิ้นต์ (#14B8A6) + ทองอุ่น (#F59E0B)
    ═══════════════════════════════════════════════════════════════════ */
 :root {
-  --background: 220 33% 98%;
-  --foreground: 224 47% 11%;
+  --background: 218 44% 98%;
+  --foreground: 222 47% 11%;
 
   --card: 0 0% 100%;
-  --card-foreground: 224 47% 11%;
+  --card-foreground: 222 47% 11%;
 
   --popover: 0 0% 100%;
-  --popover-foreground: 224 47% 11%;
+  --popover-foreground: 222 47% 11%;
 
-  --primary: 213 94% 45%;
+  --primary: 213 90% 43%;
   --primary-foreground: 0 0% 100%;
 
-  --secondary: 216 40% 95%;
-  --secondary-foreground: 224 47% 16%;
+  --secondary: 214 45% 95%;
+  --secondary-foreground: 222 47% 16%;
 
-  --muted: 216 38% 95%;
-  --muted-foreground: 218 14% 45%;
+  --muted: 215 38% 95%;
+  --muted-foreground: 218 16% 43%;
 
-  --accent: 210 60% 95%;
-  --accent-foreground: 224 47% 16%;
+  --accent: 208 75% 95%;
+  --accent-foreground: 222 47% 16%;
 
-  --destructive: 352 83% 56%;
+  --destructive: 350 84% 55%;
   --destructive-foreground: 0 0% 100%;
 
-  --border: 216 30% 90%;
-  --input: 216 28% 88%;
-  --ring: 213 94% 45%;
+  --border: 215 32% 89%;
+  --input: 215 30% 87%;
+  --ring: 213 90% 43%;
 
-  --radius: 0.875rem;
+  --radius: 0.9rem;
 
   /* แบรนด์ (ใช้กับกราฟิก/ไล่สี) */
-  --brand-1: #0a6bcf; /* PSU blue */
-  --brand-2: #06b6d4; /* cyan */
-  --brand-3: #10b981; /* emerald */
-  --brand-4: #8b5cf6; /* violet */
+  --brand-1: #0b63ce; /* PSU sapphire blue */
+  --brand-2: #0ea5e9; /* luminous sky */
+  --brand-3: #14b8a6; /* crisp aqua teal */
+  --brand-4: #6366f1; /* indigo accent */
+  --brand-warm: #f59e0b; /* warm studio amber */
   --brand-gradient: linear-gradient(120deg, var(--brand-1) 0%, var(--brand-2) 55%, var(--brand-3) 100%);
 
   /* Page / glass tokens (ใช้ทั่วทั้งฝั่งผู้ใช้) */
-  --page-bg: #f4f7fb;
-  --page-text: #0f172a;
-  --page-text-secondary: #5b6477;
-  --page-border: rgba(15, 23, 42, 0.08);
-  --page-card: rgba(255, 255, 255, 0.82);
-  --page-card-solid: rgba(255, 255, 255, 0.96);
-  --page-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 12px 32px -12px rgba(15, 23, 42, 0.12);
-  --page-shadow-lg: 0 2px 4px rgba(15, 23, 42, 0.04), 0 24px 48px -16px rgba(10, 107, 207, 0.22);
+  --page-bg: #f4f7fc;
+  --page-text: #0d162a;
+  --page-text-secondary: #536079;
+  --page-border: rgba(13, 22, 42, 0.085);
+  --page-card: rgba(255, 255, 255, 0.84);
+  --page-card-solid: rgba(255, 255, 255, 0.97);
+  --page-shadow: 0 1px 2px rgba(13, 22, 42, 0.04), 0 12px 32px -12px rgba(11, 99, 206, 0.12);
+  --page-shadow-lg: 0 2px 6px rgba(13, 22, 42, 0.05), 0 24px 48px -16px rgba(11, 99, 206, 0.22);
 
   --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
@@ -91,16 +92,18 @@
   --color-input: hsl(var(--input));
   --color-ring: hsl(var(--ring));
 
-  --color-brand-1: #0a6bcf;
-  --color-brand-2: #06b6d4;
-  --color-brand-3: #10b981;
-  --color-brand-4: #8b5cf6;
+  --color-brand-1: #0b63ce;
+  --color-brand-2: #0ea5e9;
+  --color-brand-3: #14b8a6;
+  --color-brand-4: #6366f1;
+  --color-brand-warm: #f59e0b;
 
   --radius-lg: var(--radius);
   --radius-md: calc(var(--radius) - 2px);
   --radius-sm: calc(var(--radius) - 4px);
 
-  --font-sans: var(--font-geist-sans), var(--font-thai), ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-display: var(--font-latin), var(--font-display-thai), var(--font-body-thai), "Sukhumvit Set", "Leelawadee UI", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: var(--font-latin), var(--font-body-thai), var(--font-display-thai), "Sukhumvit Set", "Leelawadee UI", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-mono: var(--font-geist-mono);
 
   /* ── Animation tokens (ใช้เป็น class animate-*) ── */
@@ -132,47 +135,48 @@
 
 /* ─── Dark Mode (class จาก next-themes) ─── */
 .dark {
-  --background: 225 39% 6%;
-  --foreground: 213 31% 96%;
+  --background: 224 44% 6%;
+  --foreground: 213 33% 96%;
 
-  --card: 224 35% 10%;
-  --card-foreground: 213 31% 96%;
+  --card: 223 38% 10%;
+  --card-foreground: 213 33% 96%;
 
-  --popover: 224 35% 10%;
-  --popover-foreground: 213 31% 96%;
+  --popover: 223 38% 10%;
+  --popover-foreground: 213 33% 96%;
 
-  --primary: 208 96% 62%;
+  --primary: 207 96% 62%;
   --primary-foreground: 222 47% 8%;
 
-  --secondary: 222 26% 16%;
-  --secondary-foreground: 213 31% 96%;
+  --secondary: 222 28% 16%;
+  --secondary-foreground: 213 33% 96%;
 
-  --muted: 222 26% 15%;
-  --muted-foreground: 216 16% 66%;
+  --muted: 222 28% 15%;
+  --muted-foreground: 216 18% 67%;
 
-  --accent: 222 26% 17%;
-  --accent-foreground: 213 31% 96%;
+  --accent: 220 30% 18%;
+  --accent-foreground: 213 33% 96%;
 
-  --destructive: 352 75% 58%;
+  --destructive: 350 78% 60%;
   --destructive-foreground: 0 0% 100%;
 
-  --border: 222 22% 19%;
-  --input: 222 22% 21%;
-  --ring: 208 96% 62%;
+  --border: 222 24% 19%;
+  --input: 222 24% 21%;
+  --ring: 207 96% 62%;
 
-  --brand-1: #3b9cff;
-  --brand-2: #22d3ee;
-  --brand-3: #34d399;
-  --brand-4: #a78bfa;
+  --brand-1: #4da3ff;
+  --brand-2: #38bdf8;
+  --brand-3: #2dd4bf;
+  --brand-4: #818cf8;
+  --brand-warm: #fbbf24;
 
-  --page-bg: #070b14;
-  --page-text: #eef2f8;
-  --page-text-secondary: #94a0b8;
-  --page-border: rgba(255, 255, 255, 0.08);
-  --page-card: rgba(15, 21, 36, 0.78);
-  --page-card-solid: rgba(15, 21, 36, 0.96);
-  --page-shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 16px 40px -16px rgba(0, 0, 0, 0.6);
-  --page-shadow-lg: 0 2px 4px rgba(0, 0, 0, 0.3), 0 28px 56px -18px rgba(34, 211, 238, 0.18);
+  --page-bg: #060b16;
+  --page-text: #eef3fb;
+  --page-text-secondary: #97a5bf;
+  --page-border: rgba(148, 163, 184, 0.13);
+  --page-card: rgba(13, 21, 38, 0.8);
+  --page-card-solid: rgba(13, 21, 38, 0.96);
+  --page-shadow: 0 1px 2px rgba(0, 0, 0, 0.35), 0 16px 40px -16px rgba(0, 0, 0, 0.65);
+  --page-shadow-lg: 0 2px 6px rgba(0, 0, 0, 0.35), 0 28px 56px -18px rgba(56, 189, 248, 0.2);
 
   color-scheme: dark;
 }
@@ -187,6 +191,10 @@
   html, body {
     height: 100%;
     width: 100%;
+    touch-action: pan-x pan-y;
+    overscroll-behavior-x: none;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
   }
 
   html {
@@ -206,6 +214,10 @@
     min-height: 100svh;
     min-height: 100vh;
     overflow-x: hidden;
+  }
+
+  h1, h2, h3 {
+    font-family: var(--font-display);
   }
 
   ::selection {
@@ -438,8 +450,18 @@
 
 /* ข้อความไล่สีแบรนด์ */
 @utility text-gradient-brand {
-  background-image: linear-gradient(110deg, var(--brand-1), var(--brand-2) 45%, var(--brand-3) 90%);
+  background-image: linear-gradient(110deg, var(--brand-1), var(--brand-2) 52%, var(--brand-3) 95%);
   background-size: 200% auto;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  color: transparent;
+}
+
+/* ข้อความไล่สีบนปก Cinematic — ฟ้าสกายเชื่อมทองอุ่นเข้ากับโทนภาพอาคาร ม.อ. */
+@utility text-gradient-hero {
+  background-image: linear-gradient(104deg, #93c5fd 0%, #38bdf8 52%, #fde68a 100%);
+  background-size: 100% 100%;
   -webkit-background-clip: text;
   background-clip: text;
   -webkit-text-fill-color: transparent;
@@ -614,6 +636,36 @@
     to { opacity: 1; transform: none; }
   }
 }
+
+/* ── การ์ตูนมาสคอต (น้อง SCC Bot) เคลื่อนไหวละมุน ── */
+@keyframes mascot-bob {
+  0%, 100% { transform: translate3d(0, 0, 0); }
+  50% { transform: translate3d(0, -4.5px, 0); }
+}
+@keyframes mascot-blink {
+  0%, 92%, 100% { transform: scaleY(1); }
+  96% { transform: scaleY(0.12); }
+}
+@keyframes mascot-tilt {
+  0%, 100% { transform: rotate(0deg); }
+  25% { transform: rotate(-5deg); }
+  75% { transform: rotate(4deg); }
+}
+@keyframes mascot-zzz {
+  0% { opacity: 0; transform: translate3d(0, 4px, 0) scale(0.75); }
+  40% { opacity: 1; }
+  100% { opacity: 0; transform: translate3d(6px, -10px, 0) scale(1.1); }
+}
+@keyframes mascot-spark {
+  0%, 100% { opacity: 0.45; transform: scale(0.85); }
+  50% { opacity: 1; transform: scale(1.18); }
+}
+
+.mascot-bob { animation: mascot-bob 3.6s ease-in-out infinite; }
+.mascot-blink { transform-box: fill-box; transform-origin: center; animation: mascot-blink 4.4s ease-in-out infinite; }
+.mascot-tilt { transform-box: fill-box; transform-origin: center; animation: mascot-tilt 3.2s ease-in-out infinite; }
+.mascot-zzz { animation: mascot-zzz 2.8s ease-out infinite; }
+.mascot-spark { transform-box: fill-box; transform-origin: center; animation: mascot-spark 2.1s ease-in-out infinite; }
 
 /* ═══════════════════════════════════════════════════════════════════
    Reduced motion — เคารพการตั้งค่าของผู้ใช้
@@ -792,37 +844,55 @@ html.dark .shadow-slate-200\/50 { --tw-shadow-color: rgb(0 0 0 / 0.4); }
   .signup-hero::after { animation: none; }
 }
 
-/* ---------- หน้าแรก: hero ตามธีม (สว่าง = ฟ้าอ่อนสะอาดตา / มืด = น้ำเงินเข้มลึก) ---------- */
+/* ---------- หน้าแรก: ปก Cinematic เต็มจอ (ภาพ/วิดีโอพื้นหลัง + ข้อความสว่างอ่านชัดทุกธีม) ---------- */
 .home-shell {
-  background: #e9f0f8;
-}
-.dark .home-shell {
   background: #050914;
 }
 .home-hero {
-  --hero-base: #e9f0f8;
-  --hero-ink: #0f172a;
-  --hero-muted: #475569;
-  --hero-chip-bg: rgba(255, 255, 255, 0.72);
-  --hero-chip-border: rgba(15, 23, 42, 0.08);
-  --hero-atom-glow: rgba(14, 165, 233, 0.14);
-  color: var(--hero-ink);
-  background:
-    radial-gradient(55% 65% at 74% 46%, rgba(14, 165, 233, 0.16) 0%, transparent 70%),
-    radial-gradient(45% 55% at 12% 18%, rgba(10, 107, 207, 0.1) 0%, transparent 70%),
-    radial-gradient(40% 40% at 30% 95%, rgba(16, 185, 129, 0.1) 0%, transparent 70%),
-    linear-gradient(180deg, #f8fbfe 0%, #eef4fa 55%, #e9f0f8 100%);
-}
-.dark .home-hero {
   --hero-base: #050914;
   --hero-ink: #ffffff;
-  --hero-muted: rgba(255, 255, 255, 0.66);
-  --hero-chip-bg: rgba(255, 255, 255, 0.06);
-  --hero-chip-border: rgba(255, 255, 255, 0.12);
-  --hero-atom-glow: rgba(56, 189, 248, 0.16);
-  background:
-    radial-gradient(55% 65% at 74% 46%, rgba(14, 116, 144, 0.34) 0%, transparent 70%),
-    radial-gradient(45% 55% at 12% 18%, rgba(10, 107, 207, 0.28) 0%, transparent 70%),
-    radial-gradient(40% 40% at 30% 95%, rgba(16, 185, 129, 0.14) 0%, transparent 70%),
-    linear-gradient(180deg, #050914 0%, #07122a 55%, #050914 100%);
+  --hero-muted: rgba(241, 245, 249, 0.84);
+  --hero-chip-bg: rgba(15, 23, 42, 0.42);
+  --hero-chip-border: rgba(255, 255, 255, 0.2);
+  color: var(--hero-ink);
+  background: #050914;
+}
+
+/* ---------- ธีมคริสต์มาส: ก้อนหิมะและเกล็ดหิมะเล็ก ๆ เกาะขอบบนของปุ่ม ---------- */
+@layer components {
+  .christmas-snow-btn,
+  [role="tab"][aria-selected="true"] {
+    position: relative;
+  }
+  .christmas-snow-btn::before,
+  [role="tab"][aria-selected="true"]::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: -2px;
+    height: 11px;
+    pointer-events: none;
+    z-index: 2;
+    background-image:
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 8'%3E%3Cpath d='M1 5.2C3 2.1 7.2 1.2 10.5 2.5C13 0.7 18.2 0.7 21 2.7C24 1.8 28.4 2.5 31 5.2C27.5 6.8 23.2 5.4 19.5 6.6C15.5 7.4 11.4 5.5 7.5 6.4C4.6 7 2.4 6.4 1 5.2Z' fill='%23ffffff' fill-opacity='0.96' stroke='%2393c5fd' stroke-opacity='0.65' stroke-width='0.65'/%3E%3C/svg%3E"),
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 22 11'%3E%3Cg stroke='%23ffffff' stroke-width='1.1' stroke-linecap='round' opacity='0.96'%3E%3Cline x1='15' y1='1.8' x2='15' y2='8.8'/%3E%3Cline x1='12' y1='3.5' x2='18' y2='7.1'/%3E%3Cline x1='18' y1='3.5' x2='12' y2='7.1'/%3E%3C/g%3E%3Cg stroke='%2360a5fa' stroke-width='0.55' stroke-linecap='round' opacity='0.68'%3E%3Cline x1='15' y1='2.3' x2='15' y2='8.3'/%3E%3Cline x1='12.4' y1='3.8' x2='17.6' y2='6.8'/%3E%3Cline x1='17.6' y1='3.8' x2='12.4' y2='6.8'/%3E%3C/g%3E%3Ccircle cx='6.2' cy='4.2' r='1.35' fill='%23ffffff' stroke='%2393c5fd' stroke-width='0.45'/%3E%3Ccircle cx='2.6' cy='6.6' r='0.95' fill='%23bae6fd'/%3E%3C/svg%3E");
+    background-position: 8px 0, calc(100% - 6px) 0;
+    background-size: 28px 7px, 20px 10px;
+    background-repeat: no-repeat;
+    filter: drop-shadow(0 1px 1.5px rgba(14, 116, 206, 0.16));
+  }
+  .christmas-snow-btn.shine::before {
+    top: 0;
+  }
+  .dark .christmas-snow-btn::before,
+  .dark [role="tab"][aria-selected="true"]::before {
+    filter: drop-shadow(0 1px 2.5px rgba(186, 230, 253, 0.32));
+  }
+}
+@media print {
+  .christmas-snow-btn::before,
+  [role="tab"][aria-selected="true"]::before {
+    display: none;
+  }
 }

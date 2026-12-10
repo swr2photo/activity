@@ -13,6 +13,20 @@ export type MatchPerson = { appId: number; studentId: string | null };
 export type MatchStrategy = 'random' | 'code-line';
 export type Rng = (maxExclusive: number) => number;
 
+/** รุ่นจากรหัสนักศึกษา = 2 หลักแรก (เช่น 68) — ไม่มีรหัส = '' */
+export const cohortOf = (studentId: string | null) =>
+  studentId && /^\d{2}/.test(studentId) ? studentId.slice(0, 2) : '';
+
+/** กรองรายชื่อตามรุ่นที่เลือก (null/undefined = ทุกรุ่น) */
+export function filterParticipantsByCohorts(
+  list: readonly MatchPerson[],
+  allowed?: readonly string[] | null
+): MatchPerson[] {
+  if (!allowed) return list.slice();
+  const set = new Set(allowed);
+  return list.filter((p) => set.has(cohortOf(p.studentId)));
+}
+
 export type MatchResult = {
   pairs: { juniorAppId: number; seniorAppId: number }[];
   stats: {
@@ -85,7 +99,7 @@ export function computeMatches(
   juniorsIn: readonly MatchPerson[],
   seniorsIn: readonly MatchPerson[],
   strategy: MatchStrategy,
-  opts: { suffixDigits?: number; rng?: Rng } = {}
+  opts: { suffixDigits?: number; rng?: Rng; existingCounts?: ReadonlyMap<number, number> } = {}
 ): MatchResult {
   const rng = opts.rng ?? mathRng;
   const digits = Math.min(6, Math.max(1, opts.suffixDigits ?? 2));
@@ -97,10 +111,40 @@ export function computeMatches(
 
   const juniors = shuffle(juniorsIn, rng);
   const seniors = shuffle(seniorsIn, rng);
-  const base = Math.floor(J / S);
-  const extra = J % S;
-  // หลังสุ่มลำดับพี่แล้ว: extra คนแรกรับได้ base+1 ที่เหลือ base (สุ่มว่าใครได้เพิ่ม → ยุติธรรม)
-  const cap = seniors.map((_, i) => base + (i < extra ? 1 : 0));
+  // จำนวนน้องที่พี่แต่ละคนมีอยู่แล้ว (ใช้ตอนเติมเฉพาะน้องที่ยังไม่มีพี่ เพื่อเติมให้พี่ที่มีน้องน้อยที่สุดก่อน)
+  const existing = seniors.map((s) => Math.max(0, Math.floor(opts.existingCounts?.get(s.appId) ?? 0)));
+  const cap = new Array<number>(S).fill(0);
+  if (existing.every((c) => c === 0)) {
+    const base = Math.floor(J / S);
+    const extra = J % S;
+    // หลังสุ่มลำดับพี่แล้ว: extra คนแรกรับได้ base+1 ที่เหลือ base (สุ่มว่าใครได้เพิ่ม → ยุติธรรม)
+    for (let i = 0; i < S; i++) cap[i] = base + (i < extra ? 1 : 0);
+  } else {
+    // Water-filling: เติมที่ว่างให้กลุ่มพี่ที่มีน้องน้อยที่สุดก่อนทีละระดับ
+    const order = seniors.map((_, i) => i).sort((a, b) => existing[a] - existing[b]);
+    let rem = J;
+    let level = existing[order[0]];
+    let width = 1;
+    while (rem > 0) {
+      while (width < S && existing[order[width]] <= level) width++;
+      const nextLevel = width < S ? existing[order[width]] : Infinity;
+      const diff = nextLevel - level;
+      const fullSteps = diff === Infinity ? Math.floor(rem / width) : Math.min(diff, Math.floor(rem / width));
+      if (fullSteps > 0) {
+        level += fullSteps;
+        rem -= fullSteps * width;
+      } else {
+        break;
+      }
+    }
+    // สุ่มผู้ได้ +1 ในระดับเดียวกันอย่างยุติธรรม
+    const plateau = shuffle(order.slice(0, width), rng);
+    const bonusSet = new Set(plateau.slice(0, rem));
+    for (let p = 0; p < width; p++) {
+      const idx = order[p];
+      cap[idx] = Math.max(0, level + (bonusSet.has(idx) ? 1 : 0) - existing[idx]);
+    }
+  }
   const assigned = new Array<number>(S).fill(0);
   const pairs: MatchResult['pairs'] = [];
   let sameLine = 0;
@@ -157,7 +201,7 @@ export function computeMatches(
     }
   }
 
-  const counts = assigned;
+  const counts = assigned.map((a, i) => existing[i] + a);
   return {
     pairs,
     stats: {

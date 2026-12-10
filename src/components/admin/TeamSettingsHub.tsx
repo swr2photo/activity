@@ -3,8 +3,8 @@
 import React, { useEffect, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { FileText, Settings, ShieldCheck } from 'lucide-react';
-import type { AdminPermission, AdminProfile } from '@/types/admin';
-import { ROLE_PERMISSIONS } from '@/types/admin';
+import type { AdminProfile } from '@/types/admin';
+import { can } from '@/types/admin';
 import { PageHeader } from './shared/PageHeader';
 import { cn } from '@/lib/utils';
 import { Spinner } from '@/components/ui/spinner';
@@ -39,14 +39,9 @@ export default function TeamSettingsHub({
   currentAdmin,
   initialTab = 'admins',
 }: TeamSettingsHubProps) {
-  const perms: AdminPermission[] = Array.isArray(currentAdmin.permissions)
-    ? currentAdmin.permissions
-    : (ROLE_PERMISSIONS[currentAdmin.role] ?? []);
-
-  const isSuper = currentAdmin.role === 'super_admin';
-  const canManageAdmins = isSuper || perms.includes('manage_admins');
-  const canSystemSettings = isSuper || perms.includes('system_settings');
-  const canViewLogs = isSuper;
+  const canManageAdmins = can(currentAdmin, 'manage_admins');
+  const canSystemSettings = can(currentAdmin, 'system_settings');
+  const canViewLogs = can(currentAdmin, 'view_audit_logs');
 
   const tabs: Array<{
     id: TeamSettingsTab;
@@ -56,7 +51,7 @@ export default function TeamSettingsHub({
   }> = [
     {
       id: 'admins',
-      label: 'ทีมแอดมิน & คำเชิญ',
+      label: 'ทีมแอดมิน & สิทธิ์',
       icon: <ShieldCheck className="mi mi-draw h-4 w-4" />,
       allowed: canManageAdmins,
     },
@@ -107,7 +102,7 @@ export default function TeamSettingsHub({
     <div className="space-y-5 w-full min-w-0">
       <PageHeader
         title="ทีมแอดมิน & ตั้งค่าระบบ"
-        subtitle="จัดการผู้ดูแลระบบ คำเชิญ ตั้งค่าส่วนกลาง และตรวจสอบบันทึกการใช้งาน"
+        subtitle="จัดการผู้ดูแลระบบ คำเชิญ สิทธิ์การเข้าถึงแบบละเอียด ตั้งค่าส่วนกลาง และตรวจสอบบันทึกการใช้งาน"
         icon={<Settings className="h-6 w-6" />}
       />
 

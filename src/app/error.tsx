@@ -6,11 +6,11 @@ import {
   RotateCcw,
   Home,
   Copy,
-  TriangleAlert,
   ChevronDown,
   X,
 } from 'lucide-react';
 import { useRouter, usePathname } from 'next/navigation';
+import SccMascot from '@/components/graphics/SccMascot';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -114,13 +114,13 @@ export default function GlobalError({
           'w-full max-w-[760px] overflow-hidden shadow-[0_24px_64px_rgba(0,0,0,0.12)]'
         )}
       >
-        <div className="flex items-center gap-4 border-b border-border/50 bg-gradient-to-br from-destructive/15 to-[var(--page-card)] p-4 md:p-6">
-          <div className="grid h-14 w-14 shrink-0 place-items-center rounded-lg bg-destructive/10 shadow-[inset_0_0_0_1px_rgba(239,68,68,0.12)] animate-[float_5s_ease-in-out_infinite]">
-            <TriangleAlert className="h-6 w-6 text-destructive" />
+        <div className="flex items-center gap-4 border-b border-border/50 bg-gradient-to-br from-rose-500/12 via-sky-500/5 to-[var(--page-card)] p-4 md:p-6">
+          <div className="grid h-16 w-16 shrink-0 place-items-center rounded-2xl bg-rose-500/10 ring-1 ring-rose-400/25">
+            <SccMascot mood="error" variant="bust" className="h-14 w-14" />
           </div>
 
           <div className="min-w-0 flex-1">
-            <h2 className="text-lg font-extrabold text-foreground">
+            <h2 className="font-display text-lg font-bold text-foreground">
               เกิดข้อผิดพลาดในการทำงาน
             </h2>
             <p className="truncate text-sm text-muted-foreground">

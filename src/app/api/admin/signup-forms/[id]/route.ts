@@ -1,10 +1,12 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { after, NextRequest, NextResponse } from 'next/server';
 import { ApiAuthError, verifyAdminToken } from '@/lib/apiAuth';
 import { DbNotConfiguredError, getSql } from '@/lib/db';
 import { randomBytes } from 'crypto';
-import { ACCENTS, mapForm, normalizeFormContent, packFormJson, slugifyEventKey } from '@/lib/signup';
+import { ACCENTS, mapForm, normalizeClueWindow, normalizeFormContent, normalizePairKind, packFormJson, slugifyEventKey } from '@/lib/signup';
+import { normalizeLinkedActivityCode } from '@/lib/signupActivityLink';
 import { normalizeEligibilityRules } from '@/lib/signupEligibility';
-import { publishRealtime, RealtimeChannel } from '@/lib/realtime';
+import { publishEventForms, publishRealtime, RealtimeChannel } from '@/lib/realtime';
+import { triggerEventSheetAutoSync } from '@/lib/googleSheetsSync';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -30,7 +32,7 @@ const toTs = (v: unknown) => {
 /** PUT — บันทึกการตั้งค่า + คำถามเพิ่มเติม */
 export async function PUT(req: NextRequest, { params }: Ctx) {
   try {
-    await verifyAdminToken(req, { requiredPermission: 'manage_activities' });
+    await verifyAdminToken(req, { requiredPermission: 'manage_signup_forms' });
     const { id } = await params;
     if (!UUID.test(id)) return NextResponse.json({ error: 'ไม่พบฟอร์ม' }, { status: 404 });
     const b = (await req.json().catch(() => ({}))) as Record<string, unknown>;
@@ -73,15 +75,32 @@ export async function PUT(req: NextRequest, { params }: Ctx) {
     if (opensAt && closesAt && opensAt >= closesAt) {
       return NextResponse.json({ error: 'เวลาปิดรับต้องอยู่หลังเวลาเปิดรับ' }, { status: 422 });
     }
+    const sql = getSql();
+    const [prevRow] = (await sql`select event_key, form from signup_forms where id = ${id} limit 1`) as Array<{
+      event_key: string | null;
+      form: Record<string, unknown> | null;
+    }>;
+    const prevFormJson = prevRow?.form && typeof prevRow.form === 'object' ? prevRow.form : {};
+
+    const hasOwn = (k: string) => Object.prototype.hasOwnProperty.call(b, k);
     const normalized = normalizeFormContent(b.form);
     const questionIds = new Set(normalized.questions.map((q) => q.id));
     const clueIds = Array.isArray(b.clueQuestionIds)
       ? b.clueQuestionIds.map(String).filter((x) => questionIds.has(x)).slice(0, 20)
       : [];
-    const content = packFormJson(normalized, eligibilityRules);
+    const pairKind = normalizePairKind(hasOwn('pairKind') ? b.pairKind : prevFormJson.pairKind);
+    const clueWindow = normalizeClueWindow(hasOwn('clueWindow') ? b.clueWindow : prevFormJson.clueWindow);
+    const linkedActivityCode = normalizeLinkedActivityCode(
+      hasOwn('linkedActivityCode') ? b.linkedActivityCode : prevFormJson.linkedActivityCode
+    );
+    if (clueWindow.separate && clueWindow.opensAt && clueWindow.closesAt && clueWindow.opensAt >= clueWindow.closesAt) {
+      return NextResponse.json({ error: 'เวลาปิดรับคำใบ้ต้องอยู่หลังเวลาเปิดรับคำใบ้' }, { status: 422 });
+    }
+    const content = packFormJson(normalized, eligibilityRules, b.eventSchedule, { pairKind, clueWindow, linkedActivityCode });
     const text = (v: unknown, max: number) => String(v ?? '').trim().slice(0, max) || null;
+    const eventKey = slugifyEventKey(b.eventKey);
 
-    const rows = await getSql()`
+    const rows = await sql`
       update signup_forms set
         slug = ${slug}, title = ${title}, description = ${text(b.description, 4000)},
         is_open = ${b.isOpen === true}, opens_at = ${opensAt}, closes_at = ${closesAt},
@@ -89,7 +108,7 @@ export async function PUT(req: NextRequest, { params }: Ctx) {
         id_prefixes = ${prefixes},
         capacity = ${Number.isFinite(capacity as number) && (capacity as number) > 0 ? capacity : null},
         allow_edit = ${b.allowEdit !== false}, edit_until = ${editUntil},
-        event_key = ${slugifyEventKey(b.eventKey)}, role = ${role},
+        event_key = ${eventKey}, role = ${role},
         rsvp_enabled = ${b.rsvpEnabled === true}, rsvp_question = ${text(b.rsvpQuestion, 200)},
         auto_approve = ${b.autoApprove === true}, show_count = ${b.showCount !== false},
         confirm_message = ${text(b.confirmMessage, 1000)}, accent = ${accent},
@@ -103,6 +122,8 @@ export async function PUT(req: NextRequest, { params }: Ctx) {
     `;
     if (!rows[0]) return NextResponse.json({ error: 'ไม่พบฟอร์ม' }, { status: 404 });
     publishRealtime(RealtimeChannel.signupForm(id), RealtimeChannel.signupForms);
+    if (eventKey) await publishEventForms(eventKey);
+    after(() => triggerEventSheetAutoSync(prevRow?.event_key ?? null, eventKey));
     return NextResponse.json({ form: mapForm(rows[0]) });
   } catch (err) {
     return fail(err);
@@ -112,12 +133,13 @@ export async function PUT(req: NextRequest, { params }: Ctx) {
 /** DELETE — ลบฟอร์ม (ใบสมัครทั้งหมดของฟอร์มนี้ถูกลบตาม) */
 export async function DELETE(req: NextRequest, { params }: Ctx) {
   try {
-    await verifyAdminToken(req, { requiredPermission: 'manage_activities' });
+    await verifyAdminToken(req, { requiredPermission: 'manage_signup_forms' });
     const { id } = await params;
     if (!UUID.test(id)) return NextResponse.json({ error: 'ไม่พบฟอร์ม' }, { status: 404 });
-    const rows = await getSql()`delete from signup_forms where id = ${id} returning id`;
+    const rows = (await getSql()`delete from signup_forms where id = ${id} returning id, event_key`) as Array<{ id: string; event_key: string | null }>;
     if (!rows[0]) return NextResponse.json({ error: 'ไม่พบฟอร์ม' }, { status: 404 });
     publishRealtime(RealtimeChannel.signupForm(id), RealtimeChannel.signupForms);
+    after(() => triggerEventSheetAutoSync(rows[0].event_key));
     return NextResponse.json({ ok: true });
   } catch (err) {
     return fail(err);
@@ -130,7 +152,7 @@ export async function DELETE(req: NextRequest, { params }: Ctx) {
  */
 export async function POST(req: NextRequest, { params }: Ctx) {
   try {
-    await verifyAdminToken(req, { requiredPermission: 'manage_activities' });
+    await verifyAdminToken(req, { requiredPermission: 'manage_signup_forms' });
     const { id } = await params;
     if (!UUID.test(id)) return NextResponse.json({ error: 'ไม่พบฟอร์ม' }, { status: 404 });
     const b = (await req.json().catch(() => ({}))) as { action?: string };

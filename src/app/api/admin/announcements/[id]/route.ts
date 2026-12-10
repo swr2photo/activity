@@ -16,7 +16,7 @@ const idOf = async (params: Ctx['params']) => {
 /** PUT — แก้ไขประกาศ (ส่งข้อมูลทั้งชุด) */
 export async function PUT(req: NextRequest, { params }: Ctx) {
   try {
-    await verifyAdminToken(req, { requiredPermission: 'manage_activities' });
+    await verifyAdminToken(req, { requiredPermission: 'manage_signup_forms' });
     const id = await idOf(params);
     if (!id) return NextResponse.json({ error: 'ไม่พบประกาศ' }, { status: 404 });
     const c = cleanAnnouncementInput((await req.json().catch(() => ({}))) as Record<string, unknown>);
@@ -41,7 +41,7 @@ export async function PUT(req: NextRequest, { params }: Ctx) {
 /** DELETE — ลบประกาศ */
 export async function DELETE(req: NextRequest, { params }: Ctx) {
   try {
-    await verifyAdminToken(req, { requiredPermission: 'manage_activities' });
+    await verifyAdminToken(req, { requiredPermission: 'manage_signup_forms' });
     const id = await idOf(params);
     if (!id) return NextResponse.json({ error: 'ไม่พบประกาศ' }, { status: 404 });
     const rows = await getSql()`delete from signup_announcements where id = ${id} returning id`;

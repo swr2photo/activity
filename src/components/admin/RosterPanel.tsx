@@ -23,6 +23,8 @@ type Row = {
   first_name: string;
   last_name: string;
   cohort: number | null;
+  faculty?: string | null;
+  department?: string | null;
   linked: boolean;
   linked_at: string | null;
   last_login_at: string | null;
@@ -49,6 +51,7 @@ export default function RosterPanel() {
   const [updatedAt, setUpdatedAt] = useState<number | null>(null);
   const [dialog, setDialog] = useState<{ kind: 'add' } | { kind: 'edit'; row: RosterRowLite } | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
+  const [syncingProfiles, setSyncingProfiles] = useState(false);
   const confirm = useConfirm();
 
   useEffect(() => {
@@ -126,16 +129,48 @@ export default function RosterPanel() {
   const summary = data?.summary;
   const pct = summary && summary.total > 0 ? Math.round((summary.linked / summary.total) * 100) : 0;
 
+  const syncProfiles = async () => {
+    setSyncingProfiles(true);
+    try {
+      const token = await adminAuth.currentUser?.getIdToken();
+      const res = await fetch('/api/admin/roster/sync-profiles', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({ cohort: cohort || null }),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        matchedProfiles?: number;
+        updatedProfiles?: number;
+        updatedRecords?: number;
+      };
+      if (!res.ok) throw new Error(json.error || `HTTP ${res.status}`);
+      enqueueSnackbar(
+        `ซิงก์โปรไฟล์สำเร็จ (อัปเดต ${json.updatedProfiles ?? 0} จาก ${json.matchedProfiles ?? 0} บัญชีที่พบบนระบบ)`,
+        { variant: 'success' }
+      );
+      await load(true);
+    } catch (e: unknown) {
+      enqueueSnackbar(e instanceof Error ? e.message : 'ซิงก์โปรไฟล์ไม่สำเร็จ', { variant: 'error' });
+    } finally {
+      setSyncingProfiles(false);
+    }
+  };
+
   const exportCsv = () => {
     if (!data?.rows.length) return;
     const cell = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
     const lines = [
-      ['รหัสนักศึกษา', 'คำนำหน้า', 'ชื่อ', 'นามสกุล', 'เข้าระบบแล้ว', 'เข้าระบบล่าสุด'],
+      ['รหัสนักศึกษา', 'คำนำหน้า', 'ชื่อ', 'นามสกุล', 'สาขาวิชา', 'เข้าระบบแล้ว', 'เข้าระบบล่าสุด'],
       ...data.rows.map((r) => [
         r.student_id,
         r.title,
         r.first_name,
         r.last_name,
+        r.department || '',
         r.linked ? 'ใช่' : 'ยังไม่เข้า',
         r.last_login_at ? formatThai(new Date(r.last_login_at), { dateStyle: 'medium', timeStyle: 'short' }) : '',
       ]),
@@ -246,10 +281,20 @@ export default function RosterPanel() {
               </button>
             ))}
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <Button onClick={() => setDialog({ kind: 'add' })} className="motion-trigger shine">
               <UserPlus className="mi mi-pop h-4 w-4" />
               เพิ่มรายชื่อ
+            </Button>
+            <Button
+              variant="outline"
+              onClick={() => void syncProfiles()}
+              disabled={syncingProfiles}
+              className="motion-trigger"
+              title="อัปเดตสาขาวิชาจากรายชื่อนี้ลงโปรไฟล์ผู้ใช้ที่เคยเข้าสู่ระบบแล้ว"
+            >
+              <GraduationCap className="h-4 w-4 text-primary" />
+              {syncingProfiles ? 'กำลังซิงก์…' : 'ซิงก์สาขาลงโปรไฟล์'}
             </Button>
             <Button variant="outline" onClick={() => void load()} disabled={refreshing} className="motion-trigger">
               <RefreshCw className={cn('mi mi-spin h-4 w-4', refreshing && 'animate-spin')} />
@@ -303,7 +348,14 @@ export default function RosterPanel() {
                     {r.title ?? ''}
                     {r.first_name} {r.last_name}
                   </p>
-                  <p className="font-mono text-xs text-muted-foreground">{r.student_id}</p>
+                  <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
+                    <span className="font-mono">{r.student_id}</span>
+                    {r.department && (
+                      <span className="rounded-md bg-primary/10 px-1.5 py-0.5 text-[11px] font-medium text-primary">
+                        {r.department}
+                      </span>
+                    )}
+                  </p>
                 </div>
                 <span className="hidden w-40 shrink-0 text-right text-xs text-muted-foreground sm:block">
                   {r.last_login_at

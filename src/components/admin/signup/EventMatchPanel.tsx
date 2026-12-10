@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Dices, Download, Eye, EyeOff, GitMerge, Megaphone, RefreshCw, Search, Shuffle, Sparkles, Trash2, UserPlus, Users } from 'lucide-react';
+import { AlertTriangle, Check, Dices, Download, Eye, EyeOff, GitMerge, GraduationCap, Megaphone, Pencil, RefreshCw, Search, Shuffle, Sparkles, Trash2, UserPlus, Users } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { formatThai } from '@/lib/datetime';
 import { enqueueSnackbar } from '@/lib/toast';
@@ -9,12 +9,20 @@ import { useConfirm } from '@/components/providers/ConfirmDialogProvider';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { CustomSelect } from '@/components/ui/custom-select';
 import CountUp from '@/components/graphics/CountUp';
-import { api, downloadCsv, Field, fromLocalInput, Group, toLocalInput, ToggleRow } from './shared';
+import { pairLabels, type PairKind } from '@/lib/signupBuddy';
+import type { CardContact } from '@/lib/eventCardDesign';
+import ContactLinksBar from '@/components/event/ContactLinksBar';
+import { api, downloadCsv, Field, firstYearCohort, fromLocalInput, Group, toLocalInput, ToggleRow, yearLabel } from './shared';
 
+type CohortBucket = { role: 'junior' | 'senior'; cohort: string; count: number };
 type Summary = {
+  pairKind?: PairKind;
   juniors: number;
   seniors: number;
+  cohorts?: CohortBucket[];
   pairs: number;
   seniorsUsed: number;
   unmatchedJuniors: number;
@@ -30,6 +38,8 @@ type PairRow = {
   junior_title: string | null;
   junior_first: string | null;
   junior_last: string | null;
+  junior_nickname?: string | null;
+  junior_contacts?: CardContact[];
   senior_id: string;
   senior_sid: string | null;
   senior_title: string | null;
@@ -37,8 +47,41 @@ type PairRow = {
   senior_last: string | null;
 };
 type RunStats = { juniors: number; seniors: number; minPerSenior: number; maxPerSenior: number; sameLine: number; unmatchedSeniors: number } | null;
+type SeniorOption = { id: string; sid: string | null; name: string };
+type EditPair = { pairId: string; juniorName: string; juniorSid: string | null; seniorId: string; seniorName: string };
+type JuniorView = {
+  pairId: string;
+  name: string;
+  sid: string | null;
+  nickname: string | null;
+  contacts: CardContact[];
+  seniorId: string;
+  seniorName: string;
+  seniorTitle: string | null;
+  seniorFirst: string | null;
+  seniorLast: string | null;
+};
 
 const nm = (t: string | null, f: string | null, l: string | null) => `${t ?? ''}${f ?? ''} ${l ?? ''}`.trim();
+
+const cohortNumber = (c: string) => (/^\d{2}$/.test(c) ? Number(c) : null);
+const yearNumberOfCohort = (c: string) => {
+  const n = cohortNumber(c);
+  if (n == null) return null;
+  const y = firstYearCohort() - n + 1;
+  return y >= 1 && y <= 8 ? y : null;
+};
+const formatCohortPill = (c: string) => {
+  const n = cohortNumber(c);
+  if (n == null) return 'ไม่ระบุรหัส';
+  const y = firstYearCohort() - n + 1;
+  return y >= 1 && y <= 8 ? `${yearLabel(n)} (รหัส ${c})` : `รุ่น ${c}`;
+};
+const yearBadgeFromSid = (sid: string | null) => {
+  if (!sid || !/^\d{2}/.test(sid)) return null;
+  const n = Number(sid.slice(0, 2));
+  return yearLabel(n);
+};
 
 /** ระบบจับคู่พี่รหัส-น้องรหัสของงาน (ใช้ร่วมกันทุกฟอร์มที่มีรหัสงานเดียวกัน) */
 export default function EventMatchPanel({ eventKey }: { eventKey: string }) {
@@ -46,24 +89,31 @@ export default function EventMatchPanel({ eventKey }: { eventKey: string }) {
   const [summary, setSummary] = useState<Summary | null>(null);
   const [pairs, setPairs] = useState<PairRow[]>([]);
   const [busy, setBusy] = useState(false);
-  const [strategy, setStrategy] = useState<'random' | 'code-line'>('code-line');
+  const [strategyOverride, setStrategyOverride] = useState<'random' | 'code-line' | null>(null);
   const [digits, setDigits] = useState(2);
+  const [selectedJuniors, setSelectedJuniors] = useState<string[] | null>(null);
+  const [selectedSeniors, setSelectedSeniors] = useState<string[] | null>(null);
   const [lastRun, setLastRun] = useState<RunStats>(null);
   const [published, setPublished] = useState(false);
   const [revealAt, setRevealAt] = useState<string | null>(null);
   const [q, setQ] = useState('');
+  const [seniorOptions, setSeniorOptions] = useState<SeniorOption[]>([]);
+  const [editPair, setEditPair] = useState<EditPair | null>(null);
+  const [editSeniorId, setEditSeniorId] = useState('');
+  const [editBusy, setEditBusy] = useState(false);
   const base = `/api/admin/events/${encodeURIComponent(eventKey)}/match`;
 
-  const apply = (r: { summary: Summary; pairs?: PairRow[] }) => {
+  const apply = (r: { summary: Summary; pairs?: PairRow[]; seniors?: SeniorOption[] }) => {
     setSummary(r.summary);
     if (r.pairs) setPairs(r.pairs);
+    if (r.seniors) setSeniorOptions(r.seniors);
     setPublished(r.summary.published);
     setRevealAt(r.summary.revealNameAt);
   };
 
   const load = useCallback(async () => {
     try {
-      apply(await api<{ summary: Summary; pairs: PairRow[] }>(base));
+      apply(await api<{ summary: Summary; pairs: PairRow[]; seniors: SeniorOption[] }>(base));
     } catch (e: any) {
       enqueueSnackbar(e?.message || 'โหลดผลจับคู่ไม่สำเร็จ', { variant: 'error' });
     }
@@ -73,14 +123,101 @@ export default function EventMatchPanel({ eventKey }: { eventKey: string }) {
     void load();
   }, [load]);
 
+  const juniorBuckets = useMemo(
+    () => (summary?.cohorts ?? []).filter((c) => c.role === 'junior'),
+    [summary?.cohorts]
+  );
+  const seniorBuckets = useMemo(
+    () => (summary?.cohorts ?? []).filter((c) => c.role === 'senior'),
+    [summary?.cohorts]
+  );
+
+  const activeJuniors = useMemo(() => {
+    const valid = new Set(juniorBuckets.map((b) => b.cohort));
+    if (selectedJuniors === null) return juniorBuckets.map((b) => b.cohort);
+    return selectedJuniors.filter((c) => valid.has(c));
+  }, [juniorBuckets, selectedJuniors]);
+
+  const activeSeniors = useMemo(() => {
+    const valid = new Set(seniorBuckets.map((b) => b.cohort));
+    if (selectedSeniors === null) return seniorBuckets.map((b) => b.cohort);
+    return selectedSeniors.filter((c) => valid.has(c));
+  }, [seniorBuckets, selectedSeniors]);
+
+  const activeJuniorSet = useMemo(() => new Set(activeJuniors), [activeJuniors]);
+  const activeSeniorSet = useMemo(() => new Set(activeSeniors), [activeSeniors]);
+
+  const upperSeniorBuckets = useMemo(
+    () =>
+      seniorBuckets.filter((b) => {
+        const y = yearNumberOfCohort(b.cohort);
+        return y != null && y >= 3;
+      }),
+    [seniorBuckets]
+  );
+  const year2SeniorBucket = useMemo(
+    () => seniorBuckets.find((b) => yearNumberOfCohort(b.cohort) === 2) ?? null,
+    [seniorBuckets]
+  );
+  const upperSeniorCount = useMemo(
+    () => upperSeniorBuckets.reduce((s, b) => s + b.count, 0),
+    [upperSeniorBuckets]
+  );
+  const includeUpperSeniors = useMemo(
+    () => upperSeniorBuckets.some((b) => activeSeniorSet.has(b.cohort)),
+    [upperSeniorBuckets, activeSeniorSet]
+  );
+
+  const toggleJuniorCohort = (cohort: string) => {
+    setSelectedJuniors((prev) => {
+      const baseList = prev ?? juniorBuckets.map((b) => b.cohort);
+      return baseList.includes(cohort) ? baseList.filter((c) => c !== cohort) : [...baseList, cohort];
+    });
+  };
+  const toggleSeniorCohort = (cohort: string) => {
+    setSelectedSeniors((prev) => {
+      const baseList = prev ?? seniorBuckets.map((b) => b.cohort);
+      return baseList.includes(cohort) ? baseList.filter((c) => c !== cohort) : [...baseList, cohort];
+    });
+  };
+  const toggleUpperSeniors = (include: boolean) => {
+    const upperIds = new Set(upperSeniorBuckets.map((b) => b.cohort));
+    setSelectedSeniors((prev) => {
+      const baseList = prev ?? seniorBuckets.map((b) => b.cohort);
+      if (include) {
+        return Array.from(new Set([...baseList, ...upperSeniorBuckets.map((b) => b.cohort)]));
+      }
+      const next = baseList.filter((c) => !upperIds.has(c));
+      if (next.length === 0 && year2SeniorBucket) return [year2SeniorBucket.cohort];
+      return next;
+    });
+  };
+
+  const pickedJuniors = juniorBuckets.length
+    ? juniorBuckets.filter((b) => activeJuniorSet.has(b.cohort)).reduce((s, b) => s + b.count, 0)
+    : (summary?.juniors ?? 0);
+  const pickedSeniors = seniorBuckets.length
+    ? seniorBuckets.filter((b) => activeSeniorSet.has(b.cohort)).reduce((s, b) => s + b.count, 0)
+    : (summary?.seniors ?? 0);
+
+  const strategy: 'random' | 'code-line' =
+    strategyOverride ?? (summary?.pairKind === 'raffle' ? 'random' : 'code-line');
+
   const run = async (mode: 'all' | 'unmatched') => {
+    if (pickedJuniors === 0 || pickedSeniors === 0) {
+      enqueueSnackbar('กรุณาเลือกชั้นปีของน้องและพี่อย่างน้อยฝั่งละ 1 ชั้นปี', { variant: 'warning' });
+      return;
+    }
     if (mode === 'all' && summary && summary.pairs > 0) {
+      const seniorDesc = seniorBuckets.length
+        ? activeSeniors.map(formatCohortPill).join(', ')
+        : 'ทุกชั้นปี';
       const ok = await confirm({
-        title: 'สุ่มจับคู่ใหม่ทั้งหมด?',
-        description: `ผลเดิม ${summary.pairs} คู่จะถูกแทนที่${summary.published ? ' และต้องกดประกาศผลใหม่อีกครั้ง' : ''}`,
-        confirmText: 'สุ่มใหม่',
-        cancelText: 'ยกเลิก',
-        variant: 'warning',
+        title: `ล้างผลเดิม ${summary.pairs} คู่ แล้วสุ่มใหม่ทั้งหมด?`,
+        description: `คำเตือน: คู่เดิมทั้งหมด ${summary.pairs} คู่ (รวมคู่ที่นำเข้าจากชีต) จะถูกลบและจับคู่ใหม่ทั้งหมด (${pickedJuniors} น้อง ↔ ${pickedSeniors} พี่ · ${seniorDesc}) หากต้องการจับคู่เฉพาะน้องที่สมัครเพิ่ม ให้กดยกเลิกแล้วใช้ปุ่ม "สุ่มเติมเฉพาะน้องที่ยังไม่มีพี่" แทน${summary.published ? ' — และหลังสุ่มใหม่ต้องกดประกาศผลอีกครั้ง' : ''}`,
+        confirmText: 'ยืนยันล้างและสุ่มใหม่ทั้งหมด',
+        cancelText: 'ยกเลิก (เก็บคู่เดิมไว้)',
+        variant: 'destructive',
       });
       if (!ok) return;
     }
@@ -89,7 +226,13 @@ export default function EventMatchPanel({ eventKey }: { eventKey: string }) {
       const started = performance.now();
       const res = await api<{ result: { added: number; stats: RunStats }; summary: Summary; pairs: PairRow[] }>(base, {
         method: 'POST',
-        body: JSON.stringify({ strategy, suffixDigits: digits, mode }),
+        body: JSON.stringify({
+          strategy,
+          suffixDigits: digits,
+          mode,
+          ...(juniorBuckets.length ? { juniorCohorts: activeJuniors } : {}),
+          ...(seniorBuckets.length ? { seniorCohorts: activeSeniors } : {}),
+        }),
       });
       // ให้แอนิเมชันสุ่มเล่นอย่างน้อยครู่หนึ่ง (รู้สึกถึงการสุ่ม)
       const wait = 700 - (performance.now() - started);
@@ -105,6 +248,29 @@ export default function EventMatchPanel({ eventKey }: { eventKey: string }) {
   };
 
   const savePublish = async (nextPublished = published) => {
+    // กันเผลอกด: ประกาศผล/ซ่อนผลมีผลกับผู้สมัครทันที — ต้องยืนยันก่อนเสมอ
+    const revealNow = !revealAt || Date.now() >= Date.parse(revealAt);
+    if (nextPublished) {
+      const ok = await confirm({
+        title: revealNow ? `ประกาศผลและเฉลยชื่อ${labels.senior}ทันที?` : 'ประกาศผลจับคู่?',
+        description: revealNow
+          ? `ไม่ได้ตั้งเวลาเฉลย (หรือเวลาผ่านแล้ว) — เมื่อยืนยัน น้องทุกคนจะเห็นชื่อและรหัสของ${labels.senior}ทันที และย้อนกลับไม่ได้หากน้องแคปหน้าจอไว้แล้ว\n\nหากยังไม่อยากเฉลย ให้กดยกเลิก แล้วตั้ง "เฉลยชื่อ${labels.senior}ให้น้องเห็นเมื่อ" เป็นเวลาในอนาคตก่อน`
+          : `น้องจะเห็นคำใบ้จาก${labels.senior}ทันที ส่วนชื่อจะเฉลยตอน ${formatThai(new Date(revealAt!), { dateStyle: 'medium', timeStyle: 'short' })}`,
+        confirmText: revealNow ? 'ยืนยันประกาศและเฉลยชื่อทันที' : 'ยืนยันประกาศผล (ยังไม่เฉลยชื่อ)',
+        cancelText: 'ยกเลิก',
+        variant: revealNow ? 'warning' : 'default',
+      });
+      if (!ok) return;
+    } else if (summary?.published) {
+      const ok = await confirm({
+        title: 'ซ่อนผลจับคู่จากทุกคน?',
+        description: `${labels.junior}และ${labels.senior}จะไม่เห็นข้อมูลจับคู่จนกว่าจะประกาศอีกครั้ง (คู่ทั้งหมดในระบบยังอยู่ครบ)`,
+        confirmText: 'ยืนยันซ่อนผล',
+        cancelText: 'ยกเลิก',
+        variant: 'warning',
+      });
+      if (!ok) return;
+    }
     setBusy(true);
     try {
       apply(await api<{ summary: Summary }>(base, { method: 'PATCH', body: JSON.stringify({ published: nextPublished, revealNameAt: revealAt }) }));
@@ -113,6 +279,66 @@ export default function EventMatchPanel({ eventKey }: { eventKey: string }) {
       enqueueSnackbar(e?.message || 'บันทึกไม่สำเร็จ', { variant: 'error' });
     } finally {
       setBusy(false);
+    }
+  };
+
+  const openEditPair = (pair: PairRow) => {
+    const seniorName = nm(pair.senior_title, pair.senior_first, pair.senior_last);
+    setEditPair({
+      pairId: pair.id,
+      juniorName: nm(pair.junior_title, pair.junior_first, pair.junior_last),
+      juniorSid: pair.junior_sid,
+      seniorId: pair.senior_id,
+      seniorName,
+    });
+    setEditSeniorId(pair.senior_id);
+  };
+
+  const saveEditPair = async () => {
+    if (!editPair || !editSeniorId || editSeniorId === editPair.seniorId) return;
+    const target = seniorOptions.find((s) => s.id === editSeniorId);
+    const ok = await confirm({
+      title: `ย้าย ${editPair.juniorName} ไปอยู่กับพี่คนใหม่?`,
+      description: `${editPair.juniorName} (${editPair.juniorSid ?? 'ไม่ระบุรหัส'}) จะย้ายจาก ${editPair.seniorName} ไปอยู่กับ ${target?.name ?? editSeniorId}${summary?.published ? ` — ${labels.junior}จะเห็นข้อมูล${labels.senior}คนใหม่ทันที` : ''}`,
+      confirmText: 'ยืนยันย้ายคู่',
+      cancelText: 'ยกเลิก',
+      variant: 'warning',
+    });
+    if (!ok) return;
+    setEditBusy(true);
+    try {
+      apply(await api<{ summary: Summary; pairs: PairRow[] }>(`${base}/${encodeURIComponent(editPair.pairId)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ seniorAppId: Number(editSeniorId) }),
+      }));
+      enqueueSnackbar(`ย้าย ${editPair.juniorName} ไปอยู่กับ ${target?.name ?? 'พี่คนใหม่'} แล้ว`, { variant: 'success' });
+      setEditPair(null);
+    } catch (e: any) {
+      enqueueSnackbar(e?.message || 'แก้ไขคู่ไม่สำเร็จ', { variant: 'error' });
+    } finally {
+      setEditBusy(false);
+    }
+  };
+
+  const removePair = async () => {
+    if (!editPair) return;
+    const ok = await confirm({
+      title: `ลบคู่ของ ${editPair.juniorName}?`,
+      description: `คู่นี้ (${editPair.juniorName} ↔ ${editPair.seniorName}) จะถูกลบ — ${labels.junior}จะกลับไปสถานะ "ยังไม่มี${labels.senior}" และสุ่มเติมภายหลังได้${summary?.published ? ` และจะไม่เห็นข้อมูล${labels.senior}อีกจนกว่าจะมีคู่ใหม่` : ''}`,
+      confirmText: 'ยืนยันลบคู่นี้',
+      cancelText: 'ยกเลิก (เก็บคู่ไว้)',
+      variant: 'destructive',
+    });
+    if (!ok) return;
+    setEditBusy(true);
+    try {
+      apply(await api<{ summary: Summary; pairs: PairRow[] }>(`${base}/${encodeURIComponent(editPair.pairId)}`, { method: 'DELETE' }));
+      enqueueSnackbar(`ลบคู่ของ ${editPair.juniorName} แล้ว — สุ่มเติมเฉพาะน้องที่ยังไม่มีพี่ได้`, { variant: 'success' });
+      setEditPair(null);
+    } catch (e: any) {
+      enqueueSnackbar(e?.message || 'ลบคู่ไม่สำเร็จ', { variant: 'error' });
+    } finally {
+      setEditBusy(false);
     }
   };
 
@@ -139,19 +365,44 @@ export default function EventMatchPanel({ eventKey }: { eventKey: string }) {
 
   const groups = useMemo(() => {
     const s = q.trim().toLowerCase();
-    const map = new Map<string, { senior: string; sid: string | null; juniors: { name: string; sid: string | null }[] }>();
+    const map = new Map<
+      string,
+      {
+        senior: string;
+        sid: string | null;
+        juniors: JuniorView[];
+      }
+    >();
     for (const p of pairs) {
       let g = map.get(p.senior_id);
       if (!g) map.set(p.senior_id, (g = { senior: nm(p.senior_title, p.senior_first, p.senior_last), sid: p.senior_sid, juniors: [] }));
-      g.juniors.push({ name: nm(p.junior_title, p.junior_first, p.junior_last), sid: p.junior_sid });
+      g.juniors.push({
+        pairId: p.id,
+        name: nm(p.junior_title, p.junior_first, p.junior_last),
+        sid: p.junior_sid,
+        nickname: p.junior_nickname ?? null,
+        contacts: p.junior_contacts ?? [],
+        seniorId: p.senior_id,
+        seniorName: g.senior,
+        seniorTitle: p.senior_title,
+        seniorFirst: p.senior_first,
+        seniorLast: p.senior_last,
+      });
     }
     const all = [...map.values()];
-    return s ? all.filter((g) => `${g.senior} ${g.sid} ${g.juniors.map((j) => `${j.name} ${j.sid}`).join(' ')}`.toLowerCase().includes(s)) : all;
+    return s
+      ? all.filter((g) =>
+          `${g.senior} ${g.sid} ${g.juniors.map((j) => `${j.name} ${j.nickname ?? ''} ${j.sid} ${j.contacts.map((c) => c.value).join(' ')}`).join(' ')}`
+            .toLowerCase()
+            .includes(s)
+        )
+      : all;
   }, [pairs, q]);
 
   if (!summary) return <Skeleton className="h-96 rounded-2xl" />;
 
-  const ratio = summary.seniors ? summary.juniors / summary.seniors : 0;
+  const labels = pairLabels(summary.pairKind);
+  const ratio = pickedSeniors ? pickedJuniors / pickedSeniors : 0;
   const lo = Math.floor(ratio);
   const hi = Math.ceil(ratio);
 
@@ -175,7 +426,7 @@ export default function EventMatchPanel({ eventKey }: { eventKey: string }) {
 
       <Group
         icon={<Dices className={cn('h-5 w-5', busy && 'mi mi-spin mi-loop')} />}
-        title="สุ่มจับคู่พี่รหัส–น้องรหัส"
+        title={`สุ่มจับคู่${labels.senior}–${labels.junior}`}
         description="สุ่มด้วยตัวสุ่มเข้ารหัส (คาดเดาไม่ได้) และกระจายน้องให้พี่ทุกคนเท่า ๆ กัน"
       >
         <div className="grid gap-2 sm:grid-cols-2">
@@ -188,7 +439,7 @@ export default function EventMatchPanel({ eventKey }: { eventKey: string }) {
             <button
               key={o.k}
               type="button"
-              onClick={() => setStrategy(o.k)}
+              onClick={() => setStrategyOverride(o.k)}
               className={cn(
                 'motion-trigger flex gap-3 rounded-2xl border p-3.5 text-left transition-colors',
                 strategy === o.k ? 'border-primary bg-primary/5 ring-2 ring-primary/20' : 'border-border hover:border-primary/40'
@@ -208,22 +459,209 @@ export default function EventMatchPanel({ eventKey }: { eventKey: string }) {
           </Field>
         )}
 
-        {summary.seniors > 0 && summary.juniors > 0 && (
+        {(seniorBuckets.length > 0 || juniorBuckets.length > 0) && (
+          <div className="mt-4 space-y-3 rounded-2xl border border-border bg-muted/35 p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="flex items-center gap-1.5 text-xs font-bold text-foreground">
+                <GraduationCap className="h-4 w-4 text-primary" />
+                เลือกชั้นปีที่จะนำมาสุ่มจับ{labels.pair}
+              </span>
+              {seniorBuckets.length > 1 && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {year2SeniorBucket && (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedSeniors([year2SeniorBucket.cohort])}
+                      className={cn(
+                        'rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-colors',
+                        activeSeniors.length === 1 && activeSeniorSet.has(year2SeniorBucket.cohort)
+                          ? 'border-primary bg-primary text-primary-foreground'
+                          : 'border-border bg-background text-muted-foreground hover:text-foreground'
+                      )}
+                    >
+                      เฉพาะพี่ปี 2
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setSelectedSeniors(seniorBuckets.map((b) => b.cohort))}
+                    className={cn(
+                      'rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-colors',
+                      activeSeniors.length === seniorBuckets.length
+                        ? 'border-primary bg-primary text-primary-foreground'
+                        : 'border-border bg-background text-muted-foreground hover:text-foreground'
+                    )}
+                  >
+                    พี่ทุกชั้นปี
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {seniorBuckets.length > 0 && (
+              <div className="space-y-1.5">
+                <p className="text-xs font-semibold text-muted-foreground">
+                  รุ่นพี่ที่ร่วมสุ่ม ({pickedSeniors} / {summary.seniors} คน)
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {seniorBuckets.map((b) => {
+                    const on = activeSeniorSet.has(b.cohort);
+                    return (
+                      <button
+                        key={`senior-${b.cohort}`}
+                        type="button"
+                        aria-pressed={on}
+                        onClick={() => toggleSeniorCohort(b.cohort)}
+                        className={cn(
+                          'inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors',
+                          on
+                            ? 'border-violet-500/60 bg-violet-500/12 text-violet-800 dark:text-violet-200'
+                            : 'border-border bg-background text-muted-foreground hover:bg-muted'
+                        )}
+                      >
+                        <span
+                          className={cn(
+                            'flex h-3.5 w-3.5 items-center justify-center rounded-full border',
+                            on ? 'border-violet-600 bg-violet-600 text-white' : 'border-muted-foreground/40'
+                          )}
+                        >
+                          {on && <Check className="h-2.5 w-2.5 stroke-[3]" />}
+                        </span>
+                        <span>{formatCohortPill(b.cohort)}</span>
+                        <span className="tabular-nums opacity-75">· {b.count} คน</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {upperSeniorBuckets.length > 0 && (
+              <div className="border-t border-border/70 pt-2">
+                <ToggleRow
+                  title={`รวมรุ่นพี่ปี 3–4 เข้าสุ่มด้วย (${upperSeniorCount} คน)`}
+                  description={
+                    includeUpperSeniors
+                      ? `กำลังนำพี่ ${upperSeniorBuckets.map((b) => formatCohortPill(b.cohort)).join(', ')} มาร่วมสุ่มจับคู่ด้วย`
+                      : `ปิดอยู่ — ข้ามพี่ ${upperSeniorBuckets.map((b) => formatCohortPill(b.cohort)).join(', ')} ออกจากการสุ่ม`
+                  }
+                  checked={includeUpperSeniors}
+                  onChange={toggleUpperSeniors}
+                />
+              </div>
+            )}
+
+            {juniorBuckets.length > 0 && (
+              <div className="space-y-1.5 border-t border-border/70 pt-2.5">
+                <p className="text-xs font-semibold text-muted-foreground">
+                  รุ่นน้องที่ร่วมสุ่ม ({pickedJuniors} / {summary.juniors} คน)
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {juniorBuckets.map((b) => {
+                    const on = activeJuniorSet.has(b.cohort);
+                    return (
+                      <button
+                        key={`junior-${b.cohort}`}
+                        type="button"
+                        aria-pressed={on}
+                        onClick={() => toggleJuniorCohort(b.cohort)}
+                        className={cn(
+                          'inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors',
+                          on
+                            ? 'border-sky-500/60 bg-sky-500/12 text-sky-800 dark:text-sky-200'
+                            : 'border-border bg-background text-muted-foreground hover:bg-muted'
+                        )}
+                      >
+                        <span
+                          className={cn(
+                            'flex h-3.5 w-3.5 items-center justify-center rounded-full border',
+                            on ? 'border-sky-600 bg-sky-600 text-white' : 'border-muted-foreground/40'
+                          )}
+                        >
+                          {on && <Check className="h-2.5 w-2.5 stroke-[3]" />}
+                        </span>
+                        <span>{formatCohortPill(b.cohort)}</span>
+                        <span className="tabular-nums opacity-75">· {b.count} คน</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {pickedSeniors > 0 && pickedJuniors > 0 ? (
           <p className="mt-3 text-xs text-muted-foreground">
-            พี่ 1 คนจะดูแลน้อง <b className="text-foreground">{lo === hi ? lo : `${lo}–${hi}`}</b> คน
+            เลือกจับคู่ น้อง <b className="text-foreground">{pickedJuniors}</b> คน ↔ พี่ <b className="text-foreground">{pickedSeniors}</b> คน · พี่ 1 คนจะดูแลน้อง{' '}
+            <b className="text-foreground">{lo === hi ? lo : `${lo}–${hi}`}</b> คน
             {ratio < 1 && ' (น้องน้อยกว่าพี่ — พี่บางคนจะไม่มีน้อง)'}
           </p>
+        ) : (
+          summary.seniors > 0 &&
+          summary.juniors > 0 && (
+            <p className="mt-3 text-xs font-medium text-amber-700 dark:text-amber-300">
+              กรุณาเลือกชั้นปีของน้องและพี่อย่างน้อยฝั่งละ 1 ชั้นปีก่อนเริ่มสุ่ม
+            </p>
+          )
+        )}
+
+        {summary.pairs > 0 && summary.unmatchedJuniors > 0 && (
+          <div className="mt-3 flex items-start gap-2.5 rounded-2xl border border-emerald-500/30 bg-emerald-500/8 px-3.5 py-2.5 text-xs text-emerald-900 dark:text-emerald-200">
+            <UserPlus className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+            <p className="leading-relaxed">
+              มีคู่เดิมอยู่ในระบบแล้ว <b>{summary.pairs} คู่</b> และมีน้องใหม่ที่ยังไม่มีพี่ <b>{summary.unmatchedJuniors} คน</b> — แนะนำให้กดปุ่มสีหลัก{' '}
+              <b>“สุ่มเติมเฉพาะน้องที่ยังไม่มีพี่”</b> เพื่อเก็บคู่เดิมทั้งหมดไว้ไม่ให้เปลี่ยน
+            </p>
+          </div>
+        )}
+
+        {summary.pairs > 0 && summary.unmatchedJuniors === 0 && (
+          <div className="mt-3 flex items-start gap-2.5 rounded-2xl border border-amber-500/30 bg-amber-500/8 px-3.5 py-2.5 text-xs text-amber-900 dark:text-amber-200">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+            <p className="leading-relaxed">
+              น้องทุกคนมีคู่ครบแล้ว ({summary.pairs} คู่) — ปุ่ม <b>“สุ่มใหม่ทั้งหมด”</b> ด้านล่างจะล้างคู่เดิมทั้งหมดและจับคู่ใหม่ หากมีน้องสมัครเพิ่มในภายหลัง ปุ่มสุ่มเติมเฉพาะคนใหม่จะเปิดให้กดอัตโนมัติ
+            </p>
+          </div>
         )}
 
         <div className="mt-4 flex flex-wrap gap-2">
-          <Button disabled={busy || !summary.juniors || !summary.seniors} onClick={() => void run('all')} className="motion-trigger shine">
-            <Sparkles className={cn('mi mi-pop h-4 w-4', busy && 'mi-loop')} />
-            {busy ? 'กำลังสุ่ม…' : summary.pairs ? 'สุ่มใหม่ทั้งหมด' : 'เริ่มสุ่มจับคู่'}
-          </Button>
-          {summary.pairs > 0 && (
-            <Button variant="outline" disabled={busy || !summary.unmatchedJuniors} onClick={() => void run('unmatched')} className="motion-trigger">
-              <UserPlus className="mi mi-pop h-4 w-4" />
-              เติมเฉพาะน้องที่ยังไม่มีพี่ ({summary.unmatchedJuniors})
+          {summary.pairs > 0 && summary.unmatchedJuniors > 0 ? (
+            <>
+              <Button disabled={busy || !pickedSeniors} onClick={() => void run('unmatched')} className="motion-trigger shine">
+                <UserPlus className="mi mi-pop h-4 w-4" />
+                {busy ? 'กำลังสุ่ม…' : `สุ่มเติมเฉพาะน้องที่ยังไม่มีพี่ (${summary.unmatchedJuniors})`}
+              </Button>
+              <Button
+                variant="outline"
+                disabled={busy || !pickedJuniors || !pickedSeniors}
+                onClick={() => void run('all')}
+                className="motion-trigger border-rose-500/40 text-rose-600 hover:bg-rose-500/10 hover:text-rose-700 dark:text-rose-400"
+              >
+                <Sparkles className={cn('mi mi-pop h-4 w-4', busy && 'mi-loop')} />
+                สุ่มใหม่ทั้งหมด (ล้าง {summary.pairs} คู่เดิม)
+              </Button>
+            </>
+          ) : summary.pairs > 0 ? (
+            <>
+              <Button variant="outline" disabled className="cursor-default opacity-70">
+                <UserPlus className="h-4 w-4" />
+                เติมเฉพาะน้องที่ยังไม่มีพี่ (0)
+              </Button>
+              <Button
+                variant="outline"
+                disabled={busy || !pickedJuniors || !pickedSeniors}
+                onClick={() => void run('all')}
+                className="motion-trigger border-rose-500/40 text-rose-600 hover:bg-rose-500/10 hover:text-rose-700 dark:text-rose-400"
+              >
+                <Sparkles className={cn('mi mi-pop h-4 w-4', busy && 'mi-loop')} />
+                {busy ? 'กำลังสุ่ม…' : `สุ่มใหม่ทั้งหมด (ล้าง ${summary.pairs} คู่เดิม)`}
+              </Button>
+            </>
+          ) : (
+            <Button disabled={busy || !pickedJuniors || !pickedSeniors} onClick={() => void run('all')} className="motion-trigger shine">
+              <Sparkles className={cn('mi mi-pop h-4 w-4', busy && 'mi-loop')} />
+              {busy ? 'กำลังสุ่ม…' : 'เริ่มสุ่มจับคู่'}
             </Button>
           )}
         </div>
@@ -266,8 +704,14 @@ export default function EventMatchPanel({ eventKey }: { eventKey: string }) {
             </Button>
             {summary.createdAt && (
               <span className="text-xs text-muted-foreground">
-                สุ่มล่าสุด {formatThai(new Date(summary.createdAt), { dateStyle: 'medium', timeStyle: 'short' })}
-                {summary.strategy === 'code-line' ? ' · ตามสายรหัส' : summary.strategy === 'random' ? ' · สุ่มล้วน' : ''}
+                อัปเดตล่าสุด {formatThai(new Date(summary.createdAt), { dateStyle: 'medium', timeStyle: 'short' })}
+                {summary.strategy === 'code-line'
+                  ? ' · ตามสายรหัส'
+                  : summary.strategy === 'random'
+                    ? ' · สุ่มล้วน'
+                    : summary.strategy === 'imported' || summary.strategy === 'imported-sheet'
+                      ? ' · นำเข้าจากชีต'
+                      : ''}
               </span>
             )}
           </div>
@@ -289,8 +733,17 @@ export default function EventMatchPanel({ eventKey }: { eventKey: string }) {
               className="motion-trigger text-emerald-600"
               onClick={() =>
                 downloadCsv(`จับคู่_${eventKey}.csv`, [
-                  ['รหัสพี่', 'ชื่อพี่', 'รหัสน้อง', 'ชื่อน้อง'],
-                  ...pairs.map((p) => [p.senior_sid, nm(p.senior_title, p.senior_first, p.senior_last), p.junior_sid, nm(p.junior_title, p.junior_first, p.junior_last)]),
+                  ['รหัสพี่', 'ชั้นปีพี่', 'ชื่อพี่', 'รหัสน้อง', 'ชั้นปีน้อง', 'ชื่อน้อง', 'ชื่อเล่นน้อง', 'ช่องทางติดต่อน้อง'],
+                  ...pairs.map((p) => [
+                    p.senior_sid,
+                    yearBadgeFromSid(p.senior_sid) ?? '',
+                    nm(p.senior_title, p.senior_first, p.senior_last),
+                    p.junior_sid,
+                    yearBadgeFromSid(p.junior_sid) ?? '',
+                    nm(p.junior_title, p.junior_first, p.junior_last),
+                    p.junior_nickname ?? '',
+                    (p.junior_contacts ?? []).map((c) => `${c.label}: ${c.value}`).join(' | '),
+                  ]),
                 ])
               }
             >
@@ -299,22 +752,66 @@ export default function EventMatchPanel({ eventKey }: { eventKey: string }) {
             </Button>
           </div>
           <div className="max-h-[60vh] space-y-2 overflow-y-auto pr-1 [content-visibility:auto]">
-            {groups.map((g) => (
-              <div key={`${g.sid}-${g.senior}`} className="rounded-xl border border-border p-3">
-                <p className="flex flex-wrap items-baseline gap-x-2 text-sm">
-                  <span className="font-bold text-violet-600 dark:text-violet-400">{g.senior}</span>
-                  <span className="font-mono text-xs text-muted-foreground">{g.sid}</span>
-                  <span className="ml-auto text-xs text-muted-foreground">น้อง {g.juniors.length} คน</span>
-                </p>
-                <div className="mt-2 flex flex-wrap gap-1.5">
-                  {g.juniors.map((j) => (
-                    <span key={`${j.sid}-${j.name}`} className="rounded-lg bg-sky-500/10 px-2 py-1 text-xs text-sky-800 dark:text-sky-200">
-                      {j.name} <span className="font-mono opacity-60">{j.sid?.slice(-4)}</span>
-                    </span>
-                  ))}
+            {groups.map((g) => {
+              const seniorYear = yearBadgeFromSid(g.sid);
+              return (
+                <div key={`${g.sid}-${g.senior}`} className="rounded-xl border border-border p-3">
+                  <p className="flex flex-wrap items-baseline gap-x-2 text-sm">
+                    <span className="font-bold text-violet-600 dark:text-violet-400">{g.senior}</span>
+                    <span className="font-mono text-xs text-muted-foreground">{g.sid}</span>
+                    {seniorYear && (
+                      <span className="rounded-md bg-violet-500/10 px-1.5 py-0.5 text-[11px] font-semibold text-violet-700 dark:text-violet-300">
+                        {seniorYear}
+                      </span>
+                    )}
+                    <span className="ml-auto text-xs text-muted-foreground">น้อง {g.juniors.length} คน</span>
+                  </p>
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {g.juniors.map((j) => (
+                      <span
+                        key={`${j.sid}-${j.name}`}
+                        className="inline-flex flex-wrap items-center gap-1.5 rounded-lg bg-sky-500/10 px-2.5 py-1 text-xs text-sky-900 dark:text-sky-200"
+                      >
+                        <span className="font-semibold">{j.name}</span>
+                        {j.nickname && (
+                          <span className="rounded bg-sky-500/15 px-1.5 py-0.5 text-[11px] font-bold">
+                            “{j.nickname}”
+                          </span>
+                        )}
+                        <span className="font-mono opacity-65">{j.sid?.slice(-4)}</span>
+                        {j.contacts.length > 0 && (
+                          <ContactLinksBar contacts={j.contacts} size="sm" />
+                        )}
+                        <button
+                          type="button"
+                          title={`แก้ไข/ลบคู่ของ ${j.name}`}
+                          aria-label={`แก้ไขหรือลบคู่ของ ${j.name}`}
+                          disabled={busy}
+                          onClick={() =>
+                            openEditPair({
+                              id: j.pairId,
+                              junior_id: '',
+                              junior_sid: j.sid,
+                              junior_title: null,
+                              junior_first: j.name,
+                              junior_last: null,
+                              senior_id: j.seniorId,
+                              senior_sid: null,
+                              senior_title: j.seniorTitle,
+                              senior_first: j.seniorFirst,
+                              senior_last: j.seniorLast,
+                            })
+                          }
+                          className="ml-0.5 flex h-6 w-6 items-center justify-center rounded-md text-sky-700/70 transition-colors hover:bg-sky-500/20 hover:text-sky-800 disabled:opacity-50 dark:text-sky-300/70 dark:hover:text-sky-200"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
           <div className="mt-4 flex justify-end border-t border-border pt-3">
             <Button variant="ghost" disabled={busy} onClick={() => void clear()} className="motion-trigger text-rose-600 hover:bg-rose-500/10 hover:text-rose-600">
@@ -324,6 +821,54 @@ export default function EventMatchPanel({ eventKey }: { eventKey: string }) {
           </div>
         </Group>
       )}
+
+      <Dialog open={editPair !== null} onOpenChange={(next) => { if (!next && !editBusy) setEditPair(null); }}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>แก้ไขคู่จับคู่</DialogTitle>
+            <DialogDescription>
+              {editPair?.juniorName} ({editPair?.juniorSid ?? 'ไม่ระบุรหัส'}) — ปัจจุบันอยู่กับ {editPair?.seniorName}
+            </DialogDescription>
+          </DialogHeader>
+          <Field label={`ย้ายไปอยู่กับ${labels.senior}คนใหม่`} hint="เลือกพี่คนใหม่แล้วกดยืนยันย้ายคู่ — หรือกดลบคู่นี้เพื่อให้น้องกลับไปสถานะยังไม่มีพี่">
+            <CustomSelect
+              value={editSeniorId}
+              onChange={setEditSeniorId}
+              searchable
+              searchPlaceholder="ค้นหาชื่อหรือรหัสพี่…"
+              portal={false}
+              disabled={editBusy}
+              options={seniorOptions.map((s) => ({
+                value: s.id,
+                label: `${s.name}${s.sid ? ` (${s.sid})` : ''}`,
+                disabled: s.id === editPair?.seniorId,
+              }))}
+              placeholder={`เลือก${labels.senior}…`}
+            />
+          </Field>
+          <DialogFooter className="gap-2 sm:gap-0">
+            <Button
+              variant="ghost"
+              disabled={editBusy}
+              onClick={() => void removePair()}
+              className="text-rose-600 hover:bg-rose-500/10 hover:text-rose-600 sm:mr-auto"
+            >
+              <Trash2 className="h-4 w-4" />
+              ลบคู่นี้
+            </Button>
+            <Button variant="outline" disabled={editBusy} onClick={() => setEditPair(null)}>
+              ยกเลิก
+            </Button>
+            <Button
+              disabled={editBusy || !editSeniorId || editSeniorId === editPair?.seniorId}
+              onClick={() => void saveEditPair()}
+            >
+              <Check className="h-4 w-4" />
+              {editBusy ? 'กำลังบันทึก…' : 'ยืนยันย้ายคู่'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

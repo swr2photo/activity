@@ -86,8 +86,14 @@ export const EventCardSvg = forwardRef<SVGSVGElement, Props>(function EventCardS
   const t = CARD_THEMES[design.theme];
   const qr = useMemo(() => qrPath(holder.verifyUrl), [holder.verifyUrl]);
   const id = useMemo(() => `c${Math.abs(hash(holder.serial + design.theme))}`, [holder.serial, design.theme]);
-  const qrSize = 220;
   const nick = holder.nickname ? `“${fit(holder.nickname, 14)}”` : null;
+  const contacts = (holder.contacts ?? []).slice(0, 2);
+  const sidShown = design.showStudentId && !!holder.studentId;
+  // จัดตำแหน่งตามข้อมูลที่มี: ชื่อเล่น/ชื่อ → รหัส → ช่องทางติดต่อ → QR (ย่อ QR เมื่อมีช่องทางติดต่อ)
+  const lastTextY = sidShown ? 494 : nick ? (holder.name ? 450 : 398) : 420;
+  const contactY0 = lastTextY + 42;
+  const qrTop = contacts.length ? contactY0 + (contacts.length - 1) * 36 + 30 : 524;
+  const qrSize = Math.min(220, (holder.pairLabel ? 772 : 798) - qrTop);
 
   return (
     <svg ref={ref} viewBox={`0 0 ${W} ${H}`} xmlns="http://www.w3.org/2000/svg" className={className} role="img" aria-label={`บัตรเข้างานของ ${holder.name}`}>
@@ -136,41 +142,70 @@ export const EventCardSvg = forwardRef<SVGSVGElement, Props>(function EventCardS
           <g>
             <rect x={72} y={264} width={150} height={44} rx={22} fill={`url(#${id}-ink)`} />
             <text x={147} y={294} textAnchor="middle" fill="#fff" fontFamily={FONT} fontSize={22} fontWeight={700}>
-              {ROLE_LABEL[holder.role]}
+              {holder.roleLabel || ROLE_LABEL[holder.role]}
             </text>
           </g>
         )}
-        <text x={W - 72} y={294} textAnchor="end" fill="#64748b" fontFamily={FONT} fontSize={20} fontWeight={600} letterSpacing={1}>
-          {holder.serial}
-        </text>
+        {/* ป้ายลำดับชื่อน้อง CS<เลข> มุมขวาบนแผงข้อมูล — เลขเดียวกับที่พี่เห็นในหน้าจับคู่ ใช้เทียบป้ายชื่อวันงาน */}
+        {holder.csIndex != null && (() => {
+          const csText = `CS${holder.csIndex}`;
+          const csW = Math.max(76, 30 + csText.length * 14);
+          const csX = W - 72 - csW;
+          return (
+            <g>
+              <rect x={csX} y={264} width={csW} height={44} rx={22} fill={`url(#${id}-ink)`} />
+              <text x={csX + csW / 2} y={294} textAnchor="middle" fill="#fff" fontFamily={FONT} fontSize={22} fontWeight={800} letterSpacing={1}>
+                {csText}
+              </text>
+              <text x={W - 72} y={330} textAnchor="end" fill="#64748b" fontFamily={FONT} fontSize={20} fontWeight={600} letterSpacing={1}>
+                {holder.serial}
+              </text>
+            </g>
+          );
+        })()}
+        {holder.csIndex == null && (
+          <text x={W - 72} y={294} textAnchor="end" fill="#64748b" fontFamily={FONT} fontSize={20} fontWeight={600} letterSpacing={1}>
+            {holder.serial}
+          </text>
+        )}
 
         {nick ? (
           <>
             <text x={W / 2} y={398} textAnchor="middle" fill={`url(#${id}-ink)`} fontFamily={FONT} fontSize={72} fontWeight={800}>
               {nick}
             </text>
-            <text x={W / 2} y={450} textAnchor="middle" fill="#0f172a" fontFamily={FONT} fontSize={30} fontWeight={700}>
-              {fit(holder.name, 26)}
-            </text>
+            {holder.name && (
+              <text x={W / 2} y={450} textAnchor="middle" fill="#0f172a" fontFamily={FONT} fontSize={30} fontWeight={700}>
+                {fit(holder.name, 26)}
+              </text>
+            )}
           </>
-        ) : (
+        ) : holder.name ? (
           <text x={W / 2} y={420} textAnchor="middle" fill="#0f172a" fontFamily={FONT} fontSize={40} fontWeight={800}>
             {fit(holder.name, 22)}
           </text>
-        )}
+        ) : null}
         {design.showStudentId && holder.studentId && (
           <text x={W / 2} y={494} textAnchor="middle" fill="#475569" fontFamily="'Geist Mono', ui-monospace, monospace" fontSize={26} letterSpacing={4}>
             {holder.studentId}
           </text>
         )}
 
+        {/* ช่องทางติดต่อ */}
+        {contacts.map((c, i) => (
+          <text key={i} x={W / 2} y={contactY0 + i * 36} textAnchor="middle" fontFamily={FONT} fontSize={24}>
+            <tspan fill={t.from} fontWeight={800}>{c.label}</tspan>
+            <tspan fill="#334155" fontWeight={600} dx={10}>{fit(c.value, 28)}</tspan>
+          </text>
+        ))}
+
         {/* QR สำหรับเช็กอินหน้างาน */}
-        <g transform={`translate(${(W - qrSize) / 2} 524)`}>
+        <g transform={`translate(${(W - qrSize) / 2} ${qrTop})`}>
           <rect x={-14} y={-14} width={qrSize + 28} height={qrSize + 28} rx={20} fill="#fff" stroke={t.from} strokeOpacity={0.25} strokeWidth={2} />
           <path d={qr.d} transform={`scale(${qrSize / qr.n})`} fill="#0f172a" shapeRendering="crispEdges" />
         </g>
         {holder.pairLabel && (
-          <text x={W / 2} y={800} textAnchor="middle" fill={t.from} fontFamily={FONT} fontSize={22} fontWeight={700}>
+          <text x={W / 2} y={qrTop + qrSize + 50} textAnchor="middle" fill={t.from} fontFamily={FONT} fontSize={22} fontWeight={700}>
             {fit(holder.pairLabel, 34)}
           </text>
         )}

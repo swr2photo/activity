@@ -5,10 +5,25 @@ import 'server-only';
 import { randomBytes, randomInt } from 'crypto';
 import { getSql } from '@/lib/db';
 import { formatAnswerForDisplay, type SurveyQuestion } from '@/lib/surveyModel';
-import { computeMatches, type MatchStrategy, type MatchPerson } from '@/lib/eventMatchCore';
+import {
+  cohortOf,
+  computeMatches,
+  filterParticipantsByCohorts,
+  type MatchPerson,
+  type MatchStrategy,
+} from '@/lib/eventMatchCore';
 import { mapForm, type SignupForm } from '@/lib/signup';
+import { extractPersonExtras, normalizePairKind, type PairKind } from '@/lib/signupBuddy';
+import { resolveUserPhotoMap } from '@/lib/userAvatarServer';
 
 const ACTIVE = `status not in ('cancelled', 'rejected') and attending`;
+
+export { cohortOf };
+
+/** เลือกรุ่นที่จะนำไปสุ่ม (null = ทุกรุ่น) */
+export type CohortFilter = { juniorCohorts?: string[] | null; seniorCohorts?: string[] | null };
+
+const pick = (list: MatchPerson[], allowed?: string[] | null) => filterParticipantsByCohorts(list, allowed);
 
 /** ผู้เข้าร่วมที่จับคู่ได้ของงานนี้ แยกน้อง/พี่ */
 export async function loadParticipants(eventKey: string) {
@@ -25,9 +40,20 @@ export async function loadParticipants(eventKey: string) {
   return { juniors, seniors };
 }
 
+/** ตรวจรูปแบบคำเรียกของงาน (หากฟอร์มพี่หรือน้องตั้งเป็นพี่ฉลาก → ถือว่างานนี้ใช้สายฉลาก) */
+export async function resolveEventPairKind(eventKey: string | null): Promise<PairKind> {
+  if (!eventKey) return 'code';
+  const rows = (await getSql()`
+    select form->>'pairKind' as pair_kind
+    from signup_forms
+    where event_key = ${eventKey} and role in ('junior', 'senior')
+  `) as Array<{ pair_kind: string | null }>;
+  return rows.some((r) => normalizePairKind(r.pair_kind) === 'raffle') ? 'raffle' : 'code';
+}
+
 export async function getMatchSummary(eventKey: string) {
   const sql = getSql();
-  const [{ juniors, seniors }, [m]] = await Promise.all([
+  const [{ juniors, seniors }, [m], pairKind] = await Promise.all([
     loadParticipants(eventKey),
     sql`
       select count(*)::int as pairs, bool_or(published) as published, max(created_at) as created_at,
@@ -35,15 +61,23 @@ export async function getMatchSummary(eventKey: string) {
              count(distinct senior_app_id)::int as seniors_used
       from event_matches where event_key = ${eventKey}
     `,
+    resolveEventPairKind(eventKey),
   ]);
   const matchedIds = new Set(
     ((await sql`select junior_app_id from event_matches where event_key = ${eventKey}`) as { junior_app_id: string }[]).map((r) =>
       Number(r.junior_app_id)
     )
   );
+  const cohorts = (role: 'junior' | 'senior', list: MatchPerson[]) => {
+    const map = new Map<string, number>();
+    for (const p of list) map.set(cohortOf(p.studentId), (map.get(cohortOf(p.studentId)) ?? 0) + 1);
+    return [...map.entries()].map(([cohort, count]) => ({ role, cohort, count })).sort((a, b) => b.cohort.localeCompare(a.cohort));
+  };
   return {
+    pairKind,
     juniors: juniors.length,
     seniors: seniors.length,
+    cohorts: [...cohorts('junior', juniors), ...cohorts('senior', seniors)],
     pairs: m?.pairs ?? 0,
     seniorsUsed: m?.seniors_used ?? 0,
     unmatchedJuniors: juniors.filter((j) => !matchedIds.has(j.appId)).length,
@@ -58,22 +92,44 @@ export async function getMatchSummary(eventKey: string) {
  * สุ่มจับคู่ใหม่ทั้งงาน (ใช้ crypto.randomInt — สุ่มแบบเข้ารหัส คาดเดาไม่ได้)
  * mode = 'all' ล้างผลเดิมแล้วจับใหม่ทั้งหมด / 'unmatched' จับเฉพาะน้องที่ยังไม่มีพี่ (ใส่เพิ่มให้พี่ที่มีน้องน้อยที่สุดก่อน)
  */
-export async function runMatch(eventKey: string, strategy: MatchStrategy, suffixDigits: number, mode: 'all' | 'unmatched') {
+export async function runMatch(
+  eventKey: string,
+  strategy: MatchStrategy,
+  suffixDigits: number,
+  mode: 'all' | 'unmatched',
+  filter: CohortFilter = {}
+) {
   const sql = getSql();
-  const { juniors, seniors } = await loadParticipants(eventKey);
-  if (seniors.length === 0) throw new Error('ยังไม่มีรุ่นพี่ที่ตอบรับเข้าร่วม — จับคู่ไม่ได้');
-  if (juniors.length === 0) throw new Error('ยังไม่มีน้องที่สมัครเข้าร่วม');
+  const all = await loadParticipants(eventKey);
+  const juniors = pick(all.juniors, filter.juniorCohorts);
+  const seniors = pick(all.seniors, filter.seniorCohorts);
+  if (all.seniors.length === 0) throw new Error('ยังไม่มีรุ่นพี่ที่ตอบรับเข้าร่วม — จับคู่ไม่ได้');
+  if (all.juniors.length === 0) throw new Error('ยังไม่มีน้องที่สมัครเข้าร่วม');
+  if (seniors.length === 0) throw new Error('ไม่มีรุ่นพี่ในชั้นปีที่เลือก — เลือกชั้นปีของพี่อย่างน้อย 1 ชั้นปี');
+  if (juniors.length === 0) throw new Error('ไม่มีน้องในรุ่นที่เลือก');
 
   const batchId = randomBytes(6).toString('hex');
   let targets = juniors;
+  let existingCounts: Map<number, number> | undefined;
   if (mode === 'unmatched') {
-    const existing = (await sql`select junior_app_id from event_matches where event_key = ${eventKey}`) as { junior_app_id: string }[];
+    const existing = (await sql`
+      select junior_app_id, senior_app_id from event_matches where event_key = ${eventKey}
+    `) as { junior_app_id: string; senior_app_id: string }[];
     const done = new Set(existing.map((r) => Number(r.junior_app_id)));
     targets = juniors.filter((j) => !done.has(j.appId));
     if (targets.length === 0) return { batchId, added: 0, stats: null };
+    existingCounts = new Map<number, number>();
+    for (const r of existing) {
+      const sid = Number(r.senior_app_id);
+      existingCounts.set(sid, (existingCounts.get(sid) ?? 0) + 1);
+    }
   }
 
-  const result = computeMatches(targets, seniors, strategy, { suffixDigits, rng: (n) => randomInt(n) });
+  const result = computeMatches(targets, seniors, strategy, {
+    suffixDigits,
+    rng: (n) => randomInt(n),
+    existingCounts,
+  });
   const [published] = (await sql`select bool_or(published) as p, max(reveal_name_at) as r from event_matches where event_key = ${eventKey}`) as {
     p: boolean | null;
     r: string | null;
@@ -120,18 +176,94 @@ export async function clearMatches(eventKey: string) {
   await getSql()`delete from event_matches where event_key = ${eventKey}`;
 }
 
-/** รายการคู่ทั้งหมดสำหรับแอดมิน (ชื่อ + รหัส) */
+/** รายชื่อพี่ที่เลือกได้ตอนแก้ไขคู่ (id + รหัส + ชื่อ) */
+export async function listSeniorOptions(eventKey: string) {
+  const rows = (await getSql().query(
+    `select a.id, a.student_id, a.title, a.first_name, a.last_name
+     from signup_applications a join signup_forms f on f.id = a.form_id
+     where f.event_key = $1 and f.role = 'senior' and a.${ACTIVE}
+     order by a.student_id`,
+    [eventKey]
+  )) as Array<{ id: string; student_id: string | null; title: string | null; first_name: string | null; last_name: string | null }>;
+  return rows.map((r) => ({
+    id: String(r.id),
+    sid: r.student_id,
+    name: `${r.title ?? ''}${r.first_name ?? ''} ${r.last_name ?? ''}`.trim(),
+  }));
+}
+
+/** แก้ไขคู่รายคู่ — ย้ายน้องไปพี่อีกคน (คงสถานะประกาศ/เวลาเฉลยเดิมไว้) */
+export async function updatePairSenior(eventKey: string, matchId: number, seniorAppId: number) {
+  const sql = getSql();
+  const [m] = (await sql`
+    select id from event_matches where id = ${matchId} and event_key = ${eventKey}
+  `) as { id: string }[];
+  if (!m) throw new Error('ไม่พบคู่จับคู่นี้ — อาจถูกลบไปแล้ว');
+  const [s] = (await sql.query(
+    `select a.id from signup_applications a join signup_forms f on f.id = a.form_id
+     where a.id = $1 and f.event_key = $2 and f.role = 'senior' and a.${ACTIVE}`,
+    [seniorAppId, eventKey]
+  )) as { id: string }[];
+  if (!s) throw new Error('พี่ที่เลือกไม่ได้อยู่ในรายชื่อผู้เข้าร่วมของงานนี้');
+  await sql`
+    update event_matches set senior_app_id = ${seniorAppId}
+    where id = ${matchId} and event_key = ${eventKey}
+  `;
+}
+
+/** ลบคู่รายคู่ — น้องกลับไปสถานะ "ยังไม่มีพี่" (สุ่มเติมภายหลังได้) */
+export async function deletePair(eventKey: string, matchId: number) {
+  const rows = (await getSql()`
+    delete from event_matches where id = ${matchId} and event_key = ${eventKey} returning id
+  `) as { id: string }[];
+  if (!rows.length) throw new Error('ไม่พบคู่จับคู่นี้ — อาจถูกลบไปแล้ว');
+}
+
+/** รายการคู่ทั้งหมดสำหรับแอดมิน (ชื่อ + รหัส + ชื่อเล่นและช่องทางติดต่อของน้อง) */
 export async function listPairs(eventKey: string) {
-  return getSql()`
+  const sql = getSql();
+  const rows = (await sql`
     select m.id, m.published,
-           j.id as junior_id, j.student_id as junior_sid, j.title as junior_title, j.first_name as junior_first, j.last_name as junior_last,
+           j.id as junior_id, j.form_id as junior_form_id, j.student_id as junior_sid,
+           j.title as junior_title, j.first_name as junior_first, j.last_name as junior_last,
+           j.answers as junior_answers, j.other_answers as junior_other_answers,
            s.id as senior_id, s.student_id as senior_sid, s.title as senior_title, s.first_name as senior_first, s.last_name as senior_last
     from event_matches m
     join signup_applications j on j.id = m.junior_app_id
     join signup_applications s on s.id = m.senior_app_id
     where m.event_key = ${eventKey}
     order by s.student_id, j.student_id
-  `;
+  `) as Array<Record<string, any>>;
+
+  const juniorFormIds = Array.from(new Set(rows.map((r) => String(r.junior_form_id || '')).filter(Boolean)));
+  const formsById = new Map<string, SignupForm>();
+  if (juniorFormIds.length > 0) {
+    const formRows = (await sql`select * from signup_forms where id = any(${juniorFormIds}::uuid[])`) as Array<Record<string, any>>;
+    for (const fr of formRows) formsById.set(String(fr.id), mapForm(fr));
+  }
+
+  return rows.map((r) => {
+    const jf = formsById.get(String(r.junior_form_id || ''));
+    const extras = jf
+      ? extractPersonExtras(jf.form.questions, r.junior_answers || {}, r.junior_other_answers || {})
+      : { nickname: null, contacts: [] };
+    return {
+      id: r.id,
+      published: r.published,
+      junior_id: r.junior_id,
+      junior_sid: r.junior_sid,
+      junior_title: r.junior_title,
+      junior_first: r.junior_first,
+      junior_last: r.junior_last,
+      junior_nickname: extras.nickname,
+      junior_contacts: extras.contacts,
+      senior_id: r.senior_id,
+      senior_sid: r.senior_sid,
+      senior_title: r.senior_title,
+      senior_first: r.senior_first,
+      senior_last: r.senior_last,
+    };
+  });
 }
 
 const fullName = (t: string | null, f: string | null, l: string | null) => `${t ?? ''}${f ?? ''} ${l ?? ''}`.trim();
@@ -146,43 +278,103 @@ function cluesOf(seniorForm: SignupForm, answers: Record<string, any>, other: Re
 
 /**
  * ข้อมูลจับคู่ของผู้สมัครคนหนึ่ง (แสดงในหน้าของเขา) — เฉพาะเมื่อประกาศผลแล้ว
- * น้อง: เห็นคำใบ้ของพี่ (และชื่อพี่เมื่อถึงเวลาเฉลย) / พี่: เห็นรายชื่อน้องรหัส
+ * น้อง: เห็นคำใบ้ของพี่ (และชื่อ/ชื่อเล่น/ช่องทางติดต่อของพี่เมื่อถึงเวลาเฉลย)
+ * พี่: เห็นรายชื่อน้องที่ได้ พร้อมชื่อเล่นและช่องทางการติดต่อ
  */
 export async function getMyMatch(appId: number, role: string, eventKey: string | null) {
   if (!eventKey || (role !== 'junior' && role !== 'senior')) return null;
   const sql = getSql();
+  const pairKind = await resolveEventPairKind(eventKey);
+
   if (role === 'junior') {
     const [m] = await sql`
-      select m.published, m.reveal_name_at, s.title, s.first_name, s.last_name, s.student_id,
+      select m.published, m.reveal_name_at, s.id as senior_app_id, s.firebase_uid, s.email,
+             s.title, s.first_name, s.last_name, s.student_id,
              s.answers, s.other_answers, s.form_id
       from event_matches m
       join signup_applications s on s.id = m.senior_app_id
       where m.event_key = ${eventKey} and m.junior_app_id = ${appId}
     `;
-    if (!m || !m.published) return { role, published: false } as const;
-    const [formRow] = await sql`select * from signup_forms where id = ${m.form_id}`;
+    if (!m || !m.published) return { role, pairKind, published: false } as const;
     const revealed = !m.reveal_name_at || Date.now() >= Date.parse(m.reveal_name_at);
+    const [formRows, photoMap] = await Promise.all([
+      sql`select * from signup_forms where id = ${m.form_id}`,
+      revealed
+        ? resolveUserPhotoMap([
+            {
+              key: 'senior',
+              firebaseUid: m.firebase_uid ? String(m.firebase_uid) : null,
+              studentId: m.student_id ? String(m.student_id) : null,
+              email: m.email ? String(m.email) : null,
+            },
+          ])
+        : Promise.resolve(new Map<string, string | null>()),
+    ]);
+    const formRow = (formRows as Array<Record<string, any>>)[0];
+    const seniorForm = formRow ? mapForm(formRow) : null;
+    const seniorExtras =
+      revealed && seniorForm
+        ? extractPersonExtras(seniorForm.form.questions, m.answers || {}, m.other_answers || {}, seniorForm.clueQuestionIds)
+        : { nickname: null, contacts: [] };
     return {
       role,
+      pairKind,
       published: true,
       revealAt: m.reveal_name_at ? new Date(m.reveal_name_at).toISOString() : null,
       senior: {
         name: revealed ? fullName(m.title, m.first_name, m.last_name) : null,
         studentId: revealed ? m.student_id : null,
-        clues: formRow ? cluesOf(mapForm(formRow), m.answers || {}, m.other_answers || {}) : [],
+        nickname: revealed ? seniorExtras.nickname : null,
+        photoUrl: revealed ? (photoMap.get('senior') ?? null) : null,
+        contacts: revealed ? seniorExtras.contacts : [],
+        clues: seniorForm ? cluesOf(seniorForm, m.answers || {}, m.other_answers || {}) : [],
       },
     } as const;
   }
-  const rows = await sql`
-    select m.published, j.title, j.first_name, j.last_name, j.student_id
+
+  const rows = (await sql`
+    select m.published, j.id as junior_app_id, j.firebase_uid, j.email,
+           j.title, j.first_name, j.last_name, j.student_id,
+           j.answers, j.other_answers, j.form_id
     from event_matches m join signup_applications j on j.id = m.junior_app_id
     where m.event_key = ${eventKey} and m.senior_app_id = ${appId}
     order by j.student_id
-  `;
-  if (!rows.length || !rows[0].published) return { role, published: false } as const;
+  `) as Array<Record<string, any>>;
+  if (!rows.length || !rows[0].published) return { role, pairKind, published: false } as const;
+
+  const juniorFormIds = Array.from(new Set(rows.map((r) => String(r.form_id || '')).filter(Boolean)));
+  const formsById = new Map<string, SignupForm>();
+  const [formRows, photoMap] = await Promise.all([
+    juniorFormIds.length > 0
+      ? sql`select * from signup_forms where id = any(${juniorFormIds}::uuid[])`
+      : Promise.resolve([]),
+    resolveUserPhotoMap(
+      rows.map((r) => ({
+        key: String(r.junior_app_id),
+        firebaseUid: r.firebase_uid ? String(r.firebase_uid) : null,
+        studentId: r.student_id ? String(r.student_id) : null,
+        email: r.email ? String(r.email) : null,
+      }))
+    ),
+  ]);
+  for (const fr of formRows as Array<Record<string, any>>) formsById.set(String(fr.id), mapForm(fr));
+
   return {
     role,
+    pairKind,
     published: true,
-    juniors: rows.map((r: any) => ({ name: fullName(r.title, r.first_name, r.last_name), studentId: r.student_id })),
+    juniors: rows.map((r) => {
+      const jf = formsById.get(String(r.form_id || ''));
+      const extras = jf
+        ? extractPersonExtras(jf.form.questions, r.answers || {}, r.other_answers || {})
+        : { nickname: null, contacts: [] };
+      return {
+        name: fullName(r.title, r.first_name, r.last_name),
+        studentId: r.student_id ? String(r.student_id) : null,
+        nickname: extras.nickname,
+        photoUrl: photoMap.get(String(r.junior_app_id)) ?? null,
+        contacts: extras.contacts,
+      };
+    }),
   } as const;
 }

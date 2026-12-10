@@ -14,9 +14,13 @@ import {
   AdminRole,
   AdminPermission,
   DEPARTMENT_LABELS,
+  PERMISSION_META,
   ROLE_LABELS,
   ROLE_PERMISSIONS,
+  can,
+  effectivePermissions,
 } from '../../types/admin';
+import PermissionEditor, { canGrant } from './PermissionEditor';
 
 import {
   getAdminsByDepartment,
@@ -50,33 +54,6 @@ import { PageHeader } from './shared/PageHeader';
 
 type Props = { currentAdmin: AdminProfile };
 
-const PERMISSION_META: Record<
-  AdminPermission,
-  { th: string; en: string; descTh: string; descEn: string; group: string }
-> = {
-  manage_users: {
-    th: 'จัดการผู้ใช้', en: 'Manage Users', descTh: 'อนุมัติ/ระงับ/แก้ไขโปรไฟล์ผู้ใช้', descEn: 'Approve/Suspend/Edit user profiles', group: 'Users'
-  },
-  manage_activities: {
-    th: 'จัดการกิจกรรม', en: 'Manage Activities', descTh: 'สร้าง/แก้ไข/ปิดกิจกรรมและ QR', descEn: 'Create/Edit/Close activities & QR', group: 'Activities'
-  },
-  view_reports: {
-    th: 'ดูรายงาน', en: 'View Reports', descTh: 'เข้าถึงหน้ารายงานและสถิติ', descEn: 'Access reports and analytics', group: 'Reports'
-  },
-  export_data: {
-    th: 'ส่งออกข้อมูล', en: 'Export Data', descTh: 'ดาวน์โหลดข้อมูลเป็นไฟล์', descEn: 'Download data as files', group: 'Data'
-  },
-  manage_admins: {
-    th: 'จัดการแอดมิน', en: 'Manage Admins', descTh: 'เพิ่ม/แก้ไข/ลบผู้ดูแล', descEn: 'Create/Update/Delete admins', group: 'Admins'
-  },
-  system_settings: {
-    th: 'ตั้งค่าระบบ', en: 'System Settings', descTh: 'แก้ไขการตั้งค่าทั่วไปของระบบ', descEn: 'Modify global system settings', group: 'System'
-  },
-  moderate_content: {
-    th: 'กลั่นกรองเนื้อหา', en: 'Moderate Content', descTh: 'จัดการเนื้อหาที่รายงาน/ไม่เหมาะสม', descEn: 'Handle flagged/inappropriate content', group: 'Moderation'
-  },
-};
-const ALL_PERMS = Object.keys(PERMISSION_META) as AdminPermission[];
 
 type ConfirmState = {
   open: boolean;
@@ -150,7 +127,9 @@ const AdminManagement: React.FC<Props> = ({ currentAdmin }) => {
   const [showDropdown, setShowDropdown] = useState(false);
 
   const isSuper = currentAdmin.role === 'super_admin';
-  const canManageAdmins = (currentAdmin.permissions ?? []).includes('manage_admins') || isSuper;
+  const canManageAdmins = can(currentAdmin, 'manage_admins');
+  const [originalPerms, setOriginalPerms] = useState<AdminPermission[]>([]);
+  const [adminQuery, setAdminQuery] = useState('');
 
   const SITE_ORIGIN = useMemo(() => getSiteOrigin(), []);
 
@@ -175,34 +154,33 @@ const AdminManagement: React.FC<Props> = ({ currentAdmin }) => {
 
   useEffect(() => { void load(); }, [load]);
 
-  const useRoleDefaults = useCallback((target: 'form' | 'invite' = 'form') => {
-    if (target === 'form') {
-      if (!form.role) return;
-      setForm((p) => ({ ...p, permissions: ROLE_PERMISSIONS[form.role as AdminRole] || [] }));
-    } else {
-      setInvitePerms(ROLE_PERMISSIONS[inviteRole] || []);
-    }
-  }, [form.role, inviteRole]);
-
   const onChange = useCallback(<K extends keyof AdminProfile>(k: K, v: AdminProfile[K]) => {
-    setForm((p) => ({ ...p, [k]: v }));
+    setForm((p) => ({
+      ...p,
+      [k]: v,
+      ...(k === 'role' && v === 'super_admin' ? { department: 'all' as AdminDepartment } : {}),
+    }));
   }, []);
 
-  const onTogglePermission = useCallback((perm: AdminPermission, target: 'form' | 'invite' = 'form') => {
-    if (target === 'form') {
-      setForm((p) => {
-        const list = new Set(p.permissions || []);
-        if (list.has(perm)) list.delete(perm); else list.add(perm);
-        return { ...p, permissions: Array.from(list) };
-      });
+  const setPerms = useCallback((perms: AdminPermission[]) => {
+    if (mode === 'invite') setInvitePerms(perms);
+    else setForm((p) => ({ ...p, permissions: perms }));
+  }, [mode]);
+
+  const applyPreset = useCallback((role: AdminRole, perms: AdminPermission[]) => {
+    if (!isSuper && role === 'super_admin') return;
+    if (mode === 'invite') {
+      setInviteRole(role);
+      setInvitePerms(perms);
     } else {
-      setInvitePerms((prev) => {
-        const set = new Set(prev);
-        if (set.has(perm)) set.delete(perm); else set.add(perm);
-        return Array.from(set);
-      });
+      setForm((p) => ({ ...p, role, permissions: perms }));
     }
-  }, []);
+  }, [isSuper, mode]);
+
+  /** สิทธิ์ที่เพิ่งเพิ่มแต่ผู้แก้ให้ไม่ได้ (คงสิทธิ์เดิมของเป้าหมายไว้ได้) */
+  const ungrantable = useCallback((perms: AdminPermission[], keep: AdminPermission[] = []) =>
+    perms.filter((p) => !keep.includes(p) && !canGrant(currentAdmin, p)),
+  [currentAdmin]);
 
   const canDelete = useCallback((target: AdminProfile) => {
     if (currentAdmin.uid === target.uid) return false;
@@ -216,8 +194,9 @@ const AdminManagement: React.FC<Props> = ({ currentAdmin }) => {
       uid: '', email: '', firstName: '', lastName: '', displayName: '',
       role: isSuper ? 'department_admin' : 'moderator',
       department: (isSuper ? inviteDept : currentAdmin.department) as any,
-      permissions: [], isActive: true,
+      permissions: [...(ROLE_PERMISSIONS[isSuper ? 'department_admin' : 'moderator'] ?? [])], isActive: true,
     });
+    setOriginalPerms([]);
     // เปิดกล่องทันที แล้วโหลดผู้ใช้ก้อนแรกเบื้องหลัง (ไม่ดึงทั้งคอลเลกชัน) — ค้นหาเพิ่มผ่าน index ตอนพิมพ์
     setUserOptions([]);
     setDialogOpen(true);
@@ -234,7 +213,7 @@ const AdminManagement: React.FC<Props> = ({ currentAdmin }) => {
     setMode('invite'); setErr(''); setInviteEmail('');
     setInviteRole(isSuper ? 'department_admin' : 'moderator');
     setInviteDept(isSuper ? 'student_union' : (currentAdmin.department as AdminDepartment));
-    setInvitePerms([]);
+    setInvitePerms([...(ROLE_PERMISSIONS[isSuper ? 'department_admin' : 'moderator'] ?? [])]);
     setDialogOpen(true);
   }, [currentAdmin.department, isSuper]);
 
@@ -246,6 +225,7 @@ const AdminManagement: React.FC<Props> = ({ currentAdmin }) => {
       role: a.role, department: a.department, permissions: a.permissions || [],
       isActive: a.isActive, profileImage: a.profileImage || '',
     });
+    setOriginalPerms(a.permissions || []);
     setDialogOpen(true);
   }, [currentAdmin.department, isSuper]);
 
@@ -259,6 +239,11 @@ const AdminManagement: React.FC<Props> = ({ currentAdmin }) => {
         }
         if (!isSuper && form.role === 'super_admin') {
           const m = 'คุณไม่มีสิทธิ์ตั้งบทบาทเป็นผู้ดูแลสูงสุด';
+          setErr(m); enqueueSnackbar(m, { variant: 'error' }); return;
+        }
+        const bad = ungrantable((form.permissions || []) as AdminPermission[]);
+        if (bad.length) {
+          const m = `คุณให้สิทธิ์ต่อไปนี้ไม่ได้: ${bad.map((p) => PERMISSION_META[p].label).join(', ')}`;
           setErr(m); enqueueSnackbar(m, { variant: 'error' }); return;
         }
 
@@ -280,7 +265,7 @@ const AdminManagement: React.FC<Props> = ({ currentAdmin }) => {
         };
 
         await createAdminUser(payload);
-        await safeLog('ADMIN_CREATE', { targetUid: payload.uid, role: payload.role, department: payload.department });
+        await safeLog('ADMIN_CREATE', { targetUid: payload.uid, role: payload.role, department: payload.department, permissions: payload.permissions });
         enqueueSnackbar('เพิ่มแอดมินเรียบร้อย', { variant: 'success' });
       }
 
@@ -296,13 +281,25 @@ const AdminManagement: React.FC<Props> = ({ currentAdmin }) => {
             setErr(m); enqueueSnackbar(m, { variant: 'error' }); return;
           }
         }
+        const bad = ungrantable((form.permissions || []) as AdminPermission[], originalPerms);
+        if (bad.length) {
+          const m = `คุณให้สิทธิ์ต่อไปนี้ไม่ได้: ${bad.map((p) => PERMISSION_META[p].label).join(', ')}`;
+          setErr(m); enqueueSnackbar(m, { variant: 'error' }); return;
+        }
         await updateAdminUser(editingUid, {
           role: form.role as AdminRole, department: form.department as AdminDepartment,
           permissions: (form.permissions || []) as AdminPermission[],
           isActive: !!form.isActive, profileImage: (form as any).profileImage || '',
           updatedAt: new Date(),
         } as any);
-        await safeLog('ADMIN_UPDATE', { targetUid: editingUid, role: form.role, department: form.department });
+        const before = new Set(originalPerms);
+        const after = new Set((form.permissions || []) as AdminPermission[]);
+        await safeLog('ADMIN_UPDATE', {
+          targetUid: editingUid, role: form.role, department: form.department,
+          permissionsAdded: [...after].filter((p) => !before.has(p)),
+          permissionsRemoved: [...before].filter((p) => !after.has(p)),
+          isActive: !!form.isActive,
+        });
         enqueueSnackbar('อัปเดตข้อมูลแอดมินเรียบร้อย', { variant: 'success' });
       }
 
@@ -313,6 +310,11 @@ const AdminManagement: React.FC<Props> = ({ currentAdmin }) => {
         }
         if (!isSuper && inviteRole === 'super_admin') {
           const m = 'คุณไม่มีสิทธิ์เชิญบทบาทผู้ดูแลสูงสุด';
+          setErr(m); enqueueSnackbar(m, { variant: 'error' }); return;
+        }
+        const badInvite = ungrantable(invitePerms);
+        if (badInvite.length) {
+          const m = `คุณให้สิทธิ์ต่อไปนี้ไม่ได้: ${badInvite.map((p) => PERMISSION_META[p].label).join(', ')}`;
           setErr(m); enqueueSnackbar(m, { variant: 'error' }); return;
         }
         const dept: AdminDepartment = isSuper ? inviteDept : (currentAdmin.department as AdminDepartment);
@@ -337,7 +339,7 @@ const AdminManagement: React.FC<Props> = ({ currentAdmin }) => {
           setErr(m); enqueueSnackbar(m, { variant: 'error' }); return;
         }
 
-        await safeLog('ADMIN_INVITE_CREATE', { email: inviteEmail.trim(), role: inviteRole, department: dept });
+        await safeLog('ADMIN_INVITE_CREATE', { email: inviteEmail.trim(), role: inviteRole, department: dept, permissions: invitePerms });
         enqueueSnackbar('ส่งคำเชิญทางอีเมลเรียบร้อย', { variant: 'success' });
       }
 
@@ -348,7 +350,7 @@ const AdminManagement: React.FC<Props> = ({ currentAdmin }) => {
       setErr(m);
       enqueueSnackbar(m, { variant: 'error' });
     }
-  }, [currentAdmin.department, currentAdmin.email, currentAdmin.uid, enqueueSnackbar, form, inviteDept, inviteEmail, invitePerms, inviteRole, isSuper, load, mode, editingUid, safeLog, selectedUser]);
+  }, [currentAdmin.department, currentAdmin.email, currentAdmin.uid, enqueueSnackbar, form, inviteDept, inviteEmail, invitePerms, inviteRole, isSuper, load, mode, editingUid, originalPerms, safeLog, selectedUser, ungrantable]);
 
   const removeAdmin = useCallback((a: AdminProfile) => {
     if (!canDelete(a)) return;
@@ -450,8 +452,12 @@ const AdminManagement: React.FC<Props> = ({ currentAdmin }) => {
   }, [SITE_ORIGIN, currentAdmin.department, enqueueSnackbar, isSuper]);
 
   const visibleAdmins = useMemo(() => {
-    return admins.slice().sort((a, b) => roleRank(b.role as AdminRole) - roleRank(a.role as AdminRole));
-  }, [admins]);
+    const q = adminQuery.trim().toLowerCase();
+    return admins
+      .filter((a) => !q || [a.firstName, a.lastName, a.displayName, a.email, ROLE_LABELS[a.role]]
+        .some((v) => String(v || '').toLowerCase().includes(q)))
+      .sort((a, b) => roleRank(b.role as AdminRole) - roleRank(a.role as AdminRole));
+  }, [admins, adminQuery]);
 
   // ค้นหาผู้ใช้ผ่าน index (รหัส/อีเมล/ชื่อ) แล้วรวมเข้ารายการตัวเลือก
   useEffect(() => {
@@ -593,6 +599,18 @@ const AdminManagement: React.FC<Props> = ({ currentAdmin }) => {
       </Card>
 
       {/* Admins Grid */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className="text-lg font-bold">ผู้ดูแลระบบ ({visibleAdmins.length})</h2>
+        <div className="relative w-full sm:w-72">
+          <Search className="absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            value={adminQuery}
+            onChange={(e) => setAdminQuery(e.target.value)}
+            placeholder="ค้นหาชื่อ อีเมล หรือบทบาท…"
+            className="pl-8"
+          />
+        </div>
+      </div>
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {visibleAdmins.length === 0 ? (
           <div className="col-span-full py-10 text-center text-muted-foreground border rounded-xl bg-white">
@@ -647,26 +665,39 @@ const AdminManagement: React.FC<Props> = ({ currentAdmin }) => {
                   </div>
                 </div>
 
-                {a.permissions && a.permissions.length > 0 && (
-                  <div className="mt-4 pt-4 border-t flex flex-wrap gap-1.5">
-                    {a.permissions.map((p) => (
-                      <TooltipProvider key={p}>
-                        <Tooltip>
-                          <TooltipTrigger asChild>
-                            <Badge variant="secondary" className="text-[10px] cursor-help bg-slate-100 hover:bg-slate-200">
-                              <ShieldCheck className="h-3 w-3 mr-1" />
-                              {PERMISSION_META[p]?.th || p}
-                            </Badge>
-                          </TooltipTrigger>
-                          <TooltipContent>
-                            <p className="font-semibold">{PERMISSION_META[p]?.th}</p>
-                            <p className="text-xs">{PERMISSION_META[p]?.descTh}</p>
-                          </TooltipContent>
-                        </Tooltip>
-                      </TooltipProvider>
-                    ))}
-                  </div>
-                )}
+                <div className="mt-4 pt-4 border-t flex flex-wrap gap-1.5">
+                  {a.role === 'super_admin' ? (
+                    <Badge variant="secondary" className="text-[10px]">
+                      <ShieldCheck className="h-3 w-3 mr-1" /> ทุกสิทธิ์
+                    </Badge>
+                  ) : Array.from(effectivePermissions(a.role, a.permissions)).length === 0 ? (
+                    <span className="text-xs text-muted-foreground">ยังไม่มีสิทธิ์ใด ๆ</span>
+                  ) : (
+                    Array.from(effectivePermissions(a.role, a.permissions)).map((p) => {
+                      const implied = !(a.permissions || []).includes(p);
+                      return (
+                        <TooltipProvider key={p}>
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <Badge
+                                variant="secondary"
+                                className={cn('text-[10px] cursor-help', implied && 'opacity-60')}
+                              >
+                                <ShieldCheck className="h-3 w-3 mr-1" />
+                                {PERMISSION_META[p]?.label || p}
+                              </Badge>
+                            </TooltipTrigger>
+                            <TooltipContent>
+                              <p className="font-semibold">{PERMISSION_META[p]?.label}</p>
+                              <p className="text-xs">{PERMISSION_META[p]?.desc}</p>
+                              {implied && <p className="text-xs opacity-80">ได้มาจากสิทธิ์หลัก</p>}
+                            </TooltipContent>
+                          </Tooltip>
+                        </TooltipProvider>
+                      );
+                    })
+                  )}
+                </div>
               </CardContent>
             </Card>
           ))
@@ -753,7 +784,10 @@ const AdminManagement: React.FC<Props> = ({ currentAdmin }) => {
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div className="space-y-2">
                     <Label>บทบาท <span className="text-destructive">*</span></Label>
-                    <div className="flex gap-2 bg-slate-100 p-1 rounded-md">
+                    <div className="flex flex-wrap gap-1 bg-muted p-1 rounded-md">
+                      <Button type="button" variant={form.role === 'viewer' ? 'default' : 'ghost'} className="flex-1 h-8 text-xs" onClick={() => onChange('role', 'viewer' as any)}>
+                        ทีมงาน/ผู้ดู
+                      </Button>
                       <Button type="button" variant={form.role === 'moderator' ? 'default' : 'ghost'} className="flex-1 h-8 text-xs" onClick={() => onChange('role', 'moderator' as any)}>
                         ผู้ช่วย
                       </Button>
@@ -775,6 +809,7 @@ const AdminManagement: React.FC<Props> = ({ currentAdmin }) => {
                       onChange={(e) => onChange('department', e.target.value as AdminDepartment)}
                       disabled={!isSuper}
                     >
+                      {isSuper && <option value="all">{DEPARTMENT_LABELS.all} (เห็นข้อมูลทุกสังกัด)</option>}
                       {Object.entries(DEPARTMENT_LABELS).map(([k, v]) => k !== 'all' ? <option key={k} value={k}>{v}</option> : null)}
                     </select>
                   </div>
@@ -809,10 +844,11 @@ const AdminManagement: React.FC<Props> = ({ currentAdmin }) => {
                     <Label>สังกัด <span className="text-destructive">*</span></Label>
                     <select
                       className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm disabled:opacity-50"
-                      value={form.department || (isSuper ? 'student_union' : currentAdmin.department)}
+                      value={form.department || (isSuper ? 'all' : currentAdmin.department)}
                       onChange={(e) => onChange('department', e.target.value as AdminDepartment)}
                       disabled={!isSuper}
                     >
+                      {isSuper && <option value="all">{DEPARTMENT_LABELS.all} (เห็นข้อมูลทุกสังกัด)</option>}
                       {Object.entries(DEPARTMENT_LABELS).map(([k, v]) => k !== 'all' ? <option key={k} value={k}>{v}</option> : null)}
                     </select>
                   </div>
@@ -830,6 +866,7 @@ const AdminManagement: React.FC<Props> = ({ currentAdmin }) => {
                   <div className="space-y-2">
                     <Label>บทบาท <span className="text-destructive">*</span></Label>
                     <select className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm" value={inviteRole} onChange={(e) => setInviteRole(e.target.value as AdminRole)}>
+                      <option value="viewer">ทีมงาน/ผู้ดู (Viewer)</option>
                       <option value="moderator">ผู้ช่วย (Moderator)</option>
                       <option value="department_admin">แอดมินสังกัด (Department Admin)</option>
                       {isSuper && <option value="super_admin">ผู้ดูแลสูงสุด (Super Admin)</option>}
@@ -838,6 +875,7 @@ const AdminManagement: React.FC<Props> = ({ currentAdmin }) => {
                   <div className="space-y-2">
                     <Label>สังกัด <span className="text-destructive">*</span></Label>
                     <select className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm disabled:opacity-50" value={inviteDept} onChange={(e) => setInviteDept(e.target.value as AdminDepartment)} disabled={!isSuper}>
+                      {isSuper && <option value="all">{DEPARTMENT_LABELS.all} (เห็นข้อมูลทุกสังกัด)</option>}
                       {Object.entries(DEPARTMENT_LABELS).map(([k, v]) => k !== 'all' ? <option key={k} value={k}>{v}</option> : null)}
                     </select>
                   </div>
@@ -845,40 +883,13 @@ const AdminManagement: React.FC<Props> = ({ currentAdmin }) => {
               </div>
             )}
 
-            <div className="space-y-3">
-              <div className="flex items-center justify-between">
-                <Label>ชุดสิทธิ์การเข้าถึง (Permissions)</Label>
-                <Button variant="outline" size="sm" onClick={() => useRoleDefaults(mode === 'invite' ? 'invite' : 'form')} className="h-7 text-xs">
-                  รีเซ็ตตามบทบาท
-                </Button>
-              </div>
-              <div className="flex flex-wrap gap-2 p-4 bg-slate-50 border rounded-xl">
-                {ALL_PERMS.map((p) => {
-                  const checked = mode === 'invite' ? invitePerms.includes(p) : (form.permissions || []).includes(p);
-                  return (
-                    <TooltipProvider key={p}>
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <Badge 
-                            variant={checked ? 'default' : 'outline'}
-                            className={cn("cursor-pointer select-none", checked ? "bg-primary text-primary-foreground hover:bg-primary/90" : "bg-white text-muted-foreground hover:bg-slate-100")}
-                            onClick={() => onTogglePermission(p, mode === 'invite' ? 'invite' : 'form')}
-                          >
-                            {checked && <Check className="h-3 w-3 mr-1" />}
-                            {!checked && <X className="h-3 w-3 mr-1 opacity-50" />}
-                            {PERMISSION_META[p]?.th}
-                          </Badge>
-                        </TooltipTrigger>
-                        <TooltipContent>
-                          <p className="font-semibold">{PERMISSION_META[p]?.en}</p>
-                          <p className="text-xs">{PERMISSION_META[p]?.descTh}</p>
-                        </TooltipContent>
-                      </Tooltip>
-                    </TooltipProvider>
-                  );
-                })}
-              </div>
-            </div>
+            <PermissionEditor
+              grantor={currentAdmin}
+              role={(mode === 'invite' ? inviteRole : (form.role as AdminRole)) || 'moderator'}
+              value={mode === 'invite' ? invitePerms : ((form.permissions || []) as AdminPermission[])}
+              onChange={setPerms}
+              onApplyPreset={applyPreset}
+            />
 
             {(mode === 'create' || mode === 'edit') && (
               <div className="flex items-center justify-between p-4 border rounded-xl">

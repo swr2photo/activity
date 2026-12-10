@@ -10,7 +10,36 @@ export type EventDetailsData = {
   eventDress: string | null;
   eventBring: string | null;
   description: string | null;
+  /** กำหนดการย่อย (เก็บใน form jsonb → ไม่ต้องเพิ่มคอลัมน์) */
+  eventSchedule?: ScheduleItem[] | null;
 };
+
+/** หนึ่งช่วงในกำหนดการ — เวลาเป็น "HH:MM" (เวลาไทย) */
+export type ScheduleItem = { time: string; end?: string; title: string; note?: string };
+
+const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+/** ทำความสะอาดกำหนดการที่มาจากแอดมิน/ฐานข้อมูล (กันข้อมูลแปลก/ยาวเกิน) */
+export function normalizeSchedule(raw: unknown): ScheduleItem[] {
+  if (!Array.isArray(raw)) return [];
+  const out: ScheduleItem[] = [];
+  for (const r of raw.slice(0, 30)) {
+    if (!r || typeof r !== 'object') continue;
+    const o = r as Record<string, unknown>;
+    const time = String(o.time ?? '').trim();
+    const title = String(o.title ?? '').trim().slice(0, 120);
+    if (!title) continue;
+    const end = String(o.end ?? '').trim();
+    const note = String(o.note ?? '').trim().slice(0, 300);
+    out.push({
+      time: HHMM.test(time) ? time : '',
+      ...(HHMM.test(end) ? { end } : {}),
+      title,
+      ...(note ? { note } : {}),
+    });
+  }
+  return out;
+}
 
 export const dayKey = (d: Date) => formatThai(d, { year: 'numeric', month: '2-digit', day: '2-digit' });
 export const fullDate = (d: Date) => formatThai(d, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
@@ -19,7 +48,67 @@ export const timeOf = (d: Date) => formatThai(d, { hour: '2-digit', minute: '2-d
 
 /** มีรายละเอียดอะไรให้แสดงไหม (ใช้ตัดสินว่าจะโชว์การ์ดหรือไม่) */
 export const hasEventDetails = (e: Partial<EventDetailsData>) =>
-  Boolean(e.eventStartsAt || e.eventLocation || e.eventDress || e.eventBring || e.description?.trim());
+  Boolean(
+    e.eventStartsAt || e.eventLocation || e.eventDress || e.eventBring || e.description?.trim() || e.eventSchedule?.some((x) => x.title.trim())
+  );
+
+/** แยกรายการ “สิ่งที่ต้องเตรียม” เป็นข้อ ๆ (คั่นด้วยขึ้นบรรทัด / จุลภาค / •) */
+export const splitList = (text: string | null | undefined): string[] =>
+  (text ?? '')
+    .split(/\r?\n|,|，|•/)
+    .map((x) => x.replace(/^[-*\s]+/, '').trim())
+    .filter(Boolean)
+    .slice(0, 20);
+
+/**
+ * URL แผนที่สำหรับฝังใน iframe (ไม่ต้องใช้ API key)
+ * ใช้พิกัดจากลิงก์แผนที่ถ้ามี (…query=lat,lng / @lat,lng) ไม่งั้นค้นจากชื่อสถานที่
+ */
+export function mapEmbedUrl(location: string | null | undefined, mapUrl: string | null | undefined): string | null {
+  const m = mapUrl?.match(/(?:query=|q=|@)(-?\d{1,2}\.\d+),\s*(-?\d{1,3}\.\d+)/);
+  const q = m ? `${m[1]},${m[2]}` : location?.trim();
+  if (!q) return null;
+  return `https://www.google.com/maps?q=${encodeURIComponent(q)}&z=16&hl=th&output=embed`;
+}
+
+/** ลิงก์นำทาง: ใช้ลิงก์ที่แอดมินใส่ ไม่งั้นค้นจากชื่อสถานที่ */
+export function mapLinkUrl(location: string | null | undefined, mapUrl: string | null | undefined): string | null {
+  if (mapUrl?.trim()) return mapUrl.trim();
+  if (!location?.trim()) return null;
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(location.trim())}`;
+}
+
+/** ช่วงเวลาของงานเทียบกับตอนนี้ — ใช้ทำป้าย “อีก 3 วัน / กำลังจัดงาน / จบแล้ว” */
+export function eventPhase(
+  startsAt: string | null,
+  endsAt: string | null,
+  now = Date.now()
+): { phase: 'upcoming' | 'live' | 'past'; label: string } | null {
+  if (!startsAt) return null;
+  const s = Date.parse(startsAt);
+  const e = endsAt ? Date.parse(endsAt) : s + 2 * 3600_000;
+  if (now >= e) return { phase: 'past', label: 'งานจบแล้ว' };
+  if (now >= s) return { phase: 'live', label: 'กำลังจัดงาน' };
+  const todayKey = dayKey(new Date(now));
+  const startKey = dayKey(new Date(s));
+  if (todayKey === startKey) return { phase: 'upcoming', label: 'วันนี้' };
+  // นับเป็นวันปฏิทิน (เวลาไทย) ไม่ใช่ 24 ชม.
+  const toUtcDay = (k: string) => {
+    const [d, mo, y] = k.split('/').map(Number);
+    return Date.UTC(y, mo - 1, d);
+  };
+  const days = Math.round((toUtcDay(startKey) - toUtcDay(todayKey)) / 86_400_000);
+  if (days === 1) return { phase: 'upcoming', label: 'พรุ่งนี้' };
+  return { phase: 'upcoming', label: `อีก ${days.toLocaleString('th-TH')} วัน` };
+}
+
+/** ส่วนของวันที่สำหรับปฏิทินกราฟิก */
+export const dateParts = (d: Date) => ({
+  weekday: formatThai(d, { weekday: 'short' }),
+  day: formatThai(d, { day: 'numeric' }),
+  month: formatThai(d, { month: 'short' }),
+  year: formatThai(d, { year: 'numeric' }),
+});
 
 /** วันเวลาแบบสั้นในบรรทัดเดียว เช่น “อา. 20 ธ.ค. 69 · 17:00–20:00 น.” — ใช้บนการ์ดรายการ */
 export function eventWhenShort(startsAt: string | null, endsAt: string | null): string | null {

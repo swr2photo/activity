@@ -8,6 +8,7 @@ import { ArrowRight, Clock, Users, MapPin, FlaskConical } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
+import CardPattern, { patternFor } from '@/components/graphics/CardPattern';
 import { getDepartmentLabel } from '@/types/admin';
 import { cn } from '@/lib/utils';
 import { TH_LOCALE, thDateFormat } from '@/lib/datetime';
@@ -57,21 +58,21 @@ const STATUS_DOT: Record<string, string> = {
   ended: 'bg-slate-400',
 };
 
-/** พื้นหลังเมื่อไม่มีรูปแบนเนอร์ — ไล่สีนุ่ม ๆ ไม่มีลวดลายรก */
-function BannerFallback({ color }: { color?: string }) {
+/** พื้นหลังเมื่อไม่มีรูปแบนเนอร์ — ไล่สี + ลวดลายเส้นบาง ๆ (ลายต่างกันตามรหัสกิจกรรม) */
+function BannerFallback({ color, seed }: { color?: string; seed: string }) {
   return (
     <div
-      className="absolute inset-0 overflow-hidden"
+      className="absolute inset-0 overflow-hidden transition-[scale] duration-700 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-[1.04]"
       style={{
         background: color
           ? `linear-gradient(135deg, color-mix(in srgb, ${color} 78%, #ffffff) 0%, ${color} 100%)`
           : 'linear-gradient(135deg, #3b8fe0 0%, #0a6bcf 55%, #0891b2 100%)',
       }}
     >
-      <div className="absolute -right-10 -top-12 h-40 w-40 rounded-full bg-white/10 transition-transform duration-700 group-hover:scale-110" />
-      <div className="absolute inset-0 flex items-center justify-center">
-        <FlaskConical className="h-12 w-12 text-white/75 transition-transform duration-700 group-hover:-rotate-6" />
-      </div>
+      <CardPattern kind={patternFor(seed)} />
+      <span className="absolute bottom-3 right-3 flex h-9 w-9 items-center justify-center rounded-xl bg-white/15 text-white/90 ring-1 ring-white/25 backdrop-blur-sm">
+        <FlaskConical className="h-[18px] w-[18px]" />
+      </span>
     </div>
   );
 }
@@ -108,16 +109,25 @@ const ActivityCard: React.FC<ActivityCardProps> = ({
     department && !['all', 'ทุกสังกัด', 'ไม่ระบุ'].includes(department.trim().toLowerCase());
 
   const href = `/register?activity=${encodeURIComponent(activityCode)}`;
+  // กิจกรรมที่ผ่านไปแล้ว → การ์ดโทนเทา (ยังกดดูรายละเอียดได้)
+  const isPast = status.key === 'ended';
 
   return (
     <Card
       className={cn(
-        'group relative flex h-full flex-col overflow-hidden rounded-3xl border border-[var(--page-border)] bg-card shadow-[var(--page-shadow)] transition-[translate,box-shadow,border-color] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] hover:-translate-y-1 hover:border-primary/25 hover:shadow-[var(--page-shadow-lg)]',
-        !canOpen && 'opacity-[0.94]'
+        'group relative flex h-full flex-col overflow-hidden rounded-3xl border border-[var(--page-border)] transition-[translate,box-shadow,border-color] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)]',
+        isPast
+          ? 'bg-[color-mix(in_oklab,var(--page-card-solid)_86%,hsl(var(--muted)))] shadow-none hover:border-slate-400/40'
+          : 'bg-card shadow-[var(--page-shadow)] hover:-translate-y-1 hover:border-primary/25 hover:shadow-[var(--page-shadow-lg)]'
       )}
     >
       {/* ภาพปก — มีแค่สถานะและสังกัด (ไม่มีปฏิทิน/รหัสกิจกรรมบังรูป) */}
-      <div className="relative aspect-[16/9] overflow-hidden bg-muted">
+      <div
+        className={cn(
+          'relative aspect-[16/9] overflow-hidden bg-muted transition-[filter,opacity] duration-500',
+          isPast && 'opacity-75 grayscale group-hover:opacity-90 group-hover:grayscale-[60%]'
+        )}
+      >
         {bannerUrl && !imageError ? (
           <>
             <div className="absolute inset-0" style={{ backgroundColor: bannerColor || 'hsl(var(--muted))' }} />
@@ -143,7 +153,7 @@ const ActivityCard: React.FC<ActivityCardProps> = ({
             {!imageLoaded && <Skeleton className="absolute inset-0 h-full w-full rounded-none" />}
           </>
         ) : (
-          <BannerFallback color={bannerColor} />
+          <BannerFallback color={bannerColor} seed={activityCode || activityName} />
         )}
 
         {/* เงาบาง ๆ ด้านบนให้ป้ายอ่านง่ายบนทุกภาพ */}
@@ -163,13 +173,18 @@ const ActivityCard: React.FC<ActivityCardProps> = ({
 
       {/* เนื้อหา */}
       <div className="flex flex-grow flex-col p-4 md:p-5">
-        <h3 className="line-clamp-2 min-h-[2.6em] text-[1.02rem] font-bold leading-snug text-[var(--page-text)] transition-colors duration-300 group-hover:text-primary md:text-[1.08rem]">
+        <h3
+          className={cn(
+            'line-clamp-2 min-h-[2.6em] text-[1.02rem] font-bold leading-snug transition-colors duration-300 md:text-[1.08rem]',
+            isPast ? 'text-[var(--page-text)]/70' : 'text-[var(--page-text)] group-hover:text-primary'
+          )}
+        >
           {activityName}
         </h3>
 
         <ul className="mt-3 space-y-2 text-[0.83rem] text-[var(--page-text-secondary)]">
           <li className="flex items-start gap-2">
-            <Clock className="mt-0.5 h-4 w-4 shrink-0 text-primary/70" />
+            <Clock className={cn('mt-0.5 h-4 w-4 shrink-0', isPast ? 'text-muted-foreground' : 'text-primary/70')} />
             <span className="min-w-0">
               {when.map((line, i) => (
                 <span key={i} className={cn('block', i === 0 && 'font-semibold text-[var(--page-text)]')}>
@@ -180,7 +195,7 @@ const ActivityCard: React.FC<ActivityCardProps> = ({
           </li>
           {location && (
             <li className="flex items-center gap-2">
-              <MapPin className="h-4 w-4 shrink-0 text-primary/70" />
+              <MapPin className={cn('h-4 w-4 shrink-0', isPast ? 'text-muted-foreground' : 'text-primary/70')} />
               <span className="truncate">{location}</span>
             </li>
           )}
@@ -193,13 +208,13 @@ const ActivityCard: React.FC<ActivityCardProps> = ({
                 <Users className="h-3.5 w-3.5" />
                 ผู้สมัคร
               </span>
-              <span className={cn('font-bold tabular-nums', almostFull ? 'text-rose-600 dark:text-rose-400' : 'text-[var(--page-text)]')}>
+              <span className={cn('font-bold tabular-nums', isPast ? 'text-muted-foreground' : almostFull ? 'text-rose-600 dark:text-rose-400' : 'text-[var(--page-text)]')}>
                 {cur.toLocaleString(TH_LOCALE)} / {max.toLocaleString(TH_LOCALE)}
               </span>
             </div>
             <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
               <div
-                className={cn('h-full origin-left animate-grow-x rounded-full', almostFull ? 'bg-rose-500' : 'bg-primary/70')}
+                className={cn('h-full origin-left animate-grow-x rounded-full', isPast ? 'bg-slate-400/60' : almostFull ? 'bg-rose-500' : 'bg-primary/70')}
                 style={{ width: `${percent}%` }}
               />
             </div>

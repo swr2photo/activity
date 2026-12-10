@@ -10,6 +10,7 @@ import {
 
 import {
   DEPARTMENT_LABELS,
+  PERMISSION_META,
   ROLE_PERMISSIONS,
   hasPermission,
   type AdminProfile,
@@ -83,60 +84,6 @@ interface Props {
   currentAdmin: AdminProfile;
 }
 
-const PERMISSION_META: Record<
-  AdminPermission,
-  { th: string; en: string; descTh: string; descEn: string; group: string }
-> = {
-  manage_users: {
-    th: 'จัดการผู้ใช้',
-    en: 'Manage Users',
-    descTh: 'อนุมัติ/ระงับ/แก้ไขโปรไฟล์ผู้ใช้',
-    descEn: 'Approve/Suspend/Edit user profiles',
-    group: 'Users',
-  },
-  manage_activities: {
-    th: 'จัดการกิจกรรม',
-    en: 'Manage Activities',
-    descTh: 'สร้าง/แก้ไข/ปิดกิจกรรมและ QR',
-    descEn: 'Create/Edit/Close activities & QR',
-    group: 'Activities',
-  },
-  view_reports: {
-    th: 'ดูรายงาน',
-    en: 'View Reports',
-    descTh: 'เข้าถึงหน้ารายงานและสถิติ',
-    descEn: 'Access reports and analytics',
-    group: 'Reports',
-  },
-  export_data: {
-    th: 'ส่งออกข้อมูล',
-    en: 'Export Data',
-    descTh: 'ดาวน์โหลดข้อมูลเป็นไฟล์',
-    descEn: 'Download data as files',
-    group: 'Data',
-  },
-  manage_admins: {
-    th: 'จัดการแอดมิน',
-    en: 'Manage Admins',
-    descTh: 'เพิ่ม/แก้ไข/ลบผู้ดูแล',
-    descEn: 'Create/Update/Delete admins',
-    group: 'Admins',
-  },
-  system_settings: {
-    th: 'ตั้งค่าระบบ',
-    en: 'System Settings',
-    descTh: 'แก้ไขการตั้งค่าทั่วไปของระบบ',
-    descEn: 'Modify global system settings',
-    group: 'System',
-  },
-  moderate_content: {
-    th: 'กลั่นกรองเนื้อหา',
-    en: 'Moderate Content',
-    descTh: 'จัดการเนื้อหาที่รายงาน/ไม่เหมาะสม',
-    descEn: 'Handle flagged/inappropriate content',
-    group: 'Moderation',
-  },
-};
 
 /* ---------- ปิดบังข้อมูลอ่อนไหว (PDPA) ---------- */
 const maskEmail = (email?: string) => {
@@ -1010,12 +957,12 @@ const AdminUserManagement: React.FC<Props> = ({ currentAdmin }) => {
                       <Tooltip>
                         <TooltipTrigger asChild>
                           <Badge variant="secondary" className="cursor-help">
-                            {PERMISSION_META[p]?.th || p}
+                            {PERMISSION_META[p]?.label || p}
                           </Badge>
                         </TooltipTrigger>
                         <TooltipContent>
-                          <p className="font-semibold">{PERMISSION_META[p]?.th}</p>
-                          <p className="text-xs">{PERMISSION_META[p]?.descTh}</p>
+                          <p className="font-semibold">{PERMISSION_META[p]?.label}</p>
+                          <p className="text-xs">{PERMISSION_META[p]?.desc}</p>
                         </TooltipContent>
                       </Tooltip>
                     </TooltipProvider>

@@ -26,8 +26,21 @@ import {
   type PublicEligibilityRules,
   type PsuAccountType,
 } from '@/lib/signupEligibility';
+import { normalizeSchedule, type ScheduleItem } from '@/lib/eventDetails';
+import { normalizeLinkedActivityCode } from '@/lib/signupActivityLink';
+import {
+  canStudentSubmitClues,
+  computeClueWindowStatus,
+  hasCustomClueWindow,
+  normalizeClueWindow,
+  normalizePairKind,
+  type ClueWindow,
+  type ClueWindowStatus,
+  type PairKind,
+} from '@/lib/signupBuddy';
 
-export type { Eligibility, EligibilityRules, PublicEligibilityRules, PsuAccountType };
+export type { Eligibility, EligibilityRules, PublicEligibilityRules, PsuAccountType, PairKind, ClueWindow, ClueWindowStatus };
+export { canStudentSubmitClues, computeClueWindowStatus, normalizeClueWindow, normalizePairKind };
 export type FormRole = 'participant' | 'junior' | 'senior';
 export type SignupStatus = 'open' | 'upcoming' | 'closed' | 'full';
 export type ApplicationStatus = 'submitted' | 'approved' | 'rejected' | 'cancelled';
@@ -54,6 +67,8 @@ export type SignupForm = {
   editUntil: string | null;
   eventKey: string | null;
   role: FormRole;
+  /** รูปแบบคำเรียกพี่–น้อง: 'code' = พี่รหัส/น้องรหัส, 'raffle' = พี่ฉลาก/น้องฉลาก */
+  pairKind: PairKind;
   rsvpEnabled: boolean;
   rsvpQuestion: string | null;
   autoApprove: boolean;
@@ -62,6 +77,10 @@ export type SignupForm = {
   accent: Accent;
   contactInfo: string | null;
   clueQuestionIds: string[];
+  /** ช่วงเวลากรอกคำใบ้แยกจากฟอร์มรับสมัคร (เก็บใน form.clueWindow) */
+  clueWindow: ClueWindow;
+  /** รหัสกิจกรรมในระบบเช็กอิน/แบบประเมินที่เชื่อมกับฟอร์มนี้ (เก็บใน form.linkedActivityCode) */
+  linkedActivityCode: string | null;
   exportToken: string | null;
   /** มีรูปหัวฟอร์ม → เวลาที่อัปโหลดล่าสุด (ใช้ทำ URL ที่ cache ได้) */
   coverVersion: number | null;
@@ -72,6 +91,8 @@ export type SignupForm = {
   eventMapUrl: string | null;
   eventDress: string | null;
   eventBring: string | null;
+  /** กำหนดการย่อย (เก็บใน form.schedule) */
+  eventSchedule: ScheduleItem[];
   form: SignupFormContent;
   createdAt: string;
   updatedAt: string;
@@ -114,6 +135,7 @@ export const mapForm = (r: any): SignupForm => ({
   editUntil: iso(r.edit_until),
   eventKey: r.event_key ?? null,
   role: r.role ?? 'participant',
+  pairKind: normalizePairKind(r.form?.pairKind),
   rsvpEnabled: Boolean(r.rsvp_enabled),
   rsvpQuestion: r.rsvp_question ?? null,
   autoApprove: Boolean(r.auto_approve),
@@ -122,6 +144,8 @@ export const mapForm = (r: any): SignupForm => ({
   accent: (ACCENTS as readonly string[]).includes(r.accent) ? r.accent : 'blue',
   contactInfo: r.contact_info ?? null,
   clueQuestionIds: r.clue_question_ids ?? [],
+  clueWindow: normalizeClueWindow(r.form?.clueWindow),
+  linkedActivityCode: normalizeLinkedActivityCode(r.form?.linkedActivityCode),
   exportToken: r.export_token ?? null,
   coverVersion: r.cover_version != null ? Number(r.cover_version) : null,
   eventStartsAt: iso(r.event_starts_at),
@@ -130,6 +154,7 @@ export const mapForm = (r: any): SignupForm => ({
   eventMapUrl: r.event_map_url ?? null,
   eventDress: r.event_dress ?? null,
   eventBring: r.event_bring ?? null,
+  eventSchedule: normalizeSchedule(r.form?.schedule),
   form: normalizeFormContent(r.form),
   createdAt: iso(r.created_at)!,
   updatedAt: iso(r.updated_at)!,
@@ -178,6 +203,10 @@ export const publicForm = (f: SignupForm) => ({
   allowEdit: f.allowEdit,
   editUntil: f.editUntil,
   role: f.role,
+  pairKind: f.pairKind,
+  clueQuestionIds: f.clueQuestionIds,
+  clueWindow: f.clueWindow,
+  linkedActivityCode: f.linkedActivityCode,
   rsvpEnabled: f.rsvpEnabled,
   rsvpQuestion: f.rsvpQuestion,
   showCount: f.showCount,
@@ -191,6 +220,7 @@ export const publicForm = (f: SignupForm) => ({
   eventMapUrl: f.eventMapUrl,
   eventDress: f.eventDress,
   eventBring: f.eventBring,
+  eventSchedule: f.eventSchedule,
   form: f.form,
 });
 
@@ -243,12 +273,25 @@ export function normalizeFormContent(raw: unknown): SignupFormContent {
   };
 }
 
-/** รวมโครงสร้างคำถาม + กฎผู้มีสิทธิ์ละเอียดลงคอลัมน์ form (JSONB) เดิมโดยไม่ต้อง migrate ตาราง */
-export function packFormJson(content: SignupFormContent, rules?: EligibilityRules | null): string {
+/** รวมโครงสร้างคำถาม + กฎผู้มีสิทธิ์ละเอียด + รูปแบบพี่ฉลาก/เวลาคำใบ้ลงคอลัมน์ form (JSONB) เดิมโดยไม่ต้อง migrate ตาราง */
+export function packFormJson(
+  content: SignupFormContent,
+  rules?: EligibilityRules | null,
+  schedule?: unknown,
+  extras?: { pairKind?: PairKind | null; clueWindow?: ClueWindow | null; linkedActivityCode?: string | null }
+): string {
   const cleanRules = normalizeEligibilityRules(rules);
+  const cleanSchedule = normalizeSchedule(schedule);
+  const pairKind = normalizePairKind(extras?.pairKind);
+  const clueWindow = normalizeClueWindow(extras?.clueWindow);
+  const linkedActivityCode = normalizeLinkedActivityCode(extras?.linkedActivityCode);
   return JSON.stringify({
     ...content,
     ...(hasEligibilityRules(cleanRules) ? { eligibilityRules: cleanRules } : {}),
+    ...(cleanSchedule.length ? { schedule: cleanSchedule } : {}),
+    ...(pairKind === 'raffle' ? { pairKind } : {}),
+    ...(hasCustomClueWindow(clueWindow) ? { clueWindow } : {}),
+    ...(linkedActivityCode ? { linkedActivityCode } : {}),
   });
 }
 
@@ -291,23 +334,32 @@ export async function checkEligibility(
   email: string | undefined
 ): Promise<{ eligible: boolean; reason?: string; studentId: string | null; roster: RosterPerson | null }> {
   const studentId = extractPsuStudentId(email);
+  const roster = await findRosterPerson(studentId);
+  return eligibilityWithRoster(form, email, roster);
+}
 
-  let roster: RosterPerson | null = null;
-  if (studentId) {
-    const rows = await getSql()`
-      select student_id, title, first_name, last_name, cohort from student_roster where student_id = ${studentId} limit 1
-    `;
-    if (rows[0]) {
-      roster = {
-        studentId: rows[0].student_id,
-        title: rows[0].title,
-        firstName: rows[0].first_name,
-        lastName: rows[0].last_name,
-        cohort: rows[0].cohort,
-      };
-    }
-  }
+/** หาข้อมูลนักศึกษาในรายชื่อ (student_roster) จากรหัสนักศึกษา */
+export async function findRosterPerson(studentId: string | null | undefined): Promise<RosterPerson | null> {
+  if (!studentId) return null;
+  const rows = await getSql()`
+    select student_id, title, first_name, last_name, cohort from student_roster where student_id = ${studentId} limit 1
+  `;
+  if (!rows[0]) return null;
+  return {
+    studentId: rows[0].student_id,
+    title: rows[0].title,
+    firstName: rows[0].first_name,
+    lastName: rows[0].last_name,
+    cohort: rows[0].cohort,
+  };
+}
 
+/** ตรวจสิทธิ์สมัครเมื่อมีข้อมูลรายชื่ออยู่แล้ว (ใช้ตรวจหลายฟอร์มพร้อมกันโดยไม่ query ซ้ำ) */
+export function eligibilityWithRoster(
+  form: SignupForm,
+  email: string | undefined,
+  roster: RosterPerson | null
+): { eligible: boolean; reason?: string; studentId: string | null; roster: RosterPerson | null } {
   const verdict = evaluateEligibility({
     eligibility: form.eligibility,
     cohort: form.cohort,
@@ -335,14 +387,19 @@ export function validateAnswers(
   form: SignupForm,
   rawAnswers: unknown,
   rawOther: unknown,
-  attending = true
+  attending = true,
+  opts?: { excludeQuestionIds?: readonly string[]; onlyQuestionIds?: readonly string[] }
 ): { ok: true; answers: Record<string, SurveyAnswerValue>; other: Record<string, string> } | { ok: false; error: string; questionId?: string } {
   const answersIn = (rawAnswers && typeof rawAnswers === 'object' ? rawAnswers : {}) as Record<string, unknown>;
   const otherIn = (rawOther && typeof rawOther === 'object' ? rawOther : {}) as Record<string, unknown>;
   const answers: Record<string, SurveyAnswerValue> = {};
   const other: Record<string, string> = {};
+  const excluded = opts?.excludeQuestionIds ? new Set(opts.excludeQuestionIds) : null;
+  const only = opts?.onlyQuestionIds ? new Set(opts.onlyQuestionIds) : null;
 
   for (const q of form.form.questions) {
+    if (excluded?.has(q.id)) continue;
+    if (only && !only.has(q.id)) continue;
     const v = answersIn[q.id];
     let value: SurveyAnswerValue | undefined;
     if (Array.isArray(v)) value = v.map((x) => String(x).slice(0, MAX_TEXT)).slice(0, 50);
@@ -362,6 +419,15 @@ export function validateAnswers(
     if (o) other[q.id] = o;
   }
   return { ok: true, answers, other };
+}
+
+/** ตรวจเฉพาะคำตอบของคำถามคำใบ้ (clueQuestionIds) */
+export function validateClueAnswers(
+  form: SignupForm,
+  rawAnswers: unknown,
+  rawOther: unknown
+) {
+  return validateAnswers(form, rawAnswers, rawOther, true, { onlyQuestionIds: form.clueQuestionIds });
 }
 
 /** ตรวจชื่อผู้สมัครที่ส่งมาเอง (กรณีไม่ได้อยู่ในรายชื่อ) */

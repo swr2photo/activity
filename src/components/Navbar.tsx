@@ -9,13 +9,13 @@ import {
   FlaskConical,
   Home,
   Shield,
+  ShieldCheck,
   LogIn,
   LogOut,
   Settings,
   History,
   X,
-  GraduationCap,
-  UserRound,
+  ArrowRight,
   CalendarDays,
   ClipboardPenLine,
 } from 'lucide-react';
@@ -40,48 +40,36 @@ import {
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { Spinner } from '@/components/ui/spinner';
 import { useAdminAuth } from '../hooks/useAdminAuth';
-import { useAuth, updateUserProfile, isProfileComplete, notifyAuthError } from '../lib/firebaseAuth';
+import { useAuth, updateUserProfile, isProfileComplete, notifyAuthError, type SignInOptions } from '../lib/firebaseAuth';
 import ThemeToggle from './common/ThemeToggle';
 import { pageColors } from '@/lib/uiTheme';
 import { cn } from '@/lib/utils';
 import { optimizeAvatarUrl } from '@/utils/avatar';
 import type { IconMotion } from '@/components/icons/MotionIcon';
 import NotificationCenter from '@/components/notifications/NotificationCenter';
+import { useLoginProviders } from '@/lib/useLoginProviders';
+import { getLoginProvidersHint } from '@/lib/loginProviders';
+import { openTwoFactorSetupDialog } from '@/components/auth/TwoFactorGuard';
+import {
+  GoogleLogo,
+  LastLoginAccountCard,
+  MicrosoftLogo,
+} from '@/components/auth/AuthProviderButtons';
+import {
+  clearLastLoginAccount,
+  isLastAccountEligible,
+  useLastLoginAccount,
+} from '@/lib/lastLoginAccount';
 
 const ProfileEditDialog = dynamic(() => import('./profile/ProfileEditDialog'), {
   ssr: false,
   loading: () => null,
 });
 
-const MicrosoftLogo: React.FC<{ size?: number }> = ({ size = 22 }) => (
-  <svg width={size} height={size} viewBox="0 0 23 23" aria-hidden>
-    <path fill="#f35325" d="M1 1h10v10H1z" />
-    <path fill="#81bc06" d="M12 1h10v10H12z" />
-    <path fill="#05a6f0" d="M1 12h10v10H1z" />
-    <path fill="#ffba08" d="M12 12h10v10H12z" />
-  </svg>
-);
-
-const GoogleLogo: React.FC<{ size?: number }> = ({ size = 22 }) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden>
-    <path
-      fill="#4285F4"
-      d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
-    />
-    <path
-      fill="#34A853"
-      d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
-    />
-    <path
-      fill="#FBBC05"
-      d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"
-    />
-    <path
-      fill="#EA4335"
-      d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
-    />
-  </svg>
-);
+const TwoFactorGuard = dynamic(() => import('./auth/TwoFactorGuard'), {
+  ssr: false,
+  loading: () => null,
+});
 
 const glassNavBarClass = cn(
   'backdrop-blur-[20px] backdrop-saturate-180',
@@ -146,6 +134,13 @@ const Navbar: React.FC = () => {
     defer: !pathname?.startsWith('/admin'),
   });
   const { user, userData, loading: authLoading, login: userLogin, loginWithGoogle, logout: userLogout, refreshUserData } = useAuth();
+  const { providers: loginProviders } = useLoginProviders();
+  const lastLoginAccount = useLastLoginAccount('user');
+  const eligibleLastLogin = isLastAccountEligible(lastLoginAccount, {
+    providers: loginProviders,
+  })
+    ? lastLoginAccount
+    : null;
   const [logoutDialogOpen, setLogoutDialogOpen] = useState(false);
   const [profileDialogOpen, setProfileDialogOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -164,12 +159,12 @@ const Navbar: React.FC = () => {
     void import('./profile/ProfileEditDialog');
   };
 
-  const handleMicrosoftLogin = async () => {
+  const handleMicrosoftLogin = async (opts?: SignInOptions) => {
     setLoginBusy(true);
     setLoginProvider('microsoft');
     try {
       setLoginOpen(false);
-      await userLogin();
+      await userLogin(opts);
     } catch (err) {
       notifyAuthError(err);
     } finally {
@@ -178,12 +173,12 @@ const Navbar: React.FC = () => {
     }
   };
 
-  const handleGoogleLogin = async () => {
+  const handleGoogleLogin = async (opts?: SignInOptions) => {
     setLoginBusy(true);
     setLoginProvider('google');
     try {
       setLoginOpen(false);
-      await loginWithGoogle();
+      await loginWithGoogle(opts);
     } catch (err) {
       notifyAuthError(err);
     } finally {
@@ -330,7 +325,7 @@ const Navbar: React.FC = () => {
             'flex cursor-pointer items-center gap-2 rounded-lg outline-none',
             isTabletOrMobile
               ? 'flex-col gap-1 text-muted-foreground'
-              : 'py-1 pl-2 pr-0.5 hover:bg-accent/60'
+              : cn('py-1 pl-2 pr-0.5', overHero ? 'hover:bg-white/12' : 'hover:bg-accent/60')
           )}
           onMouseEnter={preloadProfileDialog}
           onFocus={preloadProfileDialog}
@@ -354,7 +349,7 @@ const Navbar: React.FC = () => {
               <TooltipProvider>
                 <Tooltip>
                   <TooltipTrigger asChild>
-                    <Avatar className="h-9 w-9 border-2 border-border/50 shadow-sm sm:h-10 sm:w-10">
+                    <Avatar className={cn('h-9 w-9 border-2 shadow-sm sm:h-10 sm:w-10', overHero ? 'border-white/35' : 'border-border/50')}>
                       <AvatarImage src={getAvatarSrc()} alt="" referrerPolicy="no-referrer" />
                       <AvatarFallback>{!getAvatarSrc() && getAvatarLetter()}</AvatarFallback>
                     </Avatar>
@@ -400,6 +395,28 @@ const Navbar: React.FC = () => {
           <Settings className="h-4 w-4" />
           <span className="font-medium">ตั้งค่าโปรไฟล์</span>
         </DropdownMenuItem>
+        <DropdownMenuItem
+          onClick={() => {
+            setMenuOpen(false);
+            openTwoFactorSetupDialog();
+          }}
+          className="cursor-pointer py-3"
+        >
+          <ShieldCheck className="h-4 w-4 text-primary" />
+          <div className="flex flex-col">
+            <span className="font-medium">ยืนยันตัวตนสองชั้น (2FA)</span>
+            <span className="text-xs text-muted-foreground">Authenticator / Email OTP</span>
+          </div>
+        </DropdownMenuItem>
+        {isTabletOrMobile && (
+          <>
+            <DropdownMenuSeparator />
+            <div className="space-y-1.5 px-3 py-2.5">
+              <span className="block text-sm font-medium">ธีม</span>
+              <ThemeToggle variant="segmented" showLabels className="flex w-full" />
+            </div>
+          </>
+        )}
         <DropdownMenuSeparator />
         <DropdownMenuItem
           onClick={() => {
@@ -429,7 +446,7 @@ const Navbar: React.FC = () => {
             ? cn(glassNavBarClass, 'bottom-0 top-auto rounded-t-[1.35rem] border-t pb-[env(safe-area-inset-bottom)]')
             : cn(
                 'top-0 border-b',
-                overHero ? 'border-transparent bg-transparent text-[var(--page-text)] dark:text-white' : glassNavBarClass,
+                overHero ? 'border-transparent bg-transparent text-white' : glassNavBarClass,
                 hideBar && '-translate-y-full'
               )
         )}
@@ -450,8 +467,18 @@ const Navbar: React.FC = () => {
                   className="motion-trigger group flex min-w-0 shrink-0 items-center gap-3 no-underline"
                   aria-label="SCC Event หน้าแรก"
                 >
-                  <BrandLogo size={40} priority className="transition-[filter,rotate] duration-500 group-hover:rotate-[-6deg]" />
-                  <BrandWordmark textClassName={cn('transition-colors', overHero ? 'text-[var(--page-text)] dark:text-white' : 'text-[var(--page-text)]')} />
+                  <BrandLogo
+                    size={40}
+                    tone={overHero ? 'light' : 'auto'}
+                    priority
+                    className="transition-[filter,rotate] duration-500 group-hover:rotate-[-6deg]"
+                  />
+                  <BrandWordmark
+                    textClassName={cn(
+                      'transition-colors',
+                      overHero ? 'text-white [text-shadow:0_1px_12px_rgba(2,6,23,0.45)]' : 'text-[var(--page-text)]'
+                    )}
+                  />
                 </Link>
 
                 {/* Zone B — Primary navigation (ไฮไลต์เลื่อนตามหน้าที่เลือก) */}
@@ -461,7 +488,7 @@ const Navbar: React.FC = () => {
                     className={cn(
                       'relative inline-flex items-center gap-0.5 rounded-2xl border p-1 transition-colors duration-500',
                       overHero
-                        ? 'border-[var(--page-border)] bg-white/60 dark:border-white/12 dark:bg-white/[0.06]'
+                        ? 'border-white/20 bg-slate-950/35 shadow-[0_8px_24px_-12px_rgba(2,6,23,0.65)] backdrop-blur-md'
                         : 'border-[var(--page-border)] bg-[color-mix(in_srgb,var(--page-bg)_70%,transparent)]'
                     )}
                   >
@@ -470,7 +497,9 @@ const Navbar: React.FC = () => {
                         aria-hidden
                         className={cn(
                           'absolute bottom-1 left-0 top-1 rounded-xl transition-[translate,width,background-color] duration-500 ease-[cubic-bezier(0.34,1.25,0.64,1)]',
-                          overHero ? 'bg-white shadow-[0_1px_3px_rgba(15,23,42,0.08)] dark:bg-white/15 dark:shadow-none' : 'bg-[var(--page-card-solid)] shadow-[0_1px_3px_rgba(15,23,42,0.08),0_6px_16px_-8px_rgba(10,107,207,0.45)]'
+                          overHero
+                            ? 'bg-white/20 shadow-none'
+                            : 'bg-[var(--page-card-solid)] shadow-[0_1px_3px_rgba(15,23,42,0.08),0_6px_16px_-8px_rgba(10,107,207,0.45)]'
                         )}
                         style={{ width: indicator.w, translate: `${indicator.x}px 0` }}
                       />
@@ -488,10 +517,10 @@ const Navbar: React.FC = () => {
                             'motion-trigger relative z-[1] flex h-9 items-center gap-1.5 rounded-xl px-3.5 text-sm font-bold no-underline transition-colors duration-300',
                             active
                               ? overHero
-                                ? 'text-primary dark:text-white'
+                                ? 'text-white'
                                 : 'text-primary'
                               : overHero
-                                ? 'text-[var(--page-text-secondary)] hover:text-[var(--page-text)] dark:text-white/60 dark:hover:text-white'
+                                ? 'text-white/78 hover:text-white'
                                 : 'text-muted-foreground hover:text-[var(--page-text)]'
                           )}
                         >
@@ -507,19 +536,19 @@ const Navbar: React.FC = () => {
                 <div
                   className={cn(
                     'flex shrink-0 items-center gap-1.5',
-                    overHero && 'dark:text-white dark:[&_.text-muted-foreground]:text-white/60'
+                    overHero && 'text-white [&_.text-muted-foreground]:text-white/75'
                   )}
                 >
                   <div
                     className={cn(
                       'flex items-center gap-0.5 rounded-2xl border p-1 transition-colors duration-500',
                       overHero
-                        ? 'border-[var(--page-border)] bg-white/60 dark:border-white/12 dark:bg-white/[0.06]'
+                        ? 'border-white/20 bg-slate-950/35 shadow-[0_8px_24px_-12px_rgba(2,6,23,0.65)] backdrop-blur-md'
                         : 'border-[var(--page-border)] bg-[color-mix(in_srgb,var(--page-bg)_70%,transparent)]'
                     )}
                   >
-                    <ThemeToggle />
-                    <NotificationCenter className={cn('h-9 w-9', overHero && 'dark:text-white/80 dark:hover:bg-white/10 dark:hover:text-white')} />
+                    <ThemeToggle className={cn(overHero && 'text-white/85 hover:bg-white/15 hover:text-white')} />
+                    <NotificationCenter className={cn('h-9 w-9', overHero && 'text-white/85 hover:bg-white/15 hover:text-white')} />
                   </div>
 
                   {authLoading ? (
@@ -536,7 +565,7 @@ const Navbar: React.FC = () => {
                       disabled={loginBusy}
                       className={cn(
                         'motion-trigger h-10 rounded-xl px-5 font-bold',
-                        overHero && 'dark:bg-white dark:text-slate-900 dark:shadow-none dark:hover:bg-white/90'
+                        overHero && 'bg-[#ffffff] text-slate-950 shadow-[0_8px_24px_-8px_rgba(2,6,23,0.55)] hover:bg-[#f8fafc]'
                       )}
                     >
                       <LogIn className="mi mi-nudge h-4 w-4" />
@@ -603,12 +632,15 @@ const Navbar: React.FC = () => {
                   )}
                   aria-label="เครื่องมือและบัญชี"
                 >
-                  <div className="flex flex-col items-center gap-0.5 px-1">
-                    <ThemeToggle />
-                    <span className="text-[0.62rem] font-extrabold text-muted-foreground opacity-70">
-                      ธีม
-                    </span>
-                  </div>
+                  {/* เข้าสู่ระบบแล้ว → ปุ่มธีมย้ายไปอยู่ในเมนูโปรไฟล์ (ผู้ที่ยังไม่เข้าสู่ระบบยังเห็นปุ่มนี้) */}
+                  {!user && !authLoading && (
+                    <div className="flex flex-col items-center gap-0.5 px-1">
+                      <ThemeToggle />
+                      <span className="text-[0.62rem] font-extrabold text-muted-foreground opacity-70">
+                        ธีม
+                      </span>
+                    </div>
+                  )}
 
                   <div className="flex flex-col items-center gap-0.5 px-1">
                     <NotificationCenter className="h-8 w-8" side="top" align="center" />
@@ -648,104 +680,127 @@ const Navbar: React.FC = () => {
         {/* Login Popup */}
         <Dialog open={loginOpen} onOpenChange={(o) => !loginBusy && setLoginOpen(o)}>
           <DialogContent
-            className="max-w-sm overflow-hidden rounded-3xl border-[var(--page-border)] bg-[var(--page-card-solid)] p-0 shadow-[var(--page-shadow)] [&>button]:hidden"
+            className="flex w-[calc(100%-2rem)] max-w-md flex-col gap-0 overflow-hidden rounded-3xl border-[var(--page-border)] bg-[var(--page-card-solid)] p-0 shadow-[var(--page-shadow)] [&>button]:hidden"
+            style={{ maxWidth: 416 }}
             onInteractOutside={(e) => loginBusy && e.preventDefault()}
           >
-            <div className="relative px-6 pb-2 pt-6">
+            <div className="relative min-w-0 px-6 pb-3 pt-7">
               <button
                 type="button"
                 aria-label="ปิด"
                 disabled={loginBusy}
                 onClick={() => setLoginOpen(false)}
-                className="absolute right-3 top-3 rounded-md p-1.5 text-muted-foreground hover:bg-accent disabled:opacity-50"
+                className="absolute right-3.5 top-3.5 cursor-pointer rounded-full p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 disabled:opacity-50"
               >
                 <X className="h-4 w-4" />
               </button>
 
-              <div className="flex flex-col items-center gap-3 pb-2 pt-1">
-                <div
-                  className="flex h-14 w-14 items-center justify-center rounded-2xl border"
-                  style={{
-                    borderColor: pageColors.border,
-                    background: 'linear-gradient(145deg, rgba(10,107,207,0.16) 0%, rgba(26,163,90,0.16) 100%)',
-                  }}
-                >
-                  <LogIn className="h-7 w-7 text-primary" />
-                </div>
+              <div className="flex flex-col items-center gap-2.5 text-center">
+                <BrandLogo size={40} />
                 <DialogHeader className="space-y-1 text-center sm:text-center">
-                  <DialogTitle className="text-lg font-extrabold tracking-tight" style={{ color: pageColors.textPrimary }}>
-                    เข้าสู่ระบบ
+                  <DialogTitle className="font-display text-xl font-extrabold tracking-tight" style={{ color: pageColors.textPrimary }}>
+                    {eligibleLastLogin ? 'ยินดีต้อนรับกลับมา' : 'เข้าสู่ระบบ'}
                   </DialogTitle>
-                  <DialogDescription style={{ color: pageColors.textSecondary }}>
-                    เลือกวิธีเข้าสู่ระบบที่เหมาะกับคุณ
+                  <DialogDescription className="text-xs leading-relaxed sm:text-sm" style={{ color: pageColors.textSecondary }}>
+                    {eligibleLastLogin
+                      ? 'กดที่บัญชีล่าสุดเพื่อเข้าใช้งานทันที หรือสลับบัญชีด้านล่าง'
+                      : 'เลือกช่องทางเข้าสู่ระบบสำหรับ PSU SCC Event'}
                   </DialogDescription>
                 </DialogHeader>
               </div>
             </div>
 
-            <div className="space-y-3 px-6 pb-6 pt-2">
-              <button
-                type="button"
-                disabled={loginBusy}
-                onClick={handleMicrosoftLogin}
-                className={cn(
-                  'flex w-full items-center gap-3 rounded-2xl border p-4 text-left transition-all',
-                  'bg-[color-mix(in_srgb,var(--page-bg)_55%,transparent)]',
-                  'hover:border-primary hover:-translate-y-px',
-                  loginBusy && loginProvider !== 'microsoft' && 'opacity-55',
-                  loginBusy && 'cursor-wait'
-                )}
-                style={{ borderColor: pageColors.border }}
-              >
-                <div
-                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border"
-                  style={{ borderColor: pageColors.border, background: pageColors.cardBgSolid }}
-                >
-                  {loginProvider === 'microsoft' ? <Spinner size="sm" /> : <MicrosoftLogo />}
-                </div>
-                <div className="min-w-0 flex-1">
-                  <p className="text-[0.95rem] font-extrabold leading-tight" style={{ color: pageColors.textPrimary }}>
-                    Microsoft
-                  </p>
-                  <p className="block text-xs font-semibold" style={{ color: pageColors.textSecondary }}>
-                    บัญชีมหาวิทยาลัย @psu.ac.th
-                  </p>
-                </div>
-                <GraduationCap className="h-[18px] w-[18px] opacity-70" style={{ color: pageColors.textSecondary }} />
-              </button>
+            <div className="min-w-0 space-y-3 px-6 pb-6 pt-1">
+              {eligibleLastLogin && (
+                <>
+                  <LastLoginAccountCard
+                    account={eligibleLastLogin}
+                    busy={loginBusy && loginProvider === eligibleLastLogin.provider}
+                    onContinue={() => {
+                      const opts: SignInOptions = {
+                        loginHint: eligibleLastLogin.email,
+                        fast: true,
+                      };
+                      if (eligibleLastLogin.provider === 'microsoft') {
+                        void handleMicrosoftLogin(opts);
+                      } else {
+                        void handleGoogleLogin(opts);
+                      }
+                    }}
+                    onForget={() => clearLastLoginAccount('user')}
+                  />
+                  <div className="flex items-center gap-3 pt-0.5">
+                    <span className="h-px flex-1 bg-[var(--page-border)]" />
+                    <span className="text-[11px] font-semibold" style={{ color: pageColors.textSecondary }}>
+                      หรือเข้าด้วยบัญชีอื่น
+                    </span>
+                    <span className="h-px flex-1 bg-[var(--page-border)]" />
+                  </div>
+                </>
+              )}
 
-              <button
-                type="button"
-                disabled={loginBusy}
-                onClick={handleGoogleLogin}
-                className={cn(
-                  'flex w-full items-center gap-3 rounded-2xl border p-4 text-left transition-all',
-                  'bg-[color-mix(in_srgb,var(--page-bg)_55%,transparent)]',
-                  'hover:border-primary hover:-translate-y-px',
-                  loginBusy && loginProvider !== 'google' && 'opacity-55',
-                  loginBusy && 'cursor-wait'
+              <div className="space-y-2.5">
+                {loginProviders.microsoft && (
+                  <button
+                    type="button"
+                    disabled={loginBusy}
+                    onClick={() => void handleMicrosoftLogin()}
+                    className={cn(
+                      'group flex w-full cursor-pointer items-center gap-3.5 rounded-2xl border px-4 py-3.5 text-left transition-all duration-200',
+                      !eligibleLastLogin
+                        ? 'border-primary/35 bg-primary/[0.05] hover:-translate-y-0.5 hover:border-primary/60 hover:bg-primary/[0.09]'
+                        : 'border-[var(--page-border)] bg-[color-mix(in_srgb,var(--page-bg)_50%,transparent)] hover:-translate-y-0.5 hover:border-primary/45 hover:bg-accent/55',
+                      loginBusy && loginProvider !== 'microsoft' && 'opacity-55',
+                      loginBusy && 'cursor-wait'
+                    )}
+                  >
+                    <span className="flex h-6 w-6 shrink-0 items-center justify-center">
+                      {loginProvider === 'microsoft' ? <Spinner size="sm" /> : <MicrosoftLogo size={22} />}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p className="font-display text-[0.95rem] font-extrabold leading-tight" style={{ color: pageColors.textPrimary }}>
+                        Microsoft
+                      </p>
+                      <p className="mt-0.5 block text-xs font-medium" style={{ color: pageColors.textSecondary }}>
+                        บัญชีมหาวิทยาลัย @psu.ac.th
+                      </p>
+                    </div>
+                    <ArrowRight className="h-4 w-4 shrink-0 text-muted-foreground opacity-60 transition-all group-hover:translate-x-0.5 group-hover:text-primary group-hover:opacity-100" />
+                  </button>
                 )}
-                style={{ borderColor: pageColors.border }}
-              >
-                <div
-                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border"
-                  style={{ borderColor: pageColors.border, background: pageColors.cardBgSolid }}
-                >
-                  {loginProvider === 'google' ? <Spinner size="sm" /> : <GoogleLogo />}
-                </div>
-                <div className="min-w-0 flex-1">
-                  <p className="text-[0.95rem] font-extrabold leading-tight" style={{ color: pageColors.textPrimary }}>
-                    Google
-                  </p>
-                  <p className="block text-xs font-semibold" style={{ color: pageColors.textSecondary }}>
-                    ม.อ. หรือบุคคลภายนอก
-                  </p>
-                </div>
-                <UserRound className="h-[18px] w-[18px] opacity-70" style={{ color: pageColors.textSecondary }} />
-              </button>
 
-              <p className="mt-2 block text-center text-xs leading-relaxed" style={{ color: pageColors.textSecondary }}>
-                นักศึกษา/บุคลากร ม.อ. แนะนำใช้ Microsoft · ผู้เข้าร่วมภายนอกใช้ Google
+                {loginProviders.google && (
+                  <button
+                    type="button"
+                    disabled={loginBusy}
+                    onClick={() => void handleGoogleLogin()}
+                    className={cn(
+                      'group flex w-full cursor-pointer items-center gap-3.5 rounded-2xl border px-4 py-3.5 text-left transition-all duration-200',
+                      !loginProviders.microsoft && !eligibleLastLogin
+                        ? 'border-primary/35 bg-primary/[0.05] hover:-translate-y-0.5 hover:border-primary/60 hover:bg-primary/[0.09]'
+                        : 'border-[var(--page-border)] bg-[color-mix(in_srgb,var(--page-bg)_50%,transparent)] hover:-translate-y-0.5 hover:border-primary/45 hover:bg-accent/55',
+                      loginBusy && loginProvider !== 'google' && 'opacity-55',
+                      loginBusy && 'cursor-wait'
+                    )}
+                  >
+                    <span className="flex h-6 w-6 shrink-0 items-center justify-center">
+                      {loginProvider === 'google' ? <Spinner size="sm" /> : <GoogleLogo size={22} />}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p className="font-display text-[0.95rem] font-extrabold leading-tight" style={{ color: pageColors.textPrimary }}>
+                        Google
+                      </p>
+                      <p className="mt-0.5 block text-xs font-medium" style={{ color: pageColors.textSecondary }}>
+                        ม.อ. หรือบุคคลภายนอก
+                      </p>
+                    </div>
+                    <ArrowRight className="h-4 w-4 shrink-0 text-muted-foreground opacity-60 transition-all group-hover:translate-x-0.5 group-hover:text-primary group-hover:opacity-100" />
+                  </button>
+                )}
+              </div>
+
+              <p className="pt-1 text-center text-[11px] leading-relaxed" style={{ color: pageColors.textSecondary }}>
+                {getLoginProvidersHint(loginProviders)}
               </p>
             </div>
           </DialogContent>
@@ -782,6 +837,8 @@ const Navbar: React.FC = () => {
           userData={userData}
           onSave={handleSaveProfile}
         />
+
+        {user && <TwoFactorGuard suppressPrompt={profileDialogOpen} />}
       </header>
       {/* เว้นที่ใต้แถบบน — หน้าแรกให้ hero ลอดใต้แถบโปร่งใสแทน */}
       {pathname !== '/' && <div aria-hidden className="hidden h-[4.25rem] shrink-0 lg:block" />}

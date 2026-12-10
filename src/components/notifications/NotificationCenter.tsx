@@ -1,10 +1,10 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Bell, BellOff, CheckCheck, Trash2 } from "lucide-react";
+import { Bell, CheckCheck, Trash2 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { clearHistory, markAllRead, useNotifications } from "@/lib/notify";
-import { StatusIcon } from "./StatusIcon";
+import { clearHistory, markAllRead, useNotifications, type NoticeVariant } from "@/lib/notify";
+import SccMascot from "@/components/graphics/SccMascot";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -28,6 +28,15 @@ const ago = (t: number) => {
   const h = Math.round(m / 60);
   if (Math.abs(h) < 24) return rtf.format(h, "hour");
   return rtf.format(Math.round(h / 24), "day");
+};
+
+const ITEM_BADGE: Record<NoticeVariant, string> = {
+  success: "bg-emerald-500/12 ring-emerald-400/25",
+  error: "bg-rose-500/12 ring-rose-400/25",
+  warning: "bg-amber-500/14 ring-amber-400/30",
+  info: "bg-sky-500/12 ring-sky-400/25",
+  loading: "bg-primary/12 ring-primary/25",
+  default: "bg-primary/12 ring-primary/25",
 };
 
 type Props = {
@@ -105,7 +114,7 @@ export default function NotificationCenter({
         className="w-[min(22rem,calc(100vw-1.5rem))] overflow-hidden rounded-2xl p-0"
       >
         <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-3">
-          <p className="text-sm font-bold">การแจ้งเตือน</p>
+          <p className="font-display text-sm font-bold">การแจ้งเตือน</p>
           <div className="flex items-center gap-1">
             <button
               type="button"
@@ -161,8 +170,10 @@ export default function NotificationCenter({
             ) : (
               <ul className="stagger divide-y divide-border">
                 {feed.map((n, i) => (
-                  <li key={n.id} style={{ "--i": i } as React.CSSProperties} className="flex gap-3 px-4 py-3">
-                    <span className={cn("mt-1.5 h-2 w-2 shrink-0 rounded-full", n.unread ? "bg-primary" : "bg-transparent")} />
+                  <li key={n.id} style={{ "--i": i } as React.CSSProperties} className="flex items-start gap-3 px-4 py-3">
+                    <span className={cn("flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ring-1", n.unread ? ITEM_BADGE.info : "bg-muted/70 ring-border")}>
+                      <SccMascot mood="info" variant="bust" animate={false} className="h-8 w-8" />
+                    </span>
                     <div className="min-w-0 flex-1">
                       <p className="text-sm font-semibold leading-snug">{n.title}</p>
                       {n.message && <p className="mt-0.5 text-xs text-muted-foreground">{n.message}</p>}
@@ -180,9 +191,11 @@ export default function NotificationCenter({
                 <li
                   key={n.id}
                   style={{ "--i": i } as React.CSSProperties}
-                  className={cn("flex gap-3 px-4 py-3", !n.read && "bg-primary/[0.04]")}
+                  className={cn("flex items-start gap-3 px-4 py-3", !n.read && "bg-primary/[0.04]")}
                 >
-                  <StatusIcon variant={n.variant} className="mt-0.5 h-4 w-4" />
+                  <span className={cn("flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ring-1", ITEM_BADGE[n.variant])}>
+                    <SccMascot mood={n.variant} variant="bust" animate={false} className="h-8 w-8" />
+                  </span>
                   <div className="min-w-0 flex-1">
                     <p className="text-sm font-semibold leading-snug">{n.title}</p>
                     {n.description && <p className="mt-0.5 text-xs text-muted-foreground">{n.description}</p>}
@@ -200,11 +213,12 @@ export default function NotificationCenter({
 
 function Empty() {
   return (
-    <div className="flex flex-col items-center gap-2 px-4 py-10 text-center text-sm text-muted-foreground">
-      <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-muted">
-        <BellOff className="h-5 w-5 animate-float" />
-      </span>
-      ยังไม่มีการแจ้งเตือน
+    <div className="flex flex-col items-center gap-1.5 px-5 py-8 text-center">
+      <SccMascot mood="sleep" className="h-24 w-24" />
+      <p className="font-display text-sm font-bold text-foreground">ยังไม่มีการแจ้งเตือน</p>
+      <p className="max-w-[220px] text-xs leading-relaxed text-muted-foreground">
+        พักผ่อนสบาย ๆ ได้เลย หากมีข่าวสารหรืออัปเดตใหม่ น้อง SCC จะรีบมาบอกทันที
+      </p>
     </div>
   );
 }

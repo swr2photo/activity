@@ -1,25 +1,39 @@
-import { NextRequest, NextResponse } from 'next/server';
-import { ApiAuthError, verifyUserToken } from '@/lib/apiAuth';
+import { after, NextRequest, NextResponse } from 'next/server';
+import { ApiAuthError, verifyAdminToken, verifyUserToken } from '@/lib/apiAuth';
 import { DbNotConfiguredError, getSql } from '@/lib/db';
 import {
   canEditNow,
+  canStudentSubmitClues,
   checkEligibility,
   cleanProfile,
+  computeClueWindowStatus,
   computeStatus,
   countActive,
   getFormBySlug,
   mapApplication,
   publicForm,
   validateAnswers,
+  validateClueAnswers,
 } from '@/lib/signup';
+import { buildDemoMatch } from '@/lib/signupBuddy';
 import { getMyMatch } from '@/lib/eventMatch';
+import { resolveUserPhotoMap, sanitizeAccountPhotoUrl } from '@/lib/userAvatarServer';
 import { buildCardHolder, getCardDesign } from '@/lib/eventCard';
-import { publishRealtime, RealtimeChannel } from '@/lib/realtime';
+import { getLinkedActivitySummaryForUser } from '@/lib/eventActivityLink';
+import { publishEventForms, publishRealtime, RealtimeChannel } from '@/lib/realtime';
+import { triggerEventSheetAutoSync } from '@/lib/googleSheetsSync';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 type Ctx = { params: Promise<{ slug: string }> };
+type ExistingAppRow = {
+  id: number;
+  status: string;
+  attending: boolean;
+  answers: Record<string, unknown> | null;
+  other_answers: Record<string, string> | null;
+};
 
 const fail = (err: any) => {
   if (err instanceof ApiAuthError) return NextResponse.json({ error: err.message }, { status: err.status });
@@ -42,39 +56,97 @@ export async function GET(req: NextRequest, { params }: Ctx) {
 
     let me: Record<string, unknown> | null = null;
     if (req.headers.get('authorization')) {
-      const { uid, email } = await verifyUserToken(req);
+      const { uid, email, decodedToken } = await verifyUserToken(req);
       const elig = await checkEligibility(form, email);
-      const rows = await getSql()`
+      const sql = getSql();
+      let rows = await sql`
         select * from signup_applications where form_id = ${form.id} and firebase_uid = ${uid} limit 1
       `;
+      // หากแอดมินเคยบันทึกข้อมูลผู้สมัครไว้ล่วงหน้า (manual:*) ให้ผูกกับบัญชีจริงอัตโนมัติทันทีเมื่อล็อกอิน
+      if (!rows[0] && (elig.studentId || email)) {
+        const emailLc = String(email || '').trim().toLowerCase();
+        const sid = elig.studentId || '';
+        const claimed = await sql`
+          update signup_applications
+             set firebase_uid = ${uid},
+                 email = coalesce(nullif(${emailLc}, ''), email),
+                 updated_at = now()
+           where id = (
+             select id from signup_applications
+              where form_id = ${form.id}
+                and firebase_uid like 'manual:%'
+                and (
+                  (${sid} <> '' and student_id = ${sid})
+                  or (${emailLc} <> '' and lower(coalesce(email, '')) = ${emailLc})
+                )
+              order by created_at desc
+              limit 1
+           )
+          returning *
+        `;
+        if (claimed[0]) rows = claimed;
+      }
       const app = rows[0] ? mapApplication(rows[0]) : null;
       const active = app && app.status !== 'cancelled' ? app : null;
 
-      const [match, cardCfg] = await Promise.all([
+      const effectiveEligible = elig.eligible || Boolean(active);
+      const effectiveSid = app?.studentId || elig.studentId;
+      const wantsDemoMatch = req.nextUrl.searchParams.get('demoMatch') === '1';
+      const canUseDemoMatch =
+        wantsDemoMatch &&
+        (form.role === 'senior' || form.role === 'junior') &&
+        (effectiveSid === '6710210317' ||
+          (await verifyAdminToken(req)
+            .then(() => true)
+            .catch(() => false)));
+
+      const [realMatch, cardCfg, linkedActivity, demoPhotoMap] = await Promise.all([
         active && active.attending ? getMyMatch(active.id, form.role, form.eventKey) : Promise.resolve(null),
-        active ? getCardDesign(form.eventKey) : Promise.resolve(null),
+        active ? getCardDesign(form) : Promise.resolve(null),
+        getLinkedActivitySummaryForUser(form, {
+          uid,
+          email,
+          studentId: effectiveSid,
+          signupCheckedInAt: active?.attending ? active.checkedInAt : null,
+        }),
+        canUseDemoMatch
+          ? resolveUserPhotoMap([{ key: 'self', firebaseUid: uid, studentId: effectiveSid, email }])
+          : Promise.resolve(new Map<string, string | null>()),
       ]);
+      const demoPhotoUrl =
+        demoPhotoMap.get('self') ?? sanitizeAccountPhotoUrl(decodedToken?.picture) ?? null;
+      const match = canUseDemoMatch
+        ? buildDemoMatch(form.role as 'junior' | 'senior', form.pairKind, demoPhotoUrl)
+        : realMatch;
       const card =
         active && cardCfg?.enabled ? await buildCardHolder(form, active, cardCfg.design, req.nextUrl.origin) : null;
 
+      const clueEligible = canStudentSubmitClues(form.clueWindow, effectiveSid);
+      const clueStatus = computeClueWindowStatus(form.clueWindow, form.clueQuestionIds, Date.now(), effectiveSid);
       me = {
-        eligible: elig.eligible,
-        reason: elig.reason ?? null,
+        eligible: effectiveEligible,
+        reason: effectiveEligible ? null : (elig.reason ?? null),
         studentId: elig.studentId,
         roster: elig.roster,
         application: app,
         canEdit: canEditNow(form, status),
+        clueEligible,
+        clueStatus,
         match,
         card: card && cardCfg ? { design: cardCfg.design, holder: card } : null,
         cardPending: Boolean(active && active.attending && cardCfg?.enabled && !card),
+        linkedActivity,
       };
     }
+
+    const publicLinkedActivity = me ? (me.linkedActivity ?? null) : await getLinkedActivitySummaryForUser(form, null);
 
     return NextResponse.json(
       {
         form: publicForm(form),
         status,
         activeCount: form.showCount ? counts.attending : null,
+        linkedActivity: publicLinkedActivity,
         me,
         /** ช่องสัญญาณเรียลไทม์ของฟอร์มนี้ (ดู src/lib/realtime.ts) */
         live: RealtimeChannel.signupForm(form.id),
@@ -95,7 +167,39 @@ export async function POST(req: NextRequest, { params }: Ctx) {
     if (!form) return NextResponse.json({ error: 'ไม่พบฟอร์มนี้' }, { status: 404 });
 
     const elig = await checkEligibility(form, email);
-    if (!elig.eligible) return NextResponse.json({ error: elig.reason }, { status: 403 });
+    const sql = getSql();
+    let existing = (await sql`
+      select id, status, attending, answers, other_answers from signup_applications where form_id = ${form.id} and firebase_uid = ${uid} limit 1
+    `)[0] as ExistingAppRow | undefined;
+
+    if (!existing && (elig.studentId || email)) {
+      const emailLc = String(email || '').trim().toLowerCase();
+      const sid = elig.studentId || '';
+      const claimed = (await sql`
+        update signup_applications
+           set firebase_uid = ${uid},
+               email = coalesce(nullif(${emailLc}, ''), email),
+               updated_at = now()
+         where id = (
+           select id from signup_applications
+            where form_id = ${form.id}
+              and firebase_uid like 'manual:%'
+              and (
+                (${sid} <> '' and student_id = ${sid})
+                or (${emailLc} <> '' and lower(coalesce(email, '')) = ${emailLc})
+              )
+            order by created_at desc
+            limit 1
+         )
+        returning id, status, attending, answers, other_answers
+      `)[0] as ExistingAppRow | undefined;
+      if (claimed) existing = claimed;
+    }
+
+    // ถ้ามีใบสมัครที่แอดมินเพิ่มให้ไว้แล้ว อนุญาตให้เจ้าของแก้ไข/ยืนยันสิทธิ์ได้แม้ไม่ได้อยู่ใน roster
+    if (!elig.eligible && !(existing && existing.status !== 'cancelled')) {
+      return NextResponse.json({ error: elig.reason }, { status: 403 });
+    }
 
     const body = (await req.json().catch(() => ({}))) as {
       answers?: unknown;
@@ -104,23 +208,38 @@ export async function POST(req: NextRequest, { params }: Ctx) {
       attending?: unknown;
     };
     const attending = form.rsvpEnabled ? body.attending !== false : true;
-    const v = validateAnswers(form, body.answers, body.otherAnswers, attending);
+    const clueEligible = canStudentSubmitClues(form.clueWindow, elig.studentId);
+    const skipCluesInMain = form.clueQuestionIds.length > 0 && (form.clueWindow.separate || !clueEligible);
+    const v = validateAnswers(
+      form,
+      body.answers,
+      body.otherAnswers,
+      attending,
+      skipCluesInMain ? { excludeQuestionIds: form.clueQuestionIds } : undefined
+    );
     if (!v.ok) return NextResponse.json({ error: v.error, questionId: v.questionId }, { status: 422 });
+
+    // ถ้าแยกเวลากรอกคำใบ้หรือรุ่นนี้ไม่ได้อยู่ในกลุ่มกรอกคำใบ้ → คงคำตอบคำใบ้เดิมที่เคยบันทึกไว้ไม่ให้หายเวลาแก้ไขใบสมัครหลัก
+    const mergedAnswers: Record<string, unknown> = { ...v.answers };
+    const mergedOther: Record<string, string> = { ...v.other };
+    if (skipCluesInMain && existing) {
+      const prevAns = existing.answers && typeof existing.answers === 'object' ? existing.answers : {};
+      const prevOther = existing.other_answers && typeof existing.other_answers === 'object' ? existing.other_answers : {};
+      for (const cid of form.clueQuestionIds) {
+        if (prevAns[cid] !== undefined) mergedAnswers[cid] = prevAns[cid];
+        if (prevOther[cid]) mergedOther[cid] = prevOther[cid];
+      }
+    }
 
     // ชื่อ: ใช้จากรายชื่อนักศึกษาเป็นหลัก (เชื่อถือได้) ไม่งั้นใช้ที่ผู้สมัครกรอก
     const person = elig.roster
       ? { title: elig.roster.title, firstName: elig.roster.firstName, lastName: elig.roster.lastName }
       : cleanProfile(body.profile);
     if (!person) return NextResponse.json({ error: 'กรุณากรอกชื่อและนามสกุล' }, { status: 422 });
-
-    const sql = getSql();
-    const existing = (await sql`
-      select id, status, attending from signup_applications where form_id = ${form.id} and firebase_uid = ${uid} limit 1
-    `)[0] as { id: number; status: string; attending: boolean } | undefined;
     const counts = await countActive(form.id);
     const status = computeStatus(form, counts.attending);
-    const answersJson = JSON.stringify(v.answers);
-    const otherJson = JSON.stringify(v.other);
+    const answersJson = JSON.stringify(mergedAnswers);
+    const otherJson = JSON.stringify(mergedOther);
     const newStatus = form.autoApprove ? 'approved' : 'submitted';
 
     if (existing && existing.status !== 'cancelled') {
@@ -145,6 +264,7 @@ export async function POST(req: NextRequest, { params }: Ctx) {
       `;
       if (!rows[0]) return NextResponse.json({ error: 'ขออภัย จำนวนผู้เข้าร่วมเต็มแล้ว', status: 'full' }, { status: 409 });
       publishRealtime(RealtimeChannel.signupForm(form.id), RealtimeChannel.signupForms);
+      after(() => triggerEventSheetAutoSync(form.eventKey));
       return NextResponse.json({ ok: true, updated: true, application: mapApplication(rows[0]) });
     }
 
@@ -173,7 +293,112 @@ export async function POST(req: NextRequest, { params }: Ctx) {
     `;
     if (!rows[0]) return NextResponse.json({ error: 'ขออภัย จำนวนผู้สมัครเต็มแล้ว', status: 'full' }, { status: 409 });
     publishRealtime(RealtimeChannel.signupForm(form.id), RealtimeChannel.signupForms);
+    after(() => triggerEventSheetAutoSync(form.eventKey));
     return NextResponse.json({ ok: true, created: true, application: mapApplication(rows[0]) });
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+/** PATCH /api/signup/:slug — กรอก/แก้ไขคำใบ้ของพี่ฉลาก/พี่รหัสแยกตามช่วงเวลาคำใบ้ (ทำได้แม้ฟอร์มรับสมัครปิดแล้ว) */
+export async function PATCH(req: NextRequest, { params }: Ctx) {
+  try {
+    const { slug } = await params;
+    const { uid, email } = await verifyUserToken(req);
+    const form = await getFormBySlug(slug);
+    if (!form) return NextResponse.json({ error: 'ไม่พบฟอร์มนี้' }, { status: 404 });
+
+    if (!form.clueQuestionIds.length) {
+      return NextResponse.json({ error: 'ฟอร์มนี้ยังไม่ได้กำหนดคำถามคำใบ้' }, { status: 400 });
+    }
+
+    const clueStatus = computeClueWindowStatus(form.clueWindow, form.clueQuestionIds);
+    if (clueStatus === 'upcoming') {
+      return NextResponse.json({ error: 'ยังไม่ถึงเวลาเปิดให้กรอกคำใบ้' }, { status: 409 });
+    }
+    if (clueStatus === 'closed') {
+      return NextResponse.json({ error: 'ปิดรับการกรอกคำใบ้แล้ว' }, { status: 409 });
+    }
+    if (clueStatus === 'with_form') {
+      const counts = await countActive(form.id);
+      const status = computeStatus(form, counts.attending);
+      if (!canEditNow(form, status)) {
+        return NextResponse.json({ error: 'หมดเวลาแก้ไขคำใบ้แล้ว' }, { status: 409 });
+      }
+    }
+
+    const elig = await checkEligibility(form, email);
+    const sql = getSql();
+    let existing = (await sql`
+      select id, status, attending, answers, other_answers
+      from signup_applications
+      where form_id = ${form.id} and firebase_uid = ${uid}
+      limit 1
+    `)[0] as ExistingAppRow | undefined;
+
+    if (!existing && (elig.studentId || email)) {
+      const emailLc = String(email || '').trim().toLowerCase();
+      const sid = elig.studentId || '';
+      const claimed = (await sql`
+        update signup_applications
+           set firebase_uid = ${uid},
+               email = coalesce(nullif(${emailLc}, ''), email),
+               updated_at = now()
+         where id = (
+           select id from signup_applications
+            where form_id = ${form.id}
+              and firebase_uid like 'manual:%'
+              and (
+                (${sid} <> '' and student_id = ${sid})
+                or (${emailLc} <> '' and lower(coalesce(email, '')) = ${emailLc})
+              )
+            order by created_at desc
+            limit 1
+         )
+        returning id, status, attending, answers, other_answers
+      `)[0] as ExistingAppRow | undefined;
+      if (claimed) existing = claimed;
+    }
+
+    if (!existing || existing.status === 'cancelled' || existing.status === 'rejected' || !existing.attending) {
+      return NextResponse.json({ error: 'ต้องมีใบสมัครที่เข้าร่วมงานอยู่ก่อนจึงจะกรอกคำใบ้ได้' }, { status: 403 });
+    }
+
+    const sidForClue = elig.studentId;
+    if (!canStudentSubmitClues(form.clueWindow, sidForClue)) {
+      return NextResponse.json({ error: 'ส่วนกรอกคำใบ้เปิดให้เฉพาะชั้นปีที่กำหนดเท่านั้น' }, { status: 403 });
+    }
+
+    const body = (await req.json().catch(() => ({}))) as { answers?: unknown; otherAnswers?: unknown };
+    const v = validateClueAnswers(form, body.answers, body.otherAnswers);
+    if (!v.ok) return NextResponse.json({ error: v.error, questionId: v.questionId }, { status: 422 });
+
+    const nextAnswers: Record<string, unknown> = {
+      ...(existing.answers && typeof existing.answers === 'object' ? existing.answers : {}),
+    };
+    const nextOther: Record<string, string> = {
+      ...(existing.other_answers && typeof existing.other_answers === 'object' ? existing.other_answers : {}),
+    };
+    for (const cid of form.clueQuestionIds) {
+      if (v.answers[cid] !== undefined) nextAnswers[cid] = v.answers[cid];
+      else delete nextAnswers[cid];
+      if (v.other[cid]) nextOther[cid] = v.other[cid];
+      else delete nextOther[cid];
+    }
+
+    const [updated] = await sql`
+      update signup_applications
+         set answers = ${JSON.stringify(nextAnswers)}::jsonb,
+             other_answers = ${JSON.stringify(nextOther)}::jsonb,
+             updated_at = now()
+       where id = ${existing.id}
+      returning *
+    `;
+
+    publishRealtime(RealtimeChannel.signupForm(form.id), RealtimeChannel.signupForms);
+    if (form.eventKey) await publishEventForms(form.eventKey);
+    after(() => triggerEventSheetAutoSync(form.eventKey));
+    return NextResponse.json({ ok: true, application: mapApplication(updated) });
   } catch (err) {
     return fail(err);
   }
@@ -195,6 +420,7 @@ export async function DELETE(req: NextRequest, { params }: Ctx) {
     `;
     if (!rows[0]) return NextResponse.json({ error: 'ไม่พบใบสมัครที่ยกเลิกได้' }, { status: 404 });
     publishRealtime(RealtimeChannel.signupForm(form.id), RealtimeChannel.signupForms);
+    after(() => triggerEventSheetAutoSync(form.eventKey));
     return NextResponse.json({ ok: true, application: mapApplication(rows[0]) });
   } catch (err) {
     return fail(err);

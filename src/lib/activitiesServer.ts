@@ -1,59 +1,84 @@
-import { unstable_cache } from "next/cache";
-import { getAdminDb } from "@/lib/firebaseAdmin";
-import {
-  ACTIVITY_LIST_FIELDS,
-  type ActivityListItem,
-  toActivityListItem,
-  toMillis,
-} from "@/lib/activitiesList";
+import 'server-only';
+import { unstable_cache } from 'next/cache';
+import { getSql, isDbConfigured } from '@/lib/db';
+import type { ActivityListItem } from '@/lib/activitiesList';
+import { mapActivityListRow, toEpochMs } from '@/lib/activitiesDb';
+import type { PublicActivityAccessRules } from '@/lib/activityEligibility';
+import { resolvePublicActivityAccess } from '@/lib/activityAccessServer';
 
-const COLLECTION = "activityQRCodes";
 const MAX_ITEMS = 200;
 
-const loadActivities = async (): Promise<ActivityListItem[]> => {
-  const col = getAdminDb().collection(COLLECTION);
-  let snapshot;
-  try {
-    // เรียงกิจกรรมใหม่ขึ้นก่อน ไม่ให้กิจกรรมล่าสุดหลุดเมื่อเกิน 200 รายการ
-    snapshot = await col
-      .orderBy("startDateTime", "desc")
-      .select(...ACTIVITY_LIST_FIELDS)
-      .limit(MAX_ITEMS)
-      .get();
-  } catch {
-    snapshot = await col
-      .select(...ACTIVITY_LIST_FIELDS)
-      .limit(MAX_ITEMS)
-      .get();
-  }
+async function loadActivitiesFromDb(): Promise<ActivityListItem[]> {
+  if (!isDbConfigured()) return [];
+  const sql = getSql();
+  const rows = (await sql`
+    select
+      id,
+      activity_code,
+      activity_name,
+      location,
+      start_date_time,
+      end_date_time,
+      is_active,
+      max_participants,
+      current_participants,
+      banner_url,
+      banner_color,
+      banner_aspect,
+      close_reason,
+      department
+    from activities
+    order by start_date_time desc nulls last, created_at desc
+    limit ${MAX_ITEMS}
+  `) as Record<string, any>[];
+  return rows.map(mapActivityListRow);
+}
 
-  return snapshot.docs.flatMap((document) => {
-    const item = toActivityListItem(
-      document.id,
-      document.data() as Record<string, unknown>
-    );
-    return item ? [item] : [];
-  });
-};
+export async function loadActivitiesUpdatedSince(sinceMs: number): Promise<ActivityListItem[]> {
+  if (!isDbConfigured()) return [];
+  const sinceIso = new Date(Math.max(0, sinceMs - 5_000)).toISOString();
+  const sql = getSql();
+  const rows = (await sql`
+    select
+      id,
+      activity_code,
+      activity_name,
+      location,
+      start_date_time,
+      end_date_time,
+      is_active,
+      max_participants,
+      current_participants,
+      banner_url,
+      banner_color,
+      banner_aspect,
+      close_reason,
+      department
+    from activities
+    where updated_at > ${sinceIso}::timestamptz
+    order by updated_at desc
+    limit ${MAX_ITEMS}
+  `) as Record<string, any>[];
+  return rows.map(mapActivityListRow);
+}
 
-/** รายการกิจกรรม + เวลาที่อ่านจาก Firestore (จุดเริ่มของ delta listener ฝั่ง client) */
+/** รายการกิจกรรม + เวลาที่อ่านจาก Neon DB (จุดเริ่มของ delta sync ฝั่ง client) */
 export type ActivitySnapshot = { items: ActivityListItem[]; syncedAt: number };
 
-/**
- * cache ฝั่งเซิร์ฟเวอร์อาจเสิร์ฟข้อมูลเก่ากว่า 60 วิได้ (stale-while-revalidate)
- * จึงส่ง syncedAt ไปด้วยเสมอ — client ฟังการเปลี่ยนแปลงย้อนไปถึงเวลานั้น จึงไม่พลาดการอัปเดตใดเลย
- */
 export const getCachedActivities = unstable_cache(
-  async (): Promise<ActivitySnapshot> => ({ items: await loadActivities(), syncedAt: Date.now() }),
-  ["public-activities-v3"],
-  { revalidate: 60 }
+  async (): Promise<ActivitySnapshot> => ({
+    items: await loadActivitiesFromDb(),
+    syncedAt: Date.now(),
+  }),
+  ['public-activities-neon-v1'],
+  { revalidate: 30, tags: ['activities'] }
 );
 
 export async function getInitialActivities(): Promise<ActivitySnapshot | null> {
   try {
     return await getCachedActivities();
   } catch (error) {
-    console.error("[activities] initial load failed", error);
+    console.error('[activities] initial load failed', error);
     return null;
   }
 }
@@ -85,88 +110,76 @@ export type ServerActivityDetail = {
   onsiteRegistrationPoint?: string;
   sessions?: any[];
   surveyConfig?: any;
+  attachedFiles?: any[];
   department?: string;
+  accessRules?: PublicActivityAccessRules;
+  accessSummary?: string;
 };
 
-function serializeTimestamps(value: any): any {
-  if (value == null) return value;
-  if (typeof value?.toDate === "function") return value.toDate().getTime();
-  if (value instanceof Date) return value.getTime();
-  if (Array.isArray(value)) return value.map(serializeTimestamps);
-  if (typeof value === "object") {
-    const out: Record<string, any> = {};
-    for (const [k, v] of Object.entries(value)) {
-      if (v !== undefined) out[k] = serializeTimestamps(v);
-    }
-    return out;
-  }
-  return value;
-}
-
-/** Prefetch ข้อมูลกิจกรรมฝั่ง Server สำหรับหน้า /register (ตัด 2-step client waterfall) */
+/** Prefetch ข้อมูลกิจกรรมฝั่ง Server จาก Neon สำหรับหน้า /register */
 export async function getPublicActivityByCode(
   codeRaw: string
 ): Promise<ServerActivityDetail | null> {
-  const code = (codeRaw || "").trim().toUpperCase();
-  if (!code) return null;
+  const code = (codeRaw || '').trim().toUpperCase();
+  if (!code || !isDbConfigured()) return null;
 
   try {
-    const db = getAdminDb();
-    let snap = await db
-      .collection(COLLECTION)
-      .where("activityCode", "==", code)
-      .limit(1)
-      .get();
+    const sql = getSql();
+    const rows = (await sql`
+      select *
+      from activities
+      where upper(activity_code) = ${code}
+      limit 1
+    `) as Record<string, any>[];
 
-    if (snap.empty && code !== codeRaw.trim()) {
-      snap = await db
-        .collection(COLLECTION)
-        .where("activityCode", "==", codeRaw.trim())
-        .limit(1)
-        .get();
-    }
-
-    if (snap.empty) return null;
-    const d = snap.docs[0];
-    const data = d.data() as Record<string, any>;
+    if (!rows.length) return null;
+    const r = rows[0];
+    const bannerUrl = typeof r.banner_url === 'string' ? r.banner_url : undefined;
+    const extraObj = r.extra && typeof r.extra === 'object' ? (r.extra as Record<string, unknown>) : {};
+    const publicAccess = await resolvePublicActivityAccess({
+      activityCode: String(r.activity_code || code),
+      requiresUniversityLogin: Boolean(r.requires_university_login),
+      accessRules: extraObj.accessRules,
+    });
 
     return {
-      id: d.id,
-      activityCode: String(data.activityCode || code),
-      activityName: String(data.activityName || code),
-      description: String(data.description || ""),
-      location: String(data.location || ""),
-      latitude: typeof data.latitude === "number" ? data.latitude : 7.007373,
-      longitude: typeof data.longitude === "number" ? data.longitude : 100.4925,
-      checkInRadius: typeof data.checkInRadius === "number" ? data.checkInRadius : 100,
-      userCode: String(data.userCode || ""),
-      startDateTime: toMillis(data.startDateTime) ?? null,
-      endDateTime: toMillis(data.endDateTime) ?? null,
-      isActive: data.isActive !== false,
-      maxParticipants: typeof data.maxParticipants === "number" ? data.maxParticipants : 0,
-      currentParticipants: typeof data.currentParticipants === "number" ? data.currentParticipants : 0,
-      requiresUniversityLogin: Boolean(data.requiresUniversityLogin),
+      id: String(r.id),
+      activityCode: String(r.activity_code || code),
+      activityName: String(r.activity_name || code),
+      description: String(r.description || ''),
+      location: String(r.location || ''),
+      latitude: Number(r.latitude ?? 7.007373),
+      longitude: Number(r.longitude ?? 100.4925),
+      checkInRadius: Number(r.check_in_radius ?? 100),
+      userCode: String(r.user_code || ''),
+      startDateTime: toEpochMs(r.start_date_time) ?? null,
+      endDateTime: toEpochMs(r.end_date_time) ?? null,
+      isActive: r.is_active !== false,
+      maxParticipants: Number(r.max_participants || 0),
+      currentParticipants: Number(r.current_participants || 0),
+      requiresUniversityLogin: Boolean(r.requires_university_login),
       bannerUrl:
-        typeof data.bannerUrl === "string" &&
-        (!data.bannerUrl.startsWith("data:") || data.bannerUrl.length < 450_000)
-          ? data.bannerUrl
+        bannerUrl && (!bannerUrl.startsWith('data:') || bannerUrl.length < 450_000)
+          ? bannerUrl
           : undefined,
-      bannerColor: typeof data.bannerColor === "string" ? data.bannerColor : undefined,
-      bannerTintColor: typeof data.bannerTintColor === "string" ? data.bannerTintColor : undefined,
+      bannerColor: r.banner_color ? String(r.banner_color) : undefined,
+      bannerTintColor: r.banner_tint_color ? String(r.banner_tint_color) : undefined,
       bannerTintOpacity:
-        typeof data.bannerTintOpacity === "number" ? data.bannerTintOpacity : undefined,
-      bannerAspect: typeof data.bannerAspect === "string" ? data.bannerAspect : "cover",
-      singleUserMode: Boolean(data.singleUserMode),
-      closeReason: typeof data.closeReason === "string" ? data.closeReason : "",
-      dynamicQREnabled: Boolean(data.dynamicQREnabled),
-      onsiteRegistrationPoint:
-        typeof data.onsiteRegistrationPoint === "string" ? data.onsiteRegistrationPoint : "",
-      sessions: Array.isArray(data.sessions) ? serializeTimestamps(data.sessions) : undefined,
-      surveyConfig: data.surveyConfig ? serializeTimestamps(data.surveyConfig) : undefined,
-      department: typeof data.department === "string" ? data.department : undefined,
+        r.banner_tint_opacity != null ? Number(r.banner_tint_opacity) : undefined,
+      bannerAspect: r.banner_aspect ? String(r.banner_aspect) : 'cover',
+      singleUserMode: Boolean(r.single_user_mode),
+      closeReason: String(r.close_reason || ''),
+      dynamicQREnabled: Boolean(r.dynamic_qr_enabled),
+      onsiteRegistrationPoint: String(r.onsite_registration_point || ''),
+      sessions: Array.isArray(r.sessions) ? r.sessions : undefined,
+      surveyConfig: r.survey_config ?? undefined,
+      attachedFiles: Array.isArray(r.attached_files) ? r.attached_files : undefined,
+      department: r.department ? String(r.department) : undefined,
+      accessRules: publicAccess.accessRules,
+      accessSummary: publicAccess.accessSummary,
     };
   } catch (err) {
-    console.error("[activitiesServer] getPublicActivityByCode failed:", err);
+    console.error('[activitiesServer] getPublicActivityByCode failed:', err);
     return null;
   }
 }

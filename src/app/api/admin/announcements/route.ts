@@ -10,7 +10,7 @@ export const dynamic = 'force-dynamic';
 /** GET — ประกาศทั้งหมด (รวมฉบับร่าง) */
 export async function GET(req: NextRequest) {
   try {
-    await verifyAdminToken(req, { requiredPermission: 'manage_activities' });
+    await verifyAdminToken(req, { requiredPermission: 'manage_signup_forms' });
     return NextResponse.json({ announcements: await listAllAnnouncements() });
   } catch (err) {
     return failAnnouncement(err);
@@ -20,7 +20,7 @@ export async function GET(req: NextRequest) {
 /** POST — สร้างประกาศ */
 export async function POST(req: NextRequest) {
   try {
-    const admin = await verifyAdminToken(req, { requiredPermission: 'manage_activities' });
+    const admin = await verifyAdminToken(req, { requiredPermission: 'manage_signup_forms' });
     const c = cleanAnnouncementInput((await req.json().catch(() => ({}))) as Record<string, unknown>);
     if (!c.ok) return NextResponse.json({ error: c.error }, { status: 422 });
     const v = c.value;

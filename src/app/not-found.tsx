@@ -6,7 +6,7 @@ import { Home, Undo2 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { Button } from '@/components/ui/button';
 import AuroraBackground from '@/components/graphics/AuroraBackground';
-import ScienceOrbit from '@/components/graphics/ScienceOrbit';
+import SccMascot from '@/components/graphics/SccMascot';
 
 export default function NotFoundPage() {
   const router = useRouter();
@@ -17,16 +17,16 @@ export default function NotFoundPage() {
 
       <div className="relative w-full max-w-[560px] animate-scale-in text-center">
         <div className="relative mx-auto mb-2 flex h-44 w-full items-center justify-center">
-          <span className="text-gradient-brand animate-gradient-x select-none text-[7.5rem] font-black leading-none tracking-tighter md:text-[9rem]">
+          <span className="text-gradient-brand animate-gradient-x select-none font-display text-[7.2rem] font-extrabold leading-none tracking-tighter md:text-[8.8rem]">
             4
           </span>
-          <ScienceOrbit className="mx-1 h-32 w-32 animate-float md:h-40 md:w-40" />
-          <span className="text-gradient-brand animate-gradient-x select-none text-[7.5rem] font-black leading-none tracking-tighter md:text-[9rem]">
+          <SccMascot mood="lost" className="mx-1 h-36 w-36 md:h-44 md:w-44" />
+          <span className="text-gradient-brand animate-gradient-x select-none font-display text-[7.2rem] font-extrabold leading-none tracking-tighter md:text-[8.8rem]">
             4
           </span>
         </div>
 
-        <h1 className="animate-fade-up text-xl font-extrabold text-foreground [animation-delay:120ms] md:text-2xl">
+        <h1 className="animate-fade-up font-display text-xl font-bold text-foreground [animation-delay:120ms] md:text-2xl">
           ไม่พบหน้าที่คุณต้องการ
         </h1>
         <p className="mb-8 mt-2 animate-fade-up text-sm text-muted-foreground [animation-delay:200ms] md:text-base">

@@ -25,24 +25,18 @@ import {
   Radar,
   RefreshCw,
   ShieldAlert,
+  ShieldCheck,
   Users,
 } from 'lucide-react';
-import {
-  collection,
-  doc,
-  getDoc,
-  getDocs,
-  limit,
-  onSnapshot,
-  query,
-  where,
-} from 'firebase/firestore';
 
 import Navbar from '@/components/Navbar';
 import Footer from '@/components/Footer';
 import AuroraBackground from '@/components/graphics/AuroraBackground';
 import { formatThai } from '@/lib/datetime';
 import ScienceOrbit from '@/components/graphics/ScienceOrbit';
+import { useLoginProviders } from '@/lib/useLoginProviders';
+import { getLoginProvidersHint } from '@/lib/loginProviders';
+import { AuthProviderButtons } from '@/components/auth/AuthProviderButtons';
 import FullPageError from '@/components/common/FullPageError';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
@@ -53,13 +47,14 @@ import { Label } from '@/components/ui/label';
 import { Spinner } from '@/components/ui/spinner';
 import { cn } from '@/lib/utils';
 import { glassCardClass, pageColors, pageLayoutClass } from '@/lib/uiTheme';
-import { auth, db } from '@/lib/firebase';
+import { auth } from '@/lib/firebase';
 import {
   useAuth,
   isProfileComplete,
   isUniversityEmail,
   updateUserProfile,
   mapAuthError,
+  type SignInOptions,
   type UniversityUserProfile,
 } from '@/lib/firebaseAuth';
 import type { ServerActivityDetail } from '@/lib/activitiesServer';
@@ -197,24 +192,6 @@ function computeActivityStatus(activity: ServerActivityDetail): {
   return { status: 'active', message: '' };
 }
 
-const MicrosoftLogo = () => (
-  <svg width="20" height="20" viewBox="0 0 23 23" aria-hidden>
-    <path fill="#f35325" d="M1 1h10v10H1z" />
-    <path fill="#81bc06" d="M12 1h10v10H12z" />
-    <path fill="#05a6f0" d="M1 12h10v10H1z" />
-    <path fill="#ffba08" d="M12 12h10v10H12z" />
-  </svg>
-);
-
-const GoogleLogo = () => (
-  <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden>
-    <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
-    <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" />
-    <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z" />
-    <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z" />
-  </svg>
-);
-
 /* ============================= Main Client Component ============================= */
 interface RegisterClientProps {
   activityCode: string;
@@ -228,6 +205,7 @@ export default function RegisterClient({
   initialActivity,
 }: RegisterClientProps) {
   const { user, userData, loading: authLoading, login, loginWithGoogle, logout, refreshUserData } = useAuth();
+  const { providers: siteLoginProviders } = useLoginProviders();
 
   const [activity, setActivity] = useState<ServerActivityDetail | null>(initialActivity);
   const [loadingActivity, setLoadingActivity] = useState(!initialActivity && Boolean(activityCode));
@@ -244,6 +222,13 @@ export default function RegisterClient({
   const [hasRegistered, setHasRegistered] = useState(false);
   const [checkedInSessions, setCheckedInSessions] = useState<string[]>([]);
   const [surveyCompleted, setSurveyCompleted] = useState(false);
+  const [eligibility, setEligibility] = useState<{
+    eligible: boolean;
+    code?: string;
+    reason: string | null;
+    summary?: string;
+    openSignupForms?: Array<{ id: string; slug: string; title: string }>;
+  } | null>(null);
 
   // Form / Action state
   const [userCodeInput, setUserCodeInput] = useState('');
@@ -265,7 +250,83 @@ export default function RegisterClient({
   const [showFullDetails, setShowFullDetails] = useState(false);
   const geoReqRef = useRef(0);
 
-  // Fallback load ฝั่ง client เฉพาะกรณี Server prefetch ไม่ได้ (เช่นไม่มี service account ตอน dev)
+  // โหลดรายละเอียดกิจกรรมจาก Neon API (ใช้ทั้งกรณี Server prefetch ไม่เจอ และ polling อัปเดตสถานะ)
+  const fetchActivityFromApi = useCallback(
+    async (withAuth = false) => {
+      if (!activityCode) return null;
+      const headers: Record<string, string> = {};
+      if (withAuth && auth?.currentUser) {
+        try {
+          const token = await auth.currentUser.getIdToken();
+          headers.Authorization = `Bearer ${token}`;
+        } catch {
+          /* ignore */
+        }
+      }
+      const res = await fetch(`/api/activities/${encodeURIComponent(activityCode)}`, {
+        headers,
+        cache: 'no-store',
+      });
+      if (res.status === 404) return { notFound: true as const };
+      if (!res.ok) throw new Error('LOAD_FAILED');
+      const json = await res.json();
+      return {
+        notFound: false as const,
+        activity: json.activity as Record<string, any>,
+        myRecord: json.myRecord as Record<string, any> | null,
+        hasSubmittedSurvey: Boolean(json.hasSubmittedSurvey),
+        eligibility: (json.eligibility ?? null) as {
+          eligible: boolean;
+          code?: string;
+          reason: string | null;
+          summary?: string;
+          openSignupForms?: Array<{ id: string; slug: string; title: string }>;
+        } | null,
+      };
+    },
+    [activityCode]
+  );
+
+  const normalizeApiActivity = useCallback(
+    (data: Record<string, any>): ServerActivityDetail => ({
+      id: String(data.id || ''),
+      activityCode: String(data.activityCode || activityCode),
+      activityName: String(data.activityName || activityCode),
+      description: String(data.description || ''),
+      location: String(data.location || ''),
+      latitude: typeof data.latitude === 'number' ? data.latitude : 7.007373,
+      longitude: typeof data.longitude === 'number' ? data.longitude : 100.4925,
+      checkInRadius: typeof data.checkInRadius === 'number' ? data.checkInRadius : 100,
+      userCode: String(data.userCode || ''),
+      startDateTime: toDateSafe(data.startDateTime)?.getTime() ?? null,
+      endDateTime: toDateSafe(data.endDateTime)?.getTime() ?? null,
+      isActive: data.isActive !== false,
+      maxParticipants: Number(data.maxParticipants || 0),
+      currentParticipants: Number(data.currentParticipants || 0),
+      requiresUniversityLogin: Boolean(data.requiresUniversityLogin),
+      bannerUrl:
+        typeof data.bannerUrl === 'string' &&
+        (!data.bannerUrl.startsWith('data:') || data.bannerUrl.length < 450_000)
+          ? data.bannerUrl
+          : undefined,
+      bannerColor: data.bannerColor,
+      bannerTintColor: data.bannerTintColor,
+      bannerTintOpacity: data.bannerTintOpacity,
+      bannerAspect: data.bannerAspect || 'cover',
+      singleUserMode: Boolean(data.singleUserMode),
+      closeReason: data.closeReason || '',
+      dynamicQREnabled: Boolean(data.dynamicQREnabled),
+      onsiteRegistrationPoint: data.onsiteRegistrationPoint || '',
+      sessions: data.sessions,
+      surveyConfig: data.surveyConfig,
+      department: data.department,
+      accessRules: data.accessRules,
+      accessSummary: typeof data.accessSummary === 'string' ? data.accessSummary : undefined,
+    }),
+    [activityCode]
+  );
+
+  // Fallback load ฝั่ง client เฉพาะกรณี Server prefetch ไม่ได้
   useEffect(() => {
     if (initialActivity || !activityCode) {
       setLoadingActivity(false);
@@ -275,49 +336,13 @@ export default function RegisterClient({
     (async () => {
       try {
         setLoadingActivity(true);
-        const snap = await getDocs(
-          query(collection(db, 'activityQRCodes'), where('activityCode', '==', activityCode), limit(1))
-        );
+        const result = await fetchActivityFromApi(Boolean(auth?.currentUser));
         if (cancelled) return;
-        if (snap.empty) {
+        if (!result || result.notFound) {
           setActivity(null);
           setFatalError('ไม่พบรหัสกิจกรรมนี้ในระบบ กรุณาสแกน QR Code ใหม่');
         } else {
-          const d = snap.docs[0];
-          const data: any = d.data();
-          setActivity({
-            id: d.id,
-            activityCode: String(data.activityCode || activityCode),
-            activityName: String(data.activityName || activityCode),
-            description: String(data.description || ''),
-            location: String(data.location || ''),
-            latitude: typeof data.latitude === 'number' ? data.latitude : 7.007373,
-            longitude: typeof data.longitude === 'number' ? data.longitude : 100.4925,
-            checkInRadius: typeof data.checkInRadius === 'number' ? data.checkInRadius : 100,
-            userCode: String(data.userCode || ''),
-            startDateTime: toDateSafe(data.startDateTime)?.getTime() ?? null,
-            endDateTime: toDateSafe(data.endDateTime)?.getTime() ?? null,
-            isActive: data.isActive !== false,
-            maxParticipants: Number(data.maxParticipants || 0),
-            currentParticipants: Number(data.currentParticipants || 0),
-            requiresUniversityLogin: Boolean(data.requiresUniversityLogin),
-            bannerUrl:
-              typeof data.bannerUrl === 'string' &&
-              (!data.bannerUrl.startsWith('data:') || data.bannerUrl.length < 450_000)
-                ? data.bannerUrl
-                : undefined,
-            bannerColor: data.bannerColor,
-            bannerTintColor: data.bannerTintColor,
-            bannerTintOpacity: data.bannerTintOpacity,
-            bannerAspect: data.bannerAspect || 'cover',
-            singleUserMode: Boolean(data.singleUserMode),
-            closeReason: data.closeReason || '',
-            dynamicQREnabled: Boolean(data.dynamicQREnabled),
-            onsiteRegistrationPoint: data.onsiteRegistrationPoint || '',
-            sessions: data.sessions,
-            surveyConfig: data.surveyConfig,
-            department: data.department,
-          });
+          setActivity(normalizeApiActivity(result.activity));
         }
       } catch {
         if (!cancelled) setFatalError('ไม่สามารถโหลดข้อมูลกิจกรรมได้ กรุณาลองใหม่');
@@ -328,41 +353,52 @@ export default function RegisterClient({
     return () => {
       cancelled = true;
     };
-  }, [activityCode, initialActivity]);
+  }, [activityCode, initialActivity, fetchActivityFromApi, normalizeApiActivity]);
 
-  // Realtime sync เฉพาะสถานะ/จำนวนผู้เข้าร่วม (ใช้ 1 listener เท่านั้น ไม่ซ้ำกับฟอร์ม)
+  // อัปเดตสถานะ/จำนวนผู้เข้าร่วมแบบเบา ๆ ทุก 20 วินาที (เมื่อแท็บเปิดอยู่) จาก Neon DB
   useEffect(() => {
-    if (!activity?.id) return;
-    const unsub = onSnapshot(doc(db, 'activityQRCodes', activity.id), (snap) => {
-      if (!snap.exists()) return;
-      const d: any = snap.data();
-      setActivity((prev) => {
-        if (!prev) return prev;
-        const nextCur = Number(d.currentParticipants || 0);
-        const nextActive = d.isActive !== false;
-        const nextClose = d.closeReason || '';
-        const nextMax = Number(d.maxParticipants || 0);
-        if (
-          prev.currentParticipants === nextCur &&
-          prev.isActive === nextActive &&
-          prev.closeReason === nextClose &&
-          prev.maxParticipants === nextMax
-        ) {
-          return prev;
-        }
-        return {
-          ...prev,
-          currentParticipants: nextCur,
-          isActive: nextActive,
-          closeReason: nextClose,
-          maxParticipants: nextMax,
-          sessions: d.sessions ?? prev.sessions,
-          surveyConfig: d.surveyConfig ?? prev.surveyConfig,
-        };
-      });
-    });
-    return () => unsub();
-  }, [activity?.id]);
+    if (!activity?.activityCode) return;
+    let cancelled = false;
+    const poll = async () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      try {
+        const res = await fetchActivityFromApi(false);
+        if (cancelled || !res || res.notFound || !res.activity) return;
+        const d = res.activity;
+        setActivity((prev) => {
+          if (!prev) return prev;
+          const nextCur = Number(d.currentParticipants || 0);
+          const nextActive = d.isActive !== false;
+          const nextClose = d.closeReason || '';
+          const nextMax = Number(d.maxParticipants || 0);
+          if (
+            prev.currentParticipants === nextCur &&
+            prev.isActive === nextActive &&
+            prev.closeReason === nextClose &&
+            prev.maxParticipants === nextMax
+          ) {
+            return prev;
+          }
+          return {
+            ...prev,
+            currentParticipants: nextCur,
+            isActive: nextActive,
+            closeReason: nextClose,
+            maxParticipants: nextMax,
+            sessions: d.sessions ?? prev.sessions,
+            surveyConfig: d.surveyConfig ?? prev.surveyConfig,
+          };
+        });
+      } catch {
+        /* ignore transient network error */
+      }
+    };
+    const timer = window.setInterval(poll, 20_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [activity?.activityCode, fetchActivityFromApi]);
 
   // Dynamic QR validation (ทำงานครั้งเดียว + จำสิทธิ์ claim 15 นาทีไว้ข้ามช่วงล็อกอิน)
   useEffect(() => {
@@ -452,39 +488,48 @@ export default function RegisterClient({
     [isClient, activity?.description]
   );
 
-  // ตรวจสอบประวัติลงทะเบียนและแบบประเมินของผู้ใช้ (2 reads แบบขนาน)
+  // ตรวจสอบประวัติลงทะเบียนและแบบประเมินของผู้ใช้ผ่าน Neon API
   const checkUserRegistration = useCallback(async () => {
     if (!user?.uid || !activity?.activityCode) {
       setHasRegistered(false);
       setCheckedInSessions([]);
       setSurveyCompleted(false);
+      setEligibility(null);
       return;
     }
     setCheckingRecord(true);
     try {
-      const recRef = doc(db, 'activityRecords', `${activity.activityCode}_${user.uid}`);
-      const surveyQ = query(
-        collection(db, 'surveyResponses'),
-        where('activityCode', '==', activity.activityCode),
-        where('userId', '==', user.uid),
-        limit(1)
-      );
-      const [recSnap, surveySnap] = await Promise.all([getDoc(recRef), getDocs(surveyQ)]);
-      if (recSnap.exists()) {
-        const rd: any = recSnap.data();
-        setHasRegistered(true);
-        setCheckedInSessions(Array.isArray(rd.checkedInSessions) ? rd.checkedInSessions : []);
-      } else {
-        setHasRegistered(false);
-        setCheckedInSessions([]);
+      const res = await fetchActivityFromApi(true);
+      if (res && !res.notFound) {
+        if (res.myRecord) {
+          setHasRegistered(true);
+          setCheckedInSessions(
+            Array.isArray(res.myRecord.checkedInSessions) ? res.myRecord.checkedInSessions : []
+          );
+        } else {
+          setHasRegistered(false);
+          setCheckedInSessions([]);
+        }
+        setSurveyCompleted(Boolean(res.hasSubmittedSurvey));
+        setEligibility(res.eligibility ?? null);
+        if (res.activity) {
+          setActivity((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  accessRules: res.activity.accessRules ?? prev.accessRules,
+                  accessSummary: res.activity.accessSummary ?? prev.accessSummary,
+                }
+              : prev
+          );
+        }
       }
-      setSurveyCompleted(!surveySnap.empty);
     } catch {
       // ignore
     } finally {
       setCheckingRecord(false);
     }
-  }, [user?.uid, activity?.activityCode]);
+  }, [user?.uid, activity?.activityCode, fetchActivityFromApi]);
 
   useEffect(() => {
     void checkUserRegistration();
@@ -606,12 +651,12 @@ export default function RegisterClient({
     triggerGeoCheck();
   }, [shouldRunGps, triggerGeoCheck]);
 
-  const handleLogin = async (provider: 'microsoft' | 'google') => {
+  const handleLogin = async (provider: 'microsoft' | 'google', opts?: SignInOptions) => {
     setActionError('');
     setLoginBusy(provider);
     try {
-      if (provider === 'microsoft') await login();
-      else await loginWithGoogle();
+      if (provider === 'microsoft') await login(opts);
+      else await loginWithGoogle(opts);
     } catch (e: any) {
       setActionError(mapAuthError(e) || e?.message || 'เข้าสู่ระบบไม่สำเร็จ กรุณาลองใหม่');
     } finally {
@@ -653,6 +698,19 @@ export default function RegisterClient({
           userCode: userCodeInput.trim(),
           dt: dtToken || undefined,
           claim: qrClaim || undefined,
+          profileOverride: userData
+            ? {
+                studentId: userData.studentId || '',
+                userType: userData.userType || 'university',
+                nameTitle: userData.nameTitle || '',
+                firstName: userData.firstName || '',
+                lastName: userData.lastName || '',
+                faculty: userData.faculty || '',
+                department: userData.department || '',
+                degree: userData.degreeLevel || '',
+                institutionName: userData.institutionName || '',
+              }
+            : undefined,
         }),
       });
       const json = await res.json();
@@ -741,7 +799,8 @@ export default function RegisterClient({
   }
 
   /* ============================= Computed UX Helpers ============================= */
-  const stepAuthDone = Boolean(user && !needsProfileSetup && !isUniversityOnlyBlocked);
+  const isAccessBlocked = Boolean(user && !hasRegistered && eligibility && !eligibility.eligible);
+  const stepAuthDone = Boolean(user && !needsProfileSetup && !isUniversityOnlyBlocked && !isAccessBlocked);
   const stepGpsDone = stepAuthDone && (!needsGps || inRadius);
   const stepDone = isCurrentSessionAlreadyCheckedIn;
 
@@ -870,6 +929,16 @@ export default function RegisterClient({
                 {seatsLeft > 0 ? ` (เหลือ ${seatsLeft})` : ' (เต็ม)'}
               </span>
             )}
+            {(activity.accessRules?.requirePreSignup ||
+              (activity.accessRules?.allowedPrefixes?.length ?? 0) > 0 ||
+              activity.accessRules?.requireRoster ||
+              (activity.accessRules?.audience && activity.accessRules.audience !== 'all')) &&
+              activity.accessSummary && (
+                <span className="inline-flex w-full items-center gap-1.5 rounded-lg bg-primary/8 px-2.5 py-1.5 text-xs font-semibold text-primary">
+                  <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+                  สิทธิ์ผู้เข้าร่วม: {activity.accessSummary}
+                </span>
+              )}
           </CardContent>
         </Card>
 
@@ -983,46 +1052,29 @@ export default function RegisterClient({
               /* State A: ยังไม่ได้เข้าสู่ระบบ (แสดงทันทีด้านบนสุด!) */
               <div className="space-y-3">
                 <div>
-                  <h2 className="text-base font-extrabold">
+                  <h2 className="font-display text-base font-bold">
                     {statusInfo?.status === 'active'
                       ? 'เข้าสู่ระบบเพื่อลงทะเบียน'
                       : 'เข้าสู่ระบบเพื่อตรวจสอบสิทธิ์ / ทำแบบประเมิน'}
                   </h2>
                   <p className="text-xs text-muted-foreground">
-                    {activity.requiresUniversityLogin
-                      ? 'กิจกรรมนี้สำหรับนักศึกษาและบุคลากร ม.อ. (@psu.ac.th) เท่านั้น'
-                      : 'นักศึกษา/บุคลากร ม.อ. ใช้ Microsoft · บุคคลภายนอกใช้ Google'}
+                    {getLoginProvidersHint(siteLoginProviders, {
+                      universityOnly: Boolean(activity.requiresUniversityLogin),
+                    })}
                   </p>
                 </div>
-                <div className="flex flex-col gap-2.5">
-                  <Button
-                    size="lg"
-                    disabled={loginBusy !== null}
-                    onClick={() => handleLogin('microsoft')}
-                    className="h-12 w-full justify-center gap-2.5 rounded-xl bg-[#0071e3] text-sm font-bold text-white shadow-sm hover:bg-[#0063c7]"
-                  >
-                    {loginBusy === 'microsoft' ? <Spinner size="sm" className="text-white" /> : <MicrosoftLogo />}
-                    เข้าสู่ระบบด้วย PSU Microsoft (@psu.ac.th)
-                  </Button>
-                  {!activity.requiresUniversityLogin && (
-                    <Button
-                      size="lg"
-                      variant="outline"
-                      disabled={loginBusy !== null}
-                      onClick={() => handleLogin('google')}
-                      className="h-12 w-full justify-center gap-2.5 rounded-xl border-border text-sm font-bold"
-                    >
-                      {loginBusy === 'google' ? <Spinner size="sm" /> : <GoogleLogo />}
-                      เข้าสู่ระบบด้วย Google (นักเรียน / บุคคลภายนอก)
-                    </Button>
-                  )}
-                </div>
+                <AuthProviderButtons
+                  providers={siteLoginProviders}
+                  busyProvider={loginBusy}
+                  universityOnly={Boolean(activity.requiresUniversityLogin)}
+                  onMicrosoft={(opts) => handleLogin('microsoft', opts)}
+                  onGoogle={(opts) => handleLogin('google', opts)}
+                />
               </div>
             ) : isUniversityOnlyBlocked ? (
               /* State B: ใช้บัญชีนอก ม.อ. กับกิจกรรมเฉพาะ ม.อ. */
               <div className="space-y-3">
                 <Alert variant="destructive" className="rounded-xl">
-                  <ShieldAlert className="h-4 w-4" />
                   <AlertTitle>ต้องใช้บัญชีมหาวิทยาลัย (@psu.ac.th)</AlertTitle>
                   <AlertDescription>
                     บัญชีปัจจุบัน ({user.email}) ไม่ใช่บัญชี @psu.ac.th กรุณาสลับไปใช้บัญชี PSU Microsoft
@@ -1031,6 +1083,31 @@ export default function RegisterClient({
                 <Button variant="outline" className="w-full rounded-xl font-bold" onClick={logout}>
                   <LogOut className="h-4 w-4" />
                   ออกจากระบบเพื่อสลับบัญชี
+                </Button>
+              </div>
+            ) : isAccessBlocked && eligibility ? (
+              /* State B2: ไม่ตรงเงื่อนไขสิทธิ์กิจกรรม (เช่น ยังไม่ได้สมัครล่วงหน้า / ชั้นปีไม่ตรง) */
+              <div className="space-y-3">
+                <Alert variant="warning" className="rounded-xl">
+                  <AlertTitle>ยังไม่มีสิทธิ์ลงทะเบียนกิจกรรมนี้</AlertTitle>
+                  <AlertDescription>
+                    {eligibility.reason || 'บัญชีของคุณไม่ตรงตามเงื่อนไขสิทธิ์ของกิจกรรมนี้'}
+                  </AlertDescription>
+                </Alert>
+                {eligibility.openSignupForms && eligibility.openSignupForms.length > 0 && (
+                  <div className="space-y-2">
+                    {eligibility.openSignupForms.map((f) => (
+                      <Button key={f.id} asChild size="lg" className="h-11 w-full rounded-xl font-bold">
+                        <Link href={`/signup/${encodeURIComponent(f.slug)}`}>
+                          ไปสมัครเข้าร่วมงานก่อน · {f.title}
+                        </Link>
+                      </Button>
+                    ))}
+                  </div>
+                )}
+                <Button variant="outline" className="w-full rounded-xl font-bold" onClick={logout}>
+                  <LogOut className="h-4 w-4" />
+                  สลับบัญชี ({user.email})
                 </Button>
               </div>
             ) : needsProfileSetup ? (

@@ -26,14 +26,14 @@ export async function GET(req: NextRequest) {
     const sql = getSql();
     const [rows, summary, cohorts] = await Promise.all([
       sql`
-        select student_id, title, first_name, last_name, cohort, source,
+        select student_id, title, first_name, last_name, cohort, faculty, department, source,
                (firebase_uid is not null) as linked, linked_at, last_login_at
         from student_roster
         where (${cohort}::smallint is null or cohort = ${cohort})
           and (${status} = 'all'
                or (${status} = 'linked' and firebase_uid is not null)
                or (${status} = 'unlinked' and firebase_uid is null))
-          and (${like}::text is null or student_id like ${like} or first_name ilike ${like} or last_name ilike ${like})
+          and (${like}::text is null or student_id like ${like} or first_name ilike ${like} or last_name ilike ${like} or coalesce(department, '') ilike ${like})
         order by student_id
         limit 2000
       `,
@@ -66,19 +66,21 @@ export async function POST(req: NextRequest) {
 
     const body = (await req.json().catch(() => ({}))) as { rows?: unknown };
     const input = Array.isArray(body.rows) ? body.rows.slice(0, 2000) : [];
-    const rows: { id: string; title: string | null; first: string; last: string; cohort: number }[] = [];
+    const rows: { id: string; title: string | null; first: string; last: string; cohort: number; faculty: string | null; department: string | null }[] = [];
     const invalid: { studentId: string; reason: string }[] = [];
     const seen = new Set<string>();
     for (const r of input as Record<string, unknown>[]) {
       const id = String(r?.studentId ?? '').trim();
       const first = String(r?.firstName ?? '').trim().slice(0, 100);
       const last = String(r?.lastName ?? '').trim().slice(0, 100);
+      const faculty = String(r?.faculty ?? '').trim().slice(0, 120) || 'คณะวิทยาศาสตร์';
+      const department = String(r?.department ?? '').trim().slice(0, 120) || null;
       if (!STUDENT_ID_RE.test(id)) invalid.push({ studentId: id, reason: 'รหัสนักศึกษาต้องเป็นตัวเลข 8–12 หลัก' });
       else if (!first) invalid.push({ studentId: id, reason: 'ไม่มีชื่อ' });
       else if (seen.has(id)) invalid.push({ studentId: id, reason: 'รหัสซ้ำในรายการ' });
       else {
         seen.add(id);
-        rows.push({ id, title: normalizeTitle(r?.title), first, last, cohort: cohortOf(id) });
+        rows.push({ id, title: normalizeTitle(r?.title), first, last, cohort: cohortOf(id), faculty, department });
       }
     }
     if (rows.length === 0) {
@@ -86,13 +88,21 @@ export async function POST(req: NextRequest) {
     }
 
     const inserted = (await getSql().query(
-      `insert into student_roster (student_id, title, first_name, last_name, cohort, source)
-       select id, title, first_name, last_name, cohort, 'admin'
-       from unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::smallint[])
-         as t(id, title, first_name, last_name, cohort)
+      `insert into student_roster (student_id, title, first_name, last_name, cohort, faculty, department, source)
+       select id, title, first_name, last_name, cohort, faculty, department, 'admin'
+       from unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::smallint[], $6::text[], $7::text[])
+         as t(id, title, first_name, last_name, cohort, faculty, department)
        on conflict (student_id) do nothing
        returning student_id`,
-      [rows.map((r) => r.id), rows.map((r) => r.title), rows.map((r) => r.first), rows.map((r) => r.last), rows.map((r) => r.cohort)]
+      [
+        rows.map((r) => r.id),
+        rows.map((r) => r.title),
+        rows.map((r) => r.first),
+        rows.map((r) => r.last),
+        rows.map((r) => r.cohort),
+        rows.map((r) => r.faculty),
+        rows.map((r) => r.department),
+      ]
     )) as { student_id: string }[];
 
     const added = new Set(inserted.map((r) => r.student_id));

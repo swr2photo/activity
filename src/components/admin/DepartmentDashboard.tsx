@@ -18,10 +18,8 @@ import {
 import {
   collection,
   getCountFromServer,
-  query,
-  Timestamp,
-  where,
 } from 'firebase/firestore';
+import { adminFetchJson } from '@/lib/adminApiClient';
 
 import { AdminProfile, DEPARTMENT_LABELS, type AdminDepartment } from '../../types/admin';
 import {
@@ -82,24 +80,25 @@ const dashboardCache = new Map<string, { at: number; data: DashboardData }>();
  * ใช้ getCountFromServer() + ฟิลด์ currentParticipants บนกิจกรรม
  * แทนการดาวน์โหลด activityRecords และ universityUsers ทั้งฐานข้อมูล
  */
-/** ตัวเลขที่นับจากฝั่งเซิร์ฟเวอร์ (ไม่ดาวน์โหลดเอกสาร) */
-const getDashboardCounts = async () => {
-  const startOfToday = new Date();
-  startOfToday.setHours(0, 0, 0, 0);
-  const [usersCountSnap, todayCountSnap] = await Promise.all([
+/** ตัวเลขที่นับจากฝั่งเซิร์ฟเวอร์ (Neon DB สำหรับยอดลงทะเบียน + Firebase สำหรับจำนวนผู้ใช้) */
+const getDashboardCounts = async (department: AdminDepartment) => {
+  const [usersCountSnap, dashRes] = await Promise.all([
     getCountFromServer(collection(db, 'universityUsers')).catch(() => null),
-    getCountFromServer(
-      query(collection(db, 'activityRecords'), where('timestamp', '>=', Timestamp.fromDate(startOfToday)))
+    adminFetchJson<{ summary?: { todayRecords?: number } }>(
+      `/api/admin/dashboard?department=${encodeURIComponent(department)}`
     ).catch(() => null),
   ]);
   return {
     totalUsers: usersCountSnap?.data().count ?? 0,
-    todayRegistrations: todayCountSnap?.data().count ?? 0,
+    todayRegistrations: Number(dashRes?.summary?.todayRecords ?? 0),
   };
 };
 
 const getDepartmentDashboardData = async (department: AdminDepartment): Promise<DashboardData> => {
-  const [activities, counts] = await Promise.all([getActivitiesByDepartment(department), getDashboardCounts()]);
+  const [activities, counts] = await Promise.all([
+    getActivitiesByDepartment(department),
+    getDashboardCounts(department),
+  ]);
   return { ...counts, ...summarizeActivities(activities) };
 };
 
@@ -330,7 +329,7 @@ export const DepartmentDashboard: React.FC<DepartmentDashboardProps> = ({
     let countTimer: number | null = null;
     const tick = async () => {
       if (disposed || document.visibilityState !== 'visible') return;
-      const c = await getDashboardCounts();
+      const c = await getDashboardCounts(dept);
       if (!disposed) setData((prev) => (prev ? { ...prev, ...c } : prev));
     };
     // รวมการลงทะเบียนที่เข้ามาติด ๆ กันให้นับใหม่ครั้งเดียว

@@ -26,6 +26,8 @@ export type RosterRowLite = {
   title: string | null;
   first_name: string;
   last_name: string;
+  faculty?: string | null;
+  department?: string | null;
   linked: boolean;
 };
 
@@ -59,7 +61,7 @@ export default function RosterEditDialog({
 }) {
   const editing = mode?.kind === 'edit' ? mode.row : null;
   const [tab, setTab] = useState<'single' | 'paste'>('single');
-  const [form, setForm] = useState({ studentId: '', title: '', firstName: '', lastName: '' });
+  const [form, setForm] = useState({ studentId: '', title: '', firstName: '', lastName: '', department: 'วิทยาการคำนวณ' });
   const [paste, setPaste] = useState('');
   const [saving, setSaving] = useState(false);
 
@@ -69,8 +71,14 @@ export default function RosterEditDialog({
     setPaste('');
     setForm(
       editing
-        ? { studentId: editing.student_id, title: editing.title || '', firstName: editing.first_name, lastName: editing.last_name }
-        : { studentId: '', title: '', firstName: '', lastName: '' }
+        ? {
+            studentId: editing.student_id,
+            title: editing.title || '',
+            firstName: editing.first_name,
+            lastName: editing.last_name,
+            department: editing.department || 'วิทยาการคำนวณ',
+          }
+        : { studentId: '', title: '', firstName: '', lastName: '', department: 'วิทยาการคำนวณ' }
     );
   }, [mode]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -87,6 +95,7 @@ export default function RosterEditDialog({
         title: form.title || null,
         firstName: form.firstName.trim(),
         lastName: form.lastName.trim(),
+        department: form.department.trim() || null,
       };
       if (editing) {
         await call(`/api/admin/roster/${editing.student_id}`, { method: 'PATCH', body: JSON.stringify(payload) });
@@ -111,7 +120,12 @@ export default function RosterEditDialog({
     if (parsed.rows.length === 0) return enqueueSnackbar('ยังไม่มีรายชื่อที่ถูกต้อง', { variant: 'warning' });
     setSaving(true);
     try {
-      const res = await call('/api/admin/roster', { method: 'POST', body: JSON.stringify({ rows: parsed.rows }) });
+      const res = await call('/api/admin/roster', {
+        method: 'POST',
+        body: JSON.stringify({
+          rows: parsed.rows.map((r) => ({ ...r, department: form.department.trim() || 'วิทยาการคำนวณ' })),
+        }),
+      });
       audit('ROSTER_ADD', { count: res.added, skippedExisting: res.skippedExisting?.length ?? 0 });
       const skipped = res.skippedExisting?.length ?? 0;
       enqueueSnackbar(`เพิ่มแล้ว ${res.added} คน`, {
@@ -206,6 +220,15 @@ export default function RosterEditDialog({
             <div className="space-y-1.5 sm:col-span-2">
               <Label>นามสกุล</Label>
               <Input value={form.lastName} maxLength={100} onChange={(e) => setForm((f) => ({ ...f, lastName: e.target.value }))} />
+            </div>
+            <div className="space-y-1.5 sm:col-span-2">
+              <Label>สาขาวิชา</Label>
+              <Input
+                value={form.department}
+                maxLength={120}
+                placeholder="เช่น วิทยาการคำนวณ"
+                onChange={(e) => setForm((f) => ({ ...f, department: e.target.value }))}
+              />
             </div>
           </div>
         ) : (

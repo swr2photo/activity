@@ -4,8 +4,18 @@ import { createHmac, timingSafeEqual } from 'crypto';
 import { getSql } from '@/lib/db';
 import { getDynamicQrSecret } from '@/lib/dynamicQrToken';
 import { formatAnswerForDisplay } from '@/lib/surveyModel';
-import { normalizeCardDesign, type CardDesign, type CardHolder } from '@/lib/eventCardDesign';
+import {
+  formatCardName,
+  guessNicknameQuestionId,
+  normalizeCardDesign,
+  type CardContact,
+  type CardDesign,
+  type CardHolder,
+} from '@/lib/eventCardDesign';
+import { parseContactsFromAnswer } from '@/lib/contactLinks';
 import type { SignupApplication, SignupForm } from '@/lib/signup';
+import { buddyRoleLabel, pairLabels } from '@/lib/signupBuddy';
+import { resolveEventPairKind } from '@/lib/eventMatch';
 
 const sign = (appId: number) => createHmac('sha256', getDynamicQrSecret()).update(`event-card:${appId}`).digest('base64url').slice(0, 22);
 
@@ -21,10 +31,27 @@ export function verifyCardToken(token: string): number | null {
   return a.length === b.length && timingSafeEqual(a, b) ? appId : null;
 }
 
-export async function getCardDesign(eventKey: string | null): Promise<{ enabled: boolean; design: CardDesign } | null> {
-  if (!eventKey) return null;
-  const [row] = await getSql()`select design, enabled from event_card_designs where event_key = ${eventKey}`;
-  return row ? { enabled: Boolean(row.enabled), design: normalizeCardDesign(row.design) } : null;
+/** แถวดีไซน์เฉพาะฟอร์มเก็บในตารางเดียวกันด้วยคีย์ "form:<uuid>" (ไม่ชนกับ event_key ที่เป็น slug) */
+export const formCardKey = (formId: string) => `form:${formId}`;
+
+/**
+ * ดีไซน์บัตรของฟอร์ม: ใช้ของฟอร์มนี้ก่อน ถ้ายังไม่เคยตั้ง → ใช้ดีไซน์ร่วมเดิมของงาน (event_key)
+ * (เดิมเก็บต่องาน ทำให้ฟอร์มน้องกับฟอร์มพี่แก้ทับกัน)
+ */
+export async function getCardDesign(
+  form: { id: string; eventKey: string | null }
+): Promise<{ enabled: boolean; design: CardDesign; source: 'form' | 'event' } | null> {
+  const keys = [formCardKey(form.id), ...(form.eventKey ? [form.eventKey] : [])];
+  const rows = (await getSql()`
+    select event_key, design, enabled from event_card_designs where event_key = any(${keys})
+  `) as Array<{ event_key: string; design: unknown; enabled: boolean }>;
+  const row = rows.find((r) => r.event_key === keys[0]) ?? rows.find((r) => r.event_key === form.eventKey);
+  if (!row) return null;
+  return {
+    enabled: Boolean(row.enabled),
+    design: normalizeCardDesign(row.design),
+    source: row.event_key === keys[0] ? 'form' : 'event',
+  };
 }
 
 /** ข้อมูลบนบัตรของผู้สมัคร (null = ยังไม่มีบัตร เช่น ไม่เข้าร่วม/ยกเลิก/รออนุมัติ) */
@@ -37,13 +64,42 @@ export async function buildCardHolder(
   if (!app.attending || app.status === 'cancelled' || app.status === 'rejected') return null;
   if (design.requireApproved && app.status !== 'approved') return null;
 
+  const questions = form.form.questions;
   let nickname: string | null = null;
   if (design.nicknameQuestionId) {
-    const q = form.form.questions.find((x) => x.id === design.nicknameQuestionId);
+    // ดีไซน์ร่วมเดิมอาจชี้ไปคำถามของอีกฟอร์ม → หาคำถามชื่อเล่นของฟอร์มนี้แทน
+    const qid = questions.some((x) => x.id === design.nicknameQuestionId)
+      ? design.nicknameQuestionId
+      : guessNicknameQuestionId(questions);
+    const q = qid ? questions.find((x) => x.id === qid) : undefined;
     if (q) nickname = formatAnswerForDisplay(q, app.answers[q.id], app.otherAnswers[q.id]) || null;
   }
 
+  const contacts: CardContact[] = [];
+  for (const id of design.contactQuestionIds) {
+    const q = questions.find((x) => x.id === id);
+    if (!q) continue;
+    const raw = (formatAnswerForDisplay(q, app.answers[q.id], app.otherAnswers[q.id]) || '').trim();
+    if (!raw) continue;
+    for (const c of parseContactsFromAnswer(q.question, raw)) {
+      contacts.push({
+        label: c.label,
+        value: c.value,
+        platform: c.platform,
+        href: c.href,
+        copyValue: c.copyValue,
+      });
+      if (contacts.length >= 2) break;
+    }
+    if (contacts.length >= 2) break;
+  }
+
+  const effectivePairKind =
+    form.pairKind === 'raffle' ? 'raffle' : await resolveEventPairKind(form.eventKey);
+  const labels = pairLabels(effectivePairKind);
+
   let pairLabel: string | null = null;
+  let csIndex: number | null = null;
   if (design.showPair && form.eventKey && (form.role === 'junior' || form.role === 'senior')) {
     const sql = getSql();
     if (form.role === 'senior') {
@@ -51,21 +107,43 @@ export async function buildCardHolder(
         select count(*)::int as n, bool_or(published) as p from event_matches
         where event_key = ${form.eventKey} and senior_app_id = ${app.id}
       `;
-      if (r?.p && r.n) pairLabel = `พี่รหัสของน้อง ${r.n} คน`;
+      if (r?.p && r.n) pairLabel = `${labels.senior}ของน้อง ${r.n} คน`;
     } else {
       const [r] = await sql`select published from event_matches where event_key = ${form.eventKey} and junior_app_id = ${app.id}`;
-      if (r?.published) pairLabel = 'มีพี่รหัสแล้ว — ตามหาให้เจอ!';
+      if (r?.published) pairLabel = `มี${labels.senior}แล้ว — ตามหาให้เจอ!`;
+    }
+  }
+
+  // เลขลำดับ CS บนบัตรน้อง: นับจากลิสต์น้องของพี่คนเดียวกัน เรียงตามรหัสนักศึกษา
+  // (สูตรเดียวกับมุมมองพี่ใน getMyMatch → เลขตรงกันเสมอ) ต้องเผยแพร่ผลจับคู่แล้วเท่านั้น
+  if (form.role === 'junior' && form.eventKey) {
+    const sql = getSql();
+    const [r] = await sql`
+      select m.senior_app_id from event_matches m
+      where m.event_key = ${form.eventKey} and m.junior_app_id = ${app.id} and m.published
+    `;
+    if (r?.senior_app_id != null) {
+      const siblings = (await sql`
+        select j.id from event_matches m join signup_applications j on j.id = m.junior_app_id
+        where m.event_key = ${form.eventKey} and m.senior_app_id = ${r.senior_app_id}
+        order by j.student_id
+      `) as Array<{ id: number }>;
+      const pos = siblings.findIndex((s) => Number(s.id) === app.id);
+      if (pos >= 0) csIndex = pos + 1;
     }
   }
 
   const token = makeCardToken(app.id);
   return {
-    name: `${app.title ?? ''}${app.firstName ?? ''} ${app.lastName ?? ''}`.trim(),
+    name: formatCardName(design.nameStyle, app.title, app.firstName, app.lastName),
     nickname,
+    contacts,
     studentId: app.studentId,
     role: form.role,
+    roleLabel: buddyRoleLabel(form.role, effectivePairKind),
     pairLabel,
     verifyUrl: `${origin}/card/${token}`,
     serial: `${form.slug.slice(0, 6).toUpperCase()}-${String(app.id).padStart(5, '0')}`,
+    csIndex,
   };
 }

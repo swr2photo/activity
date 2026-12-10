@@ -22,7 +22,7 @@ const fail = (err: any) => {
 /** POST { dataUrl } — อัปโหลด/เปลี่ยนรูปหัวฟอร์ม (data:image/webp|jpeg|png;base64,...) */
 export async function POST(req: NextRequest, { params }: Ctx) {
   try {
-    await verifyAdminToken(req, { requiredPermission: 'manage_activities' });
+    await verifyAdminToken(req, { requiredPermission: 'manage_signup_forms' });
     const { id } = await params;
     if (!UUID.test(id)) return NextResponse.json({ error: 'ไม่พบฟอร์ม' }, { status: 404 });
     const b = (await req.json().catch(() => ({}))) as { dataUrl?: unknown };
@@ -56,7 +56,7 @@ export async function POST(req: NextRequest, { params }: Ctx) {
 /** DELETE — ลบรูปหัวฟอร์ม (กลับไปใช้กราฟิกตามโทนสี) */
 export async function DELETE(req: NextRequest, { params }: Ctx) {
   try {
-    await verifyAdminToken(req, { requiredPermission: 'manage_activities' });
+    await verifyAdminToken(req, { requiredPermission: 'manage_signup_forms' });
     const { id } = await params;
     if (!UUID.test(id)) return NextResponse.json({ error: 'ไม่พบฟอร์ม' }, { status: 404 });
     const sql = getSql();

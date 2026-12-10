@@ -41,6 +41,7 @@ export const toPayload = (f: SignupForm) => ({
   editUntil: f.editUntil,
   eventKey: f.eventKey,
   role: f.role,
+  pairKind: f.pairKind ?? 'code',
   rsvpEnabled: f.rsvpEnabled,
   rsvpQuestion: f.rsvpQuestion,
   autoApprove: f.autoApprove,
@@ -54,7 +55,10 @@ export const toPayload = (f: SignupForm) => ({
   eventMapUrl: f.eventMapUrl,
   eventDress: f.eventDress,
   eventBring: f.eventBring,
+  eventSchedule: f.eventSchedule ?? [],
   clueQuestionIds: f.clueQuestionIds,
+  clueWindow: f.clueWindow ?? { separate: false, isOpen: false, opensAt: null, closesAt: null, allowedPrefixes: [] },
+  linkedActivityCode: f.linkedActivityCode ?? null,
   form: f.form,
 });
 

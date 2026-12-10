@@ -4,10 +4,12 @@ import Link from 'next/link';
 import { BadgeCheck, CircleAlert, Clock3, ShieldX } from 'lucide-react';
 import { getSql, isDbConfigured } from '@/lib/db';
 import { buildCardHolder, getCardDesign, verifyCardToken } from '@/lib/eventCard';
-import { DEFAULT_CARD_DESIGN, ROLE_LABEL } from '@/lib/eventCardDesign';
+import { DEFAULT_CARD_DESIGN } from '@/lib/eventCardDesign';
 import { mapApplication, mapForm } from '@/lib/signup';
+import { buddyRoleLabel } from '@/lib/signupBuddy';
 import { formatThai } from '@/lib/datetime';
 import EventCard from '@/components/event/EventCard';
+import ContactLinksBar from '@/components/event/ContactLinksBar';
 import CheckinPanel from './CheckinPanel';
 
 export const dynamic = 'force-dynamic';
@@ -47,7 +49,7 @@ async function resolve(token: string): Promise<Verdict> {
 
   const form = mapForm(formRow);
   const app = mapApplication(appRow);
-  const cfg = await getCardDesign(form.eventKey);
+  const cfg = await getCardDesign(form);
   const design = cfg?.design ?? DEFAULT_CARD_DESIGN;
   const h = await headers();
   const origin = `${h.get('x-forwarded-proto') ?? 'https'}://${h.get('x-forwarded-host') ?? h.get('host')}`;
@@ -58,7 +60,7 @@ async function resolve(token: string): Promise<Verdict> {
     eventTitle: form.title,
     name: `${app.title ?? ''}${app.firstName} ${app.lastName}`.trim(),
     studentId: app.studentId,
-    role: ROLE_LABEL[form.role],
+    role: card?.roleLabel || buddyRoleLabel(form.role, form.pairKind),
     checkedInAt: app.checkedInAt,
     card,
     design,
@@ -118,6 +120,14 @@ export default async function CardVerifyPage({ params }: Props) {
                 )}
                 <dt className="text-muted-foreground">เช็กอิน</dt>
                 <dd>{v.checkedInAt ? formatThai(new Date(v.checkedInAt), { dateStyle: 'medium', timeStyle: 'short' }) : 'ยังไม่เช็กอิน'}</dd>
+                {v.card?.contacts && v.card.contacts.length > 0 && (
+                  <>
+                    <dt className="text-muted-foreground">ช่องทางติดต่อ</dt>
+                    <dd>
+                      <ContactLinksBar contacts={v.card.contacts} size="sm" />
+                    </dd>
+                  </>
+                )}
               </dl>
               {v.kind === 'ok' && <CheckinPanel token={v.token} initialCheckedInAt={v.checkedInAt} />}
             </div>

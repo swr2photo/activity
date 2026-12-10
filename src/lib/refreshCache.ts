@@ -74,6 +74,10 @@ export const RefreshCacheKey = {
   auth: "auth-shell",
   homeActivities: "home-activities",
   homeActivitiesSyncedAt: "home-activities-synced-at",
+  /** รายการฟอร์มบนหน้า /signup (แสดงทันทีตอนกลับมาที่หน้า แล้วค่อยอัปเดตเบื้องหลัง) */
+  signupForms: "signup-forms",
+  /** สถานะของผู้ใช้ในแต่ละฟอร์ม — ต่อท้ายด้วย uid เสมอ */
+  signupMyStatus: "signup-my-status",
 } as const;
 
 /** TTL แนะนำ */

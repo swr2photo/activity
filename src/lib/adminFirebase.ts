@@ -9,16 +9,13 @@ import {
   doc,
   updateDoc,
   deleteDoc,
-  increment,
   addDoc,
   serverTimestamp,
   setDoc,
   getDoc,
-  runTransaction,
   onSnapshot,
   limit as qLimit,
   deleteField,
-  Timestamp,
   documentId,
   startAfter,
   getCountFromServer,
@@ -28,9 +25,12 @@ import {
 
 // ✅ ใช้ Absolute Import เพื่อป้องกัน Path Error
 import { adminDb as db, adminAuth as auth } from '@/lib/firebaseAdminClient';
+import { adminFetchJson } from '@/lib/adminApiClient';
+import { saveLastLoginAccount } from '@/lib/lastLoginAccount';
 import {
   onAuthStateChanged,
   GoogleAuthProvider,
+  OAuthProvider,
   signInWithPopup,
   signOut as fbSignOut,
   type User,
@@ -43,14 +43,23 @@ import type {
   AdminPermission,
 } from '@/types/admin';
 import { ROLE_PERMISSIONS, normalizeDepartment, deptEquals } from '@/types/admin';
+import {
+  normalizeHeroCoverSettings,
+  type HeroCoverSettings,
+} from '@/lib/heroCover';
+import {
+  normalizeLoginProviders,
+  type LoginProvidersSettings,
+} from '@/lib/loginProviders';
+import {
+  normalizePsuNetworkAccess,
+  type PsuNetworkAccessSettings,
+} from '@/lib/psuNetworkAccess';
 import dayjs from 'dayjs';
 
 /* =========================
  * Constants & Utils
  * ========================= */
-const PRIMARY_ACTIVITY_COLLECTION = 'activityQRCodes';
-const LEGACY_ACTIVITY_COLLECTION  = 'activities';
-
 const toDateSafe = (v: any): Date | undefined => {
   if (!v) return undefined;
   if (v?.toDate) return v.toDate();
@@ -62,7 +71,7 @@ const toDateSafe = (v: any): Date | undefined => {
   return undefined;
 };
 
-// ตัด key undefined ออกก่อนส่งเข้า Firestore (ป้องกัน Error)
+// ตัด key undefined ออกก่อนส่งเข้า API/Firestore (ป้องกัน Error)
 const stripUndefined = (obj: Record<string, any>) => {
   const out: Record<string, any> = {};
   Object.keys(obj).forEach((k) => {
@@ -77,22 +86,6 @@ const clampPercent = (v?: number) =>
 
 // สิทธิ์: เฉพาะ super_admin เท่านั้น
 export const requireSuperAdmin = (admin?: { role?: AdminRole }) => admin?.role === 'super_admin';
-
-// Helper: พยายามอัปเดตข้อมูลไปยัง Collection เก่า (Legacy) เพื่อความเข้ากันได้
-async function mirrorLegacyActivityByCode(
-  activityCode: string,
-  patch: Record<string, any>
-) {
-  try {
-    const q1 = query(collection(db, LEGACY_ACTIVITY_COLLECTION), where('activityCode', '==', activityCode));
-    const snap = await getDocs(q1);
-    if (!snap.empty) {
-      await updateDoc(doc(db, LEGACY_ACTIVITY_COLLECTION, snap.docs[0].id), stripUndefined(patch));
-    }
-  } catch {
-    /* best-effort mirroring only */
-  }
-}
 
 /* =========================
  * Admins (adminUsers)
@@ -332,50 +325,72 @@ const cachedActivities = (key: string, loader: () => Promise<Activity[]>): Promi
   return promise.then((list) => list.slice());
 };
 
-export const getAllActivities = (): Promise<Activity[]> => cachedActivities("all", loadAllActivities);
+// ── event bus ภายในฝั่ง client เพื่อให้ subscribeActivities อัปเดตทันทีเมื่อสร้าง/แก้/ลบ ──
+const activitySubscribers = new Set<() => void>();
+export const notifyActivitiesChanged = () => {
+  invalidateActivitiesCache();
+  activitySubscribers.forEach((fn) => {
+    try {
+      fn();
+    } catch {
+      /* ignore */
+    }
+  });
+};
 
-const loadAllActivities = async (): Promise<Activity[]> => {
-  let snap = await getDocs(collection(db, PRIMARY_ACTIVITY_COLLECTION));
-  if (snap.empty) {
-    snap = await getDocs(collection(db, LEGACY_ACTIVITY_COLLECTION));
-  }
-  return snap.docs.map((d) => {
-    const data = d.data() as any;
-    return {
-      id: d.id,
-      activityName: data.activityName ?? '',
-      activityCode: data.activityCode ?? '',
-      userCode: data.userCode,
-      description: data.description,
-      bannerUrl: data.bannerUrl,
-      bannerAspect: data.bannerAspect || 'cover',
-      bannerColor: data.bannerColor,
-      bannerTintColor: data.bannerTintColor,
-      bannerTintOpacity: data.bannerTintOpacity,
-      location: data.location,
-      startDateTime: toDateSafe(data.startDateTime),
-      endDateTime: toDateSafe(data.endDateTime),
-      checkInRadius: data.checkInRadius ?? 50,
-      maxParticipants: data.maxParticipants ?? 0,
-      currentParticipants: data.currentParticipants ?? 0,
-      isActive: data.isActive ?? true,
-      qrUrl: data.qrUrl || data.qrCode || '',
-      department: data.department,
-      createdAt: toDateSafe(data.createdAt),
-      closeReason: data.closeReason,
-      stateVersion: data.stateVersion,
-      forceRefresh: data.forceRefresh === true,
-      singleUserMode: data.singleUserMode === true,
-      requiresUniversityLogin: data.requiresUniversityLogin === true,
-      sessions: data.sessions?.map((s: any) => ({
+const mapApiActivity = (data: Record<string, any>): Activity => ({
+  ...data,
+  id: String(data.id),
+  activityName: data.activityName ?? '',
+  activityCode: data.activityCode ?? '',
+  userCode: data.userCode,
+  description: data.description,
+  bannerUrl: data.bannerUrl,
+  bannerAspect: data.bannerAspect || 'cover',
+  bannerColor: data.bannerColor,
+  bannerTintColor: data.bannerTintColor,
+  bannerTintOpacity: data.bannerTintOpacity,
+  location: data.location,
+  startDateTime: toDateSafe(data.startDateTime),
+  endDateTime: toDateSafe(data.endDateTime),
+  checkInRadius: data.checkInRadius ?? 50,
+  maxParticipants: data.maxParticipants ?? 0,
+  currentParticipants: data.currentParticipants ?? 0,
+  isActive: data.isActive ?? true,
+  qrUrl: data.qrUrl || data.qrCode || '',
+  department: data.department,
+  createdAt: toDateSafe(data.createdAt),
+  closeReason: data.closeReason,
+  stateVersion: data.stateVersion,
+  forceRefresh: data.forceRefresh === true,
+  singleUserMode: data.singleUserMode === true,
+  requiresUniversityLogin: data.requiresUniversityLogin === true,
+  dynamicQREnabled: data.dynamicQREnabled === true,
+  dynamicToken: data.dynamicToken,
+  previousDynamicToken: data.previousDynamicToken,
+  onsiteRegistrationPoint: data.onsiteRegistrationPoint || '',
+  dynamicQrBgUrl: data.dynamicQrBgUrl ?? data.dynamicQRBgUrl,
+  customCode: data.customCode,
+  clicksCount: data.clicksCount ?? 0,
+  linkEnabled: data.linkEnabled !== false,
+  linkStartAt: toDateSafe(data.linkStartAt),
+  linkEndAt: toDateSafe(data.linkEndAt),
+  sessions: Array.isArray(data.sessions)
+    ? data.sessions.map((s: any) => ({
         ...s,
         startDateTime: toDateSafe(s.startDateTime),
         endDateTime: toDateSafe(s.endDateTime),
-      })),
-      surveyConfig: data.surveyConfig,
-      files: data.files,
-    } as Activity;
-  });
+      }))
+    : [],
+  surveyConfig: data.surveyConfig,
+  files: Array.isArray(data.files) ? data.files : Array.isArray(data.attachedFiles) ? data.attachedFiles : [],
+});
+
+export const getAllActivities = (): Promise<Activity[]> => cachedActivities("all", loadAllActivities);
+
+const loadAllActivities = async (): Promise<Activity[]> => {
+  const res = await adminFetchJson<{ activities: Record<string, any>[] }>('/api/admin/activities');
+  return (res.activities || []).map(mapApiActivity);
 };
 
 export const getActivitiesByDepartment = (department: AdminDepartment): Promise<Activity[]> =>
@@ -384,277 +399,76 @@ export const getActivitiesByDepartment = (department: AdminDepartment): Promise<
     : cachedActivities(`dept:${department}`, () => loadActivitiesByDepartment(department));
 
 const loadActivitiesByDepartment = async (department: AdminDepartment): Promise<Activity[]> => {
-
-  // primary first
-  let qy = query(
-    collection(db, PRIMARY_ACTIVITY_COLLECTION),
-    where('department', '==', department)
+  const res = await adminFetchJson<{ activities: Record<string, any>[] }>(
+    `/api/admin/activities?department=${encodeURIComponent(department)}`
   );
-  let snap = await getDocs(qy);
-
-  if (snap.empty) {
-    // legacy fallback
-    qy = query(
-      collection(db, LEGACY_ACTIVITY_COLLECTION),
-      where('department', '==', department)
-    );
-    snap = await getDocs(qy);
-  }
-
-  return snap.docs.map((d) => {
-    const data = d.data() as any;
-    return {
-      id: d.id,
-      activityName: data.activityName ?? '',
-      activityCode: data.activityCode ?? '',
-      userCode: data.userCode,
-      description: data.description,
-      bannerUrl: data.bannerUrl,
-      bannerAspect: data.bannerAspect || 'cover',
-      bannerColor: data.bannerColor,
-      bannerTintColor: data.bannerTintColor,
-      bannerTintOpacity: data.bannerTintOpacity,
-      location: data.location,
-      startDateTime: toDateSafe(data.startDateTime),
-      endDateTime: toDateSafe(data.endDateTime),
-      checkInRadius: data.checkInRadius ?? 50,
-      maxParticipants: data.maxParticipants ?? 0,
-      currentParticipants: data.currentParticipants ?? 0,
-      isActive: data.isActive ?? true,
-      qrUrl: data.qrUrl || data.qrCode || '',
-      department: data.department,
-      createdAt: toDateSafe(data.createdAt),
-      closeReason: data.closeReason,
-      stateVersion: data.stateVersion,
-      forceRefresh: data.forceRefresh === true,
-      singleUserMode: data.singleUserMode === true,
-      requiresUniversityLogin: data.requiresUniversityLogin === true,
-      dynamicQREnabled: data.dynamicQREnabled === true,
-      dynamicToken: data.dynamicToken,
-      previousDynamicToken: data.previousDynamicToken,
-      onsiteRegistrationPoint: data.onsiteRegistrationPoint || '',
-      dynamicQrBgUrl: data.dynamicQrBgUrl,
-      sessions: data.sessions?.map((s: any) => ({
-        ...s,
-        startDateTime: toDateSafe(s.startDateTime),
-        endDateTime: toDateSafe(s.endDateTime),
-      })),
-      surveyConfig: data.surveyConfig,
-      files: data.files,
-    } as Activity;
-  });
+  return (res.activities || []).map(mapApiActivity);
 };
 
 export const subscribeActivities = (
   department: AdminDepartment,
   cb: (activities: Activity[]) => void
 ): () => void => {
-  const mapDoc = (d: any) => {
-    const data = d.data() as any;
-    return {
-      id: d.id,
-      activityName: data.activityName ?? '',
-      activityCode: data.activityCode ?? '',
-      userCode: data.userCode,
-      description: data.description,
-      bannerUrl: data.bannerUrl,
-      bannerAspect: data.bannerAspect || 'cover',
-      bannerColor: data.bannerColor,
-      bannerTintColor: data.bannerTintColor,
-      bannerTintOpacity: data.bannerTintOpacity,
-      location: data.location,
-      startDateTime: toDateSafe(data.startDateTime),
-      endDateTime: toDateSafe(data.endDateTime),
-      checkInRadius: data.checkInRadius ?? 50,
-      maxParticipants: data.maxParticipants ?? 0,
-      currentParticipants: data.currentParticipants ?? 0,
-      isActive: data.isActive ?? true,
-      qrUrl: data.qrUrl || data.qrCode || '',
-      department: data.department,
-      createdAt: toDateSafe(data.createdAt),
-      closeReason: data.closeReason,
-      stateVersion: data.stateVersion,
-      forceRefresh: data.forceRefresh === true,
-      singleUserMode: data.singleUserMode === true,
-      requiresUniversityLogin: data.requiresUniversityLogin === true,
-      dynamicQREnabled: data.dynamicQREnabled === true,
-      dynamicToken: data.dynamicToken,
-      previousDynamicToken: data.previousDynamicToken,
-      onsiteRegistrationPoint: data.onsiteRegistrationPoint || '',
-      dynamicQrBgUrl: data.dynamicQrBgUrl,
-      customCode: data.customCode,
-      clicksCount: data.clicksCount ?? 0,
-      linkEnabled: data.linkEnabled !== false,
-      linkStartAt: toDateSafe(data.linkStartAt),
-      linkEndAt: toDateSafe(data.linkEndAt),
-      sessions: data.sessions?.map((s: any) => ({
-        ...s,
-        startDateTime: toDateSafe(s.startDateTime),
-        endDateTime: toDateSafe(s.endDateTime),
-      })),
-      surveyConfig: data.surveyConfig,
-      files: data.files,
-    } as Activity;
+  let cancelled = false;
+  const load = async () => {
+    try {
+      const list =
+        department === 'all'
+          ? await loadAllActivities()
+          : await loadActivitiesByDepartment(department);
+      if (!cancelled) cb(list);
+    } catch (err) {
+      console.warn('[subscribeActivities] load failed:', err);
+    }
   };
 
-  let legacyUnsubscribe: (() => void) | null = null;
-  const colRef = collection(db, PRIMARY_ACTIVITY_COLLECTION);
-  const qy = department === 'all'
-    ? colRef
-    : query(colRef, where('department', '==', department));
+  void load();
+  const listener = () => {
+    void load();
+  };
+  activitySubscribers.add(listener);
 
-  const primaryUnsubscribe = onSnapshot(qy, (snap) => {
-    // มีการเปลี่ยนแปลงจากที่ใดก็ตาม (รวมถึงเขียนตรงจากแผงจัดการ) → ล้าง cache ให้แผงอื่นได้ข้อมูลใหม่
-    if (!snap.metadata.fromCache) invalidateActivitiesCache();
-    if (snap.empty) {
-      if (!legacyUnsubscribe) {
-        const legacyCol = collection(db, LEGACY_ACTIVITY_COLLECTION);
-        const legacyQy = department === 'all'
-          ? legacyCol
-          : query(legacyCol, where('department', '==', department));
-        
-        legacyUnsubscribe = onSnapshot(legacyQy, (legacySnap) => {
-          cb(legacySnap.docs.map(mapDoc));
-        });
-      }
-    } else {
-      if (legacyUnsubscribe) {
-        legacyUnsubscribe();
-        legacyUnsubscribe = null;
-      }
-      cb(snap.docs.map(mapDoc));
-    }
-  });
+  const timer =
+    typeof window !== 'undefined'
+      ? window.setInterval(() => {
+          if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+          void load();
+        }, 20_000)
+      : null;
 
   return () => {
-    primaryUnsubscribe();
-    if (legacyUnsubscribe) {
-      legacyUnsubscribe();
+    cancelled = true;
+    activitySubscribers.delete(listener);
+    if (timer !== null && typeof window !== 'undefined') {
+      window.clearInterval(timer);
     }
   };
 };
-
-/** เมื่อเปิดใหม่แต่เวลาสิ้นสุดอยู่ในอดีต — ขยายหน้าต่างลงทะเบียนให้ใช้งานได้ทันที */
-const REOPEN_EXTEND_MS = 24 * 60 * 60 * 1000;
-
-function buildReopenSchedulePatch(cur: any, now = new Date()): Record<string, any> {
-  const patch: Record<string, any> = {};
-  const newEnd = new Date(now.getTime() + REOPEN_EXTEND_MS);
-
-  const end = toDateSafe(cur.endDateTime);
-  const start = toDateSafe(cur.startDateTime);
-  const mainEnded = !end || end.getTime() < now.getTime();
-
-  if (mainEnded) {
-    patch.endDateTime = Timestamp.fromDate(newEnd);
-    if (!start || start.getTime() > newEnd.getTime()) {
-      patch.startDateTime = Timestamp.fromDate(now);
-    }
-  }
-
-  if (Array.isArray(cur.sessions) && cur.sessions.length > 0) {
-    const hasOpenOrUpcoming = cur.sessions.some((s: any) => {
-      const sEnd = toDateSafe(s.endDateTime);
-      return sEnd && sEnd.getTime() >= now.getTime();
-    });
-
-    if (!hasOpenOrUpcoming) {
-      let lastIdx = 0;
-      let lastEndMs = -Infinity;
-      cur.sessions.forEach((s: any, i: number) => {
-        const sEnd = toDateSafe(s.endDateTime)?.getTime() ?? -Infinity;
-        if (sEnd >= lastEndMs) {
-          lastEndMs = sEnd;
-          lastIdx = i;
-        }
-      });
-
-      patch.sessions = cur.sessions.map((s: any, i: number) => {
-        if (i !== lastIdx) return s;
-        const sStart = toDateSafe(s.startDateTime);
-        return {
-          ...s,
-          startDateTime: !sStart || sStart.getTime() > newEnd.getTime() ? Timestamp.fromDate(now) : s.startDateTime,
-          endDateTime: Timestamp.fromDate(newEnd),
-        };
-      });
-
-      if (!patch.endDateTime) {
-        patch.endDateTime = Timestamp.fromDate(newEnd);
-      }
-    }
-  }
-
-  return patch;
-}
 
 export type ToggleActivityLiveResult = {
   extendedSchedule: boolean;
 };
 
-/** ใหม่: Toggle แบบ Transaction + version bump + เหตุผลปิด + ผู้แก้ไข
- * การเผยแพร่ปกติจะไม่ขยายเวลาที่ผ่านมาแล้ว — ต้องส่ง extendIfEnded: true เท่านั้น (ใช้ผ่าน reopenEndedActivity)
- */
+/** Toggle เปิด/ปิดกิจกรรมบน Neon DB */
 export const toggleActivityLive = async (
   activityId: string,
   nextIsActive: boolean,
-  admin: { uid?: string; email?: string } = {},
+  _admin: { uid?: string; email?: string } = {},
   opts: { extendIfEnded?: boolean } = {}
 ): Promise<ToggleActivityLiveResult> => {
-  const ref = doc(db, PRIMARY_ACTIVITY_COLLECTION, activityId);
-  const extendIfEnded = opts.extendIfEnded === true;
-  let extendedSchedule = false;
-
-  await runTransaction(db, async (tx) => {
-    const snap = await tx.get(ref);
-    if (!snap.exists()) throw new Error('NOT_FOUND');
-
-    const cur = snap.data() as any;
-    const activityCode = cur?.activityCode as string | undefined;
-
-    const update: Record<string, any> = {
-      isActive: nextIsActive,
-      closeReason: nextIsActive ? (cur.closeReason || '') : (cur.closeReason || 'ปิดรับลงทะเบียนแล้ว'),
-      lastToggledAt: serverTimestamp(),
-      lastToggledBy: admin?.uid || admin?.email || 'unknown_admin',
-      stateVersion: Number(cur?.stateVersion || 0) + 1,
-      updatedAt: serverTimestamp(),
-    };
-
-    if (nextIsActive && extendIfEnded) {
-      const schedulePatch = buildReopenSchedulePatch(cur);
-      if (Object.keys(schedulePatch).length > 0) {
-        Object.assign(update, schedulePatch);
-        extendedSchedule = true;
-      }
+  const res = await adminFetchJson<{ extendedSchedule?: boolean }>(
+    `/api/admin/activities/${encodeURIComponent(activityId)}`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify({
+        isActive: nextIsActive,
+        closeReason: nextIsActive ? '' : 'ปิดรับลงทะเบียนแล้ว',
+        _extendIfEnded: opts.extendIfEnded === true,
+      }),
     }
-
-    tx.update(ref, update);
-
-    // mirror legacy (best-effort)
-    if (activityCode) {
-      try {
-        await mirrorLegacyActivityByCode(activityCode, {
-          isActive: nextIsActive,
-          closeReason: nextIsActive ? (cur.closeReason || '') : (cur.closeReason || 'ปิดรับลงทะเบียนแล้ว'),
-          lastToggledAt: serverTimestamp(),
-          lastToggledBy: admin?.uid || admin?.email || 'unknown_admin',
-          updatedAt: serverTimestamp(),
-          ...(extendedSchedule
-            ? {
-                startDateTime: update.startDateTime,
-                endDateTime: update.endDateTime,
-                sessions: update.sessions,
-              }
-            : {}),
-        });
-      } catch {
-        /* ignore */
-      }
-    }
-  });
-
-  return { extendedSchedule };
+  );
+  notifyActivitiesChanged();
+  return { extendedSchedule: Boolean(res.extendedSchedule) };
 };
 
 /** เปิดกิจกรรมที่สิ้นสุดแล้วอีกครั้ง (บังคับ isActive + ขยายเวลา 24 ชม.) */
@@ -710,98 +524,24 @@ export type UpdateActivityInput = Partial<CreateActivityInput> & {
 };
 
 export const createActivity = async (payload: CreateActivityInput) => {
-  invalidateActivitiesCache();
-  const data = stripUndefined({
-    ...payload,
-    currentParticipants: 0,
-    isActive: payload.isActive ?? true,
-    bannerAspect: payload.bannerAspect || 'cover',
-    stateVersion: 1,
-    closeReason: '',
-    dynamicQREnabled: payload.dynamicQREnabled ?? false,
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
+  await adminFetchJson('/api/admin/activities', {
+    method: 'POST',
+    body: JSON.stringify(stripUndefined(payload as Record<string, any>)),
   });
-  
-  // 1. เขียนลงตารางหลัก (activityQRCodes)
-  await addDoc(collection(db, PRIMARY_ACTIVITY_COLLECTION), data);
-
-  // 2. เขียนลงตาราง Legacy (activities) เพื่อความเข้ากันได้แบบย้อนหลัง (ถ้ามีข้อมูล)
-  try {
-    const legacyData = {
-      activityName: data.activityName,
-      activityCode: data.activityCode,
-      description: data.description || '',
-      location: data.location || '',
-      startDateTime: data.startDateTime,
-      endDateTime: data.endDateTime,
-      checkInRadius: data.checkInRadius || 100,
-      maxParticipants: data.maxParticipants || 0,
-      isActive: data.isActive,
-      qrUrl: data.qrUrl || '',
-      department: data.department || '',
-      userCode: data.userCode || '',
-      bannerUrl: data.bannerUrl || '',
-      bannerColor: data.bannerColor || '',
-      bannerTintColor: data.bannerTintColor || '',
-      bannerTintOpacity: data.bannerTintOpacity || 0,
-      registrationCodeEnabled: data.registrationCodeEnabled || false,
-      registrationCodePrefix: data.registrationCodePrefix || '',
-      registrationCodeDigits: data.registrationCodeDigits || 2,
-      registrationCodeStart: data.registrationCodeStart || 1,
-      registrationCodeTotal: data.registrationCodeTotal || 0,
-      createdAt: data.createdAt,
-      updatedAt: data.updatedAt,
-    };
-    await addDoc(collection(db, LEGACY_ACTIVITY_COLLECTION), stripUndefined(legacyData));
-  } catch (err) {
-    console.error('Failed to create legacy activity mirror:', err);
-  }
+  notifyActivitiesChanged();
 };
 
 export const updateActivity = async (activityId: string, patch: UpdateActivityInput) => {
-  invalidateActivitiesCache();
-  const cleaned = stripUndefined({
-    ...patch,
-    updatedAt: serverTimestamp(),
-    stateVersion: increment(1),
+  await adminFetchJson(`/api/admin/activities/${encodeURIComponent(activityId)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(stripUndefined(patch as Record<string, any>)),
   });
-
-  await updateDoc(doc(db, PRIMARY_ACTIVITY_COLLECTION, activityId), cleaned);
-
-  // mirror legacy ตาม activityCode
-  try {
-    const cur = await getDoc(doc(db, PRIMARY_ACTIVITY_COLLECTION, activityId));
-    const code = cur.data()?.activityCode as string | undefined;
-    if (code) {
-      await mirrorLegacyActivityByCode(code, stripUndefined({
-        ...patch,
-        updatedAt: serverTimestamp(),
-      }));
-    }
-  } catch {
-    /* ignore */
-  }
+  notifyActivitiesChanged();
 };
 
 /* =========================
  * Activity version history
  * ========================= */
-const ACTIVITY_VERSION_LIMIT = 20;
-
-/** ฟิลด์ที่ไม่ควรย้อนกลับ (นับผู้สมัคร / รหัสที่แจกไปแล้ว / token) */
-const ACTIVITY_VERSION_PRESERVE_KEYS = new Set([
-  'activityCode',
-  'department',
-  'currentParticipants',
-  'registrationCodeAssigned',
-  'registrationCodeNext',
-  'dynamicToken',
-  'previousDynamicToken',
-  'clicksCount',
-  'createdAt',
-]);
-
 export type ActivityVersionMeta = {
   id: string;
   savedAt?: Date;
@@ -826,73 +566,66 @@ function cloneForVersionSnapshot(data: Record<string, any>): Record<string, any>
   return out;
 }
 
-async function pruneActivityVersions(qrDocId: string) {
-  try {
-    const col = collection(db, PRIMARY_ACTIVITY_COLLECTION, qrDocId, 'versions');
-    const snap = await getDocs(query(col, orderBy('savedAt', 'desc')));
-    if (snap.size <= ACTIVITY_VERSION_LIMIT) return;
-    const extras = snap.docs.slice(ACTIVITY_VERSION_LIMIT);
-    await Promise.all(extras.map((d) => deleteDoc(d.ref)));
-  } catch {
-    /* best-effort */
-  }
-}
-
-/** เก็บ snapshot เอกสารปัจจุบันก่อนแก้ไข */
+/** เก็บ snapshot เอกสารปัจจุบันก่อนแก้ไข (Neon DB) */
 export const archiveActivityVersion = async (
   qrDocId: string,
   currentData: Record<string, any>,
   meta: { savedBy: string; mode?: string; label?: string }
 ) => {
   if (!qrDocId || !currentData) return null;
-  const snapshot = cloneForVersionSnapshot(currentData);
-  const ref = await addDoc(collection(db, PRIMARY_ACTIVITY_COLLECTION, qrDocId, 'versions'), {
-    snapshot,
-    savedAt: serverTimestamp(),
-    savedBy: meta.savedBy || 'unknown',
-    mode: meta.mode || 'edit',
-    label: meta.label || '',
-    stateVersion: currentData.stateVersion ?? null,
-    activityCode: currentData.activityCode || '',
-    activityName: currentData.activityName || '',
-  });
-  void pruneActivityVersions(qrDocId);
-  return ref.id;
+  const res = await adminFetchJson<{ id: string }>(
+    `/api/admin/activities/${encodeURIComponent(qrDocId)}/versions`,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        action: 'archive',
+        snapshot: cloneForVersionSnapshot(currentData),
+        savedBy: meta.savedBy || 'unknown',
+        mode: meta.mode || 'edit',
+        label: meta.label || '',
+      }),
+    }
+  );
+  return res.id;
 };
 
-/** รายการเวอร์ชันล่าสุด */
+/** รายการเวอร์ชันล่าสุด (Neon DB) */
 export const listActivityVersions = async (qrDocId: string): Promise<ActivityVersionMeta[]> => {
-  const col = collection(db, PRIMARY_ACTIVITY_COLLECTION, qrDocId, 'versions');
-  const snap = await getDocs(query(col, orderBy('savedAt', 'desc'), qLimit(ACTIVITY_VERSION_LIMIT)));
-  return snap.docs.map((d) => {
-    const data = d.data() as any;
-    return {
-      id: d.id,
-      savedAt: toDateSafe(data.savedAt),
-      savedBy: data.savedBy || '',
-      mode: data.mode || 'edit',
-      label: data.label || data.activityName || '',
-      stateVersion: data.stateVersion,
-    };
-  });
+  const res = await adminFetchJson<{ versions: Record<string, any>[] }>(
+    `/api/admin/activities/${encodeURIComponent(qrDocId)}/versions`
+  );
+  return (res.versions || []).map((v) => ({
+    id: String(v.id),
+    savedAt: toDateSafe(v.savedAt),
+    savedBy: String(v.savedBy || ''),
+    mode: String(v.mode || 'edit'),
+    label: String(v.label || ''),
+    stateVersion: v.stateVersion,
+  }));
 };
 
 export const getActivityVersion = async (
   qrDocId: string,
   versionId: string
 ): Promise<ActivityVersionDoc | null> => {
-  const snap = await getDoc(doc(db, PRIMARY_ACTIVITY_COLLECTION, qrDocId, 'versions', versionId));
-  if (!snap.exists()) return null;
-  const data = snap.data() as any;
-  return {
-    id: snap.id,
-    savedAt: toDateSafe(data.savedAt),
-    savedBy: data.savedBy || '',
-    mode: data.mode || 'edit',
-    label: data.label || '',
-    stateVersion: data.stateVersion,
-    snapshot: data.snapshot || {},
-  };
+  try {
+    const res = await adminFetchJson<{ version: Record<string, any> }>(
+      `/api/admin/activities/${encodeURIComponent(qrDocId)}/versions?versionId=${encodeURIComponent(versionId)}`
+    );
+    const v = res.version;
+    if (!v) return null;
+    return {
+      id: String(v.id),
+      savedAt: toDateSafe(v.savedAt),
+      savedBy: String(v.savedBy || ''),
+      mode: String(v.mode || 'edit'),
+      label: String(v.label || ''),
+      stateVersion: v.stateVersion,
+      snapshot: v.snapshot || {},
+    };
+  } catch {
+    return null;
+  }
 };
 
 export type ActivityVersionDiffRow = {
@@ -1026,13 +759,20 @@ export const compareActivityVersionWithCurrent = async (
   current: Record<string, any>;
   diffs: ActivityVersionDiffRow[];
 }> => {
-  const version = await getActivityVersion(qrDocId, versionId);
-  if (!version) throw new Error('VERSION_NOT_FOUND');
-
-  const curSnap = await getDoc(doc(db, PRIMARY_ACTIVITY_COLLECTION, qrDocId));
-  if (!curSnap.exists()) throw new Error('NOT_FOUND');
-  const current = curSnap.data() as Record<string, any>;
-
+  const res = await adminFetchJson<{ version: Record<string, any>; current: Record<string, any> }>(
+    `/api/admin/activities/${encodeURIComponent(qrDocId)}/versions?versionId=${encodeURIComponent(versionId)}`
+  );
+  if (!res.version) throw new Error('VERSION_NOT_FOUND');
+  const version: ActivityVersionDoc = {
+    id: String(res.version.id),
+    savedAt: toDateSafe(res.version.savedAt),
+    savedBy: String(res.version.savedBy || ''),
+    mode: String(res.version.mode || 'edit'),
+    label: String(res.version.label || ''),
+    stateVersion: res.version.stateVersion,
+    snapshot: res.version.snapshot || {},
+  };
+  const current = res.current || {};
   return {
     version,
     current,
@@ -1040,128 +780,73 @@ export const compareActivityVersionWithCurrent = async (
   };
 };
 
-/** ย้อนกลับไปเวอร์ชันที่เลือก (เก็บสถานะปัจจุบันเป็นเวอร์ชันใหม่ก่อน) */
+/** ย้อนกลับไปเวอร์ชันที่เลือก (Neon DB) */
 export const restoreActivityVersion = async (
   qrDocId: string,
   versionId: string,
-  admin: { uid?: string; email?: string } = {}
+  _admin: { uid?: string; email?: string } = {}
 ) => {
-  invalidateActivitiesCache();
-  const version = await getActivityVersion(qrDocId, versionId);
-  if (!version?.snapshot) throw new Error('VERSION_NOT_FOUND');
-
-  const curRef = doc(db, PRIMARY_ACTIVITY_COLLECTION, qrDocId);
-  const curSnap = await getDoc(curRef);
-  if (!curSnap.exists()) throw new Error('NOT_FOUND');
-  const cur = curSnap.data() as any;
-
-  const savedBy = admin.uid || admin.email || 'unknown_admin';
-  await archiveActivityVersion(qrDocId, cur, {
-    savedBy,
-    mode: 'before_restore',
-    label: `ก่อนย้อนกลับ → ${version.label || versionId.slice(0, 8)}`,
-  });
-
-  const next: Record<string, any> = { ...version.snapshot };
-  for (const key of ACTIVITY_VERSION_PRESERVE_KEYS) {
-    if (cur[key] !== undefined) next[key] = cur[key];
-  }
-  next.updatedAt = serverTimestamp();
-  next.stateVersion = Number(cur.stateVersion || 0) + 1;
-  next.lastRestoredAt = serverTimestamp();
-  next.lastRestoredBy = savedBy;
-  next.lastRestoredFrom = versionId;
-
-  // ลบ key ที่อยู่ในเอกสารปัจจุบันแต่ไม่มีใน snapshot (ยกเว้น preserve)
-  const deletes: Record<string, any> = {};
-  for (const key of Object.keys(cur)) {
-    if (ACTIVITY_VERSION_PRESERVE_KEYS.has(key)) continue;
-    if (['updatedAt', 'stateVersion', 'lastRestoredAt', 'lastRestoredBy', 'lastRestoredFrom'].includes(key))
-      continue;
-    if (!(key in next)) deletes[key] = deleteField();
-  }
-
-  await updateDoc(curRef, stripUndefined({ ...next, ...deletes }));
-
-  try {
-    const code = (next.activityCode || cur.activityCode) as string | undefined;
-    if (code) {
-      await mirrorLegacyActivityByCode(code, stripUndefined({
-        activityName: next.activityName,
-        description: next.description,
-        location: next.location,
-        startDateTime: next.startDateTime,
-        endDateTime: next.endDateTime,
-        checkInRadius: next.checkInRadius,
-        maxParticipants: next.maxParticipants,
-        isActive: next.isActive,
-        bannerUrl: next.bannerUrl,
-        bannerColor: next.bannerColor,
-        bannerTintColor: next.bannerTintColor,
-        bannerTintOpacity: next.bannerTintOpacity,
-        updatedAt: serverTimestamp(),
-      }));
+  const res = await adminFetchJson<{ activity: Record<string, any> }>(
+    `/api/admin/activities/${encodeURIComponent(qrDocId)}/versions`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ action: 'restore', versionId }),
     }
-  } catch {
-    /* ignore */
-  }
-
-  return next;
+  );
+  notifyActivitiesChanged();
+  return res.activity;
 };
 
 export const deleteActivity = async (activityId: string) => {
-  invalidateActivitiesCache();
-  await deleteDoc(doc(db, PRIMARY_ACTIVITY_COLLECTION, activityId));
+  await adminFetchJson(`/api/admin/activities/${encodeURIComponent(activityId)}`, {
+    method: 'DELETE',
+  });
+  notifyActivitiesChanged();
 };
 
 /* =========================
- * Activity Records
+ * Activity Records (Neon DB)
  * ========================= */
 export const getAllActivityRecords = async (): Promise<ActivityRecord[]> => {
-  const qy = query(collection(db, 'activityRecords'), orderBy('timestamp', 'desc'));
-  const snap = await getDocs(qy);
-  return snap.docs.map((d) => {
-    const data = d.data() as any;
-    return {
-      id: d.id,
-      timestamp: toDateSafe(data.timestamp) ?? new Date(),
-      studentId: data.studentId ?? '',
-      firstName: data.firstName ?? '',
-      lastName: data.lastName ?? '',
-      department: data.department ?? '',
-      activityCode: data.activityCode ?? '',
-      faculty: data.faculty,
-    } as ActivityRecord;
-  });
+  const res = await adminFetchJson<{ records: Record<string, any>[] }>('/api/admin/records?all=1');
+  return (res.records || []).map((data) => ({
+    ...data,
+    id: String(data.id),
+    timestamp: toDateSafe(data.timestamp) ?? new Date(),
+    studentId: data.studentId ?? '',
+    firstName: data.firstName ?? '',
+    lastName: data.lastName ?? '',
+    department: data.department ?? '',
+    activityCode: data.activityCode ?? '',
+    faculty: data.faculty,
+  }));
 };
 
 export const getActivityRecordsByDepartment = async (
   department: AdminDepartment
 ): Promise<ActivityRecord[]> => {
   if (department === 'all') return getAllActivityRecords();
-  const qy = query(
-    collection(db, 'activityRecords'),
-    where('department', '==', department),
-    orderBy('timestamp', 'desc')
+  const res = await adminFetchJson<{ records: Record<string, any>[] }>(
+    `/api/admin/records?department=${encodeURIComponent(department)}&all=1`
   );
-  const snap = await getDocs(qy);
-  return snap.docs.map((d) => {
-    const data = d.data() as any;
-    return {
-      id: d.id,
-      timestamp: toDateSafe(data.timestamp) ?? new Date(),
-      studentId: data.studentId ?? '',
-      firstName: data.firstName ?? '',
-      lastName: data.lastName ?? '',
-      department: data.department ?? '',
-      activityCode: data.activityCode ?? '',
-      faculty: data.faculty,
-    } as ActivityRecord;
-  });
+  return (res.records || []).map((data) => ({
+    ...data,
+    id: String(data.id),
+    timestamp: toDateSafe(data.timestamp) ?? new Date(),
+    studentId: data.studentId ?? '',
+    firstName: data.firstName ?? '',
+    lastName: data.lastName ?? '',
+    department: data.department ?? '',
+    activityCode: data.activityCode ?? '',
+    faculty: data.faculty,
+  }));
 };
 
 export const deleteActivityRecord = async (recordId: string): Promise<void> => {
-  await deleteDoc(doc(db, 'activityRecords', recordId));
+  await adminFetchJson(`/api/admin/records/${encodeURIComponent(recordId)}`, {
+    method: 'DELETE',
+  });
+  notifyActivitiesChanged();
 };
 
 // ปรับจำนวนผู้เข้าร่วมจาก activityCode
@@ -1169,31 +854,11 @@ export const adjustParticipantsByActivityCode = async (
   activityCode: string,
   delta: number
 ): Promise<void> => {
-  invalidateActivitiesCache();
-  // primary
-  let q1 = query(collection(db, PRIMARY_ACTIVITY_COLLECTION), where('activityCode', '==', activityCode));
-  let snap = await getDocs(q1);
-
-  if (!snap.empty) {
-    const aDoc = snap.docs[0];
-    await updateDoc(doc(db, PRIMARY_ACTIVITY_COLLECTION, aDoc.id), {
-      currentParticipants: increment(delta),
-      updatedAt: serverTimestamp(),
-      stateVersion: increment(1),
-    });
-    return;
-  }
-
-  // legacy fallback
-  const q2 = query(collection(db, LEGACY_ACTIVITY_COLLECTION), where('activityCode', '==', activityCode));
-  snap = await getDocs(q2);
-  if (!snap.empty) {
-    const aDoc = snap.docs[0];
-    await updateDoc(doc(db, LEGACY_ACTIVITY_COLLECTION, aDoc.id), {
-      currentParticipants: increment(delta),
-      updatedAt: serverTimestamp(),
-    });
-  }
+  await adminFetchJson(`/api/admin/activities/${encodeURIComponent(activityCode)}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ participantsDelta: delta }),
+  });
+  notifyActivitiesChanged();
 };
 
 /* =========================
@@ -1602,9 +1267,40 @@ export async function getCurrentAdmin(): Promise<AdminProfile | null> {
   }
 }
 
-export async function signInAdmin(): Promise<AdminProfile> {
-  const provider = new GoogleAuthProvider();
-  provider.setCustomParameters({ prompt: 'select_account' });
+export type AdminSignInProvider = 'google' | 'microsoft';
+export type AdminSignInOptions = {
+  loginHint?: string;
+  fast?: boolean;
+};
+
+export async function signInAdmin(
+  method: AdminSignInProvider = 'google',
+  opts?: AdminSignInOptions
+): Promise<AdminProfile> {
+  const provider =
+    method === 'microsoft'
+      ? (() => {
+          const p = new OAuthProvider('microsoft.com');
+          p.addScope('openid');
+          p.addScope('email');
+          p.addScope('profile');
+          const params: Record<string, string> = {
+            tenant: 'psu.ac.th',
+            domain_hint: 'psu.ac.th',
+          };
+          if (opts?.loginHint) params.login_hint = opts.loginHint.trim();
+          if (!opts?.fast) params.prompt = 'select_account';
+          p.setCustomParameters(params);
+          return p;
+        })()
+      : (() => {
+          const p = new GoogleAuthProvider();
+          const params: Record<string, string> = {};
+          if (opts?.loginHint) params.login_hint = opts.loginHint.trim();
+          if (!opts?.fast) params.prompt = 'select_account';
+          if (Object.keys(params).length > 0) p.setCustomParameters(params);
+          return p;
+        })();
   const cred = await signInWithPopup(auth, provider);
   const user = cred.user;
 
@@ -1688,7 +1384,21 @@ export async function signInAdmin(): Promise<AdminProfile> {
     console.warn('signInAdmin write error:', err);
   }
 
-  return toAdminProfileFrom(user, finalData);
+  const profile = toAdminProfileFrom(user, finalData);
+  saveLastLoginAccount(
+    {
+      provider: method,
+      email: profile.email || user.email || '',
+      displayName:
+        profile.displayName ||
+        [profile.firstName, profile.lastName].filter(Boolean).join(' ').trim() ||
+        user.displayName ||
+        profile.email,
+      photoURL: profile.profileImage || user.photoURL || undefined,
+    },
+    'admin'
+  );
+  return profile;
 }
 
 export async function signOutAdmin(): Promise<void> {
@@ -1705,14 +1415,17 @@ export interface SystemSettings {
   bannerStandardWidth?: number;
   bannerStandardHeight?: number;
   bannerFit?: 'cover' | 'contain';
+  heroCover?: HeroCoverSettings;
+  loginProviders?: LoginProvidersSettings;
+  psuNetworkAccess?: PsuNetworkAccessSettings;
+  /** IP ของแอดมินที่เซิร์ฟเวอร์ตรวจจับได้ล่าสุด (อ่านอย่างเดียว ไม่บันทึกกลับ DB) */
+  detectedClientIp?: string;
   updatedAt?: Date;
 }
 
-const SYSTEM_SETTINGS_DOC = doc(db, 'systemSettings', 'global');
+const settingsSubscribers = new Set<(s: SystemSettings) => void>();
 
-export async function getSystemSettings(): Promise<SystemSettings> {
-  const s = await getDoc(SYSTEM_SETTINGS_DOC);
-  const d = s.exists() ? (s.data() as any) : {};
+function normalizeSystemSettings(d: Record<string, any> = {}, detectedClientIp?: string): SystemSettings {
   return {
     maintenanceEnabled: !!d.maintenanceEnabled,
     maintenanceMessage: d.maintenanceMessage || '',
@@ -1720,45 +1433,60 @@ export async function getSystemSettings(): Promise<SystemSettings> {
     bannerStandardWidth: typeof d.bannerStandardWidth === 'number' ? d.bannerStandardWidth : 1600,
     bannerStandardHeight: typeof d.bannerStandardHeight === 'number' ? d.bannerStandardHeight : 600,
     bannerFit: d.bannerFit === 'contain' ? 'contain' : 'cover',
+    heroCover: normalizeHeroCoverSettings(d.heroCover),
+    loginProviders: normalizeLoginProviders(d.loginProviders),
+    psuNetworkAccess: normalizePsuNetworkAccess(d.psuNetworkAccess),
+    detectedClientIp,
     updatedAt: toDateSafe(d.updatedAt) ?? undefined,
   };
 }
 
+export async function getSystemSettings(): Promise<SystemSettings> {
+  const res = await adminFetchJson<{ settings: Record<string, any>; clientIp?: string }>('/api/admin/site-settings');
+  return normalizeSystemSettings(res.settings || {}, typeof res.clientIp === 'string' ? res.clientIp : undefined);
+}
+
 export async function updateSystemSettings(patch: Partial<SystemSettings>): Promise<void> {
-  try {
-    await updateDoc(SYSTEM_SETTINGS_DOC, stripUndefined({
-      ...patch,
-      updatedAt: serverTimestamp(),
-    }));
-  } catch (e: any) {
-    if (e?.code === 'not-found') {
-      await setDoc(SYSTEM_SETTINGS_DOC, stripUndefined({
-        maintenanceEnabled: false,
-        maintenanceMessage: '',
-        maintenanceWhitelist: [],
-        bannerStandardWidth: 1600,
-        bannerStandardHeight: 600,
-        bannerFit: 'cover',
-        ...patch,
-        updatedAt: serverTimestamp(),
-      }));
-    } else {
-      throw e;
+  const { detectedClientIp: _ignoredClientIp, ...rest } = patch;
+  void _ignoredClientIp;
+  const cleanPatch: Partial<SystemSettings> = {
+    ...rest,
+    ...(patch.heroCover !== undefined
+      ? { heroCover: normalizeHeroCoverSettings(patch.heroCover) }
+      : {}),
+    ...(patch.loginProviders !== undefined
+      ? { loginProviders: normalizeLoginProviders(patch.loginProviders) }
+      : {}),
+    ...(patch.psuNetworkAccess !== undefined
+      ? { psuNetworkAccess: normalizePsuNetworkAccess(patch.psuNetworkAccess) }
+      : {}),
+  };
+  const res = await adminFetchJson<{ settings: Record<string, any>; clientIp?: string }>('/api/admin/site-settings', {
+    method: 'PUT',
+    body: JSON.stringify(stripUndefined(cleanPatch as Record<string, any>)),
+  });
+  const updated = normalizeSystemSettings(res.settings || {}, typeof res.clientIp === 'string' ? res.clientIp : undefined);
+  settingsSubscribers.forEach((cb) => {
+    try {
+      cb(updated);
+    } catch {
+      /* ignore */
     }
-  }
+  });
 }
 
 export function subscribeSystemSettings(cb: (s: SystemSettings) => void) {
-  return onSnapshot(SYSTEM_SETTINGS_DOC, (snap) => {
-    const d = snap.exists() ? (snap.data() as any) : {};
-    cb({
-      maintenanceEnabled: !!d.maintenanceEnabled,
-      maintenanceMessage: d.maintenanceMessage || '',
-      maintenanceWhitelist: Array.isArray(d.maintenanceWhitelist) ? d.maintenanceWhitelist : [],
-      bannerStandardWidth: typeof d.bannerStandardWidth === 'number' ? d.bannerStandardWidth : 1600,
-      bannerStandardHeight: typeof d.bannerStandardHeight === 'number' ? d.bannerStandardHeight : 600,
-      bannerFit: d.bannerFit === 'contain' ? 'contain' : 'cover',
-      updatedAt: toDateSafe(d.updatedAt) ?? undefined,
+  let cancelled = false;
+  settingsSubscribers.add(cb);
+  void getSystemSettings()
+    .then((s) => {
+      if (!cancelled) cb(s);
+    })
+    .catch((err) => {
+      console.warn('[subscribeSystemSettings] load failed:', err);
     });
-  });
+  return () => {
+    cancelled = true;
+    settingsSubscribers.delete(cb);
+  };
 }

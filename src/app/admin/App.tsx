@@ -29,6 +29,7 @@ const VALID_SECTIONS = [
   'qr-generator',
   'short-links',
   'signup-forms',
+  'checkin',
   'users',
   'team-settings',
   'admin-management',

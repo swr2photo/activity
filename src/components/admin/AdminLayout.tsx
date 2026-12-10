@@ -25,6 +25,7 @@ import {
   ClipboardList,
   BarChart3,
   ClipboardPenLine,
+  ScanLine,
 } from 'lucide-react';
 import { BrandLogo } from '@/components/BrandMark';
 import NotificationStatusBar from '@/components/notifications/NotificationStatusBar';
@@ -33,7 +34,7 @@ import AdminCommandPalette, { type PaletteCommand } from './AdminCommandPalette'
 import { adminAuth as auth } from '@/lib/firebaseAdminClient';
 import { cn } from '@/lib/utils';
 import type { AdminProfile, AdminPermission } from '@/types/admin';
-import { DEPARTMENT_LABELS, ROLE_LABELS, ROLE_PERMISSIONS } from '@/types/admin';
+import { DEPARTMENT_LABELS, ROLE_LABELS, effectivePermissions } from '@/types/admin';
 
 import { Button } from '@/components/ui/button';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
@@ -85,8 +86,9 @@ interface NavEntry {
 const SECTION_PERM_REQUIRED: Record<string, AdminPermission | undefined> = {
   dashboard: undefined,
   activities: undefined, // ตรวจสิทธิ์ภายใน ActivitiesHubPanel (รองรับทั้ง manage_activities และ view_reports)
-  'short-links': 'manage_activities',
-  'signup-forms': 'manage_activities',
+  'short-links': 'manage_short_links',
+  'signup-forms': 'manage_signup_forms',
+  checkin: 'checkin_scan',
   users: 'manage_users',
   'team-settings': undefined, // ตรวจสิทธิ์ตามแท็บใน TeamSettingsHub
   profile: undefined,
@@ -111,14 +113,21 @@ const MENU_ITEMS: NavEntry[] = [
     label: 'ลิงก์ย่อ & Dynamic QR',
     description: 'ลิงก์สั้นและ QR ที่เปลี่ยนอัตโนมัติ',
     icon: <Link2 className="mi mi-wiggle h-5 w-5" />,
-    permission: 'manage_activities',
+    permission: 'manage_short_links',
   },
   {
     id: 'signup-forms',
     label: 'สมัครเข้าร่วมงาน',
     description: 'ฟอร์มสมัคร สายรหัส และประกาศ',
     icon: <ClipboardPenLine className="mi mi-wiggle h-5 w-5" />,
-    permission: 'manage_activities',
+    permission: 'manage_signup_forms',
+  },
+  {
+    id: 'checkin',
+    label: 'สแกนเช็กอินเข้างาน',
+    description: 'สแกนบัตร/รหัสนักศึกษา เช็กอินทันที',
+    icon: <ScanLine className="mi mi-pulse h-5 w-5" />,
+    permission: 'checkin_scan',
   },
   {
     id: 'users',
@@ -484,10 +493,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
   }, [mobileOpen]);
 
   const effectivePerms: AdminPermission[] = useMemo(
-    () =>
-      Array.isArray(liveAdmin.permissions)
-        ? liveAdmin.permissions
-        : ROLE_PERMISSIONS[liveAdmin.role] ?? [],
+    () => Array.from(effectivePermissions(liveAdmin.role, liveAdmin.permissions)),
     [liveAdmin.permissions, liveAdmin.role]
   );
 
@@ -517,7 +523,8 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
   const canSeeTeamSettings =
     liveAdmin.role === 'super_admin' ||
     hasPerm('manage_admins') ||
-    hasPerm('system_settings');
+    hasPerm('system_settings') ||
+    hasPerm('view_audit_logs');
 
   const visibleMenuItems = useMemo(
     () =>
@@ -580,6 +587,8 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
               ? Link2
               : m.id === 'signup-forms'
                 ? ClipboardPenLine
+              : m.id === 'checkin'
+                ? ScanLine
               : m.id === 'users'
                 ? Users
                 : Settings,
@@ -750,7 +759,8 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
           >
             <Search className="mi mi-pop h-5 w-5" />
           </Button>
-          <ThemeToggle appearance="plain" />
+          {/* มือถือ: ปุ่มธีมอยู่ในเมนูบัญชีแทน */}
+          {!isMobile && <ThemeToggle appearance="plain" />}
           <NotificationBell currentAdmin={liveAdmin} />
 
           <DropdownMenu>
@@ -786,6 +796,15 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
                   <Settings className="mr-2 h-4 w-4" />
                   ทีมแอดมิน & ตั้งค่า
                 </DropdownMenuItem>
+              )}
+              {isMobile && (
+                <>
+                  <DropdownMenuSeparator />
+                  <div className="space-y-1.5 px-2 py-1.5">
+                    <span className="block text-xs font-medium text-muted-foreground">ธีม</span>
+                    <ThemeToggle variant="segmented" showLabels className="flex w-full" />
+                  </div>
+                </>
               )}
               <DropdownMenuSeparator />
               <DropdownMenuItem

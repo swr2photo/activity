@@ -24,16 +24,13 @@ import {
 } from 'lucide-react';
 import {
   collection,
-  deleteDoc,
-  doc,
   documentId,
   getDocs,
   query,
   where,
-  writeBatch,
-  Timestamp,
 } from 'firebase/firestore';
 import { adminDb as db } from '@/lib/firebaseAdminClient';
+import { adminFetchJson } from '@/lib/adminApiClient';
 import { ROLE_PERMISSIONS, type AdminProfile } from '@/types/admin';
 import {
   Activity,
@@ -210,53 +207,50 @@ const SurveyResultsPanel: React.FC<Props> = ({ currentAdmin }) => {
     setPage(1);
     try {
       const code = selectedActivityCode;
-      const [snap, recSnap] = await Promise.all([
-        getDocs(query(collection(db, 'surveyResponses'), where('activityCode', '==', code))),
-        getDocs(query(collection(db, 'activityRecords'), where('activityCode', '==', code))).catch(
-          () => null
-        ),
-      ]);
+      const res = await adminFetchJson<{
+        responses: Record<string, any>[];
+        records: Record<string, any>[];
+      }>(`/api/admin/surveys?activityCode=${encodeURIComponent(code)}`);
 
       const profileMap: Record<string, RespondentProfile> = {};
 
-      const rows: SurveyResponse[] = snap.docs
-        .map((d) => {
-          const data: any = d.data();
+      const rows: SurveyResponse[] = (res.responses || [])
+        .map((data) => {
           const uid = String(data.userId || '');
-          if (uid && (data.studentId || data.firstName)) {
+          const nameParts = String(data.userName || '').trim().split(/\s+/);
+          const fName = data.firstName || nameParts[0] || '';
+          const lName = data.lastName || nameParts.slice(1).join(' ') || '';
+          if (uid && (data.studentId || fName)) {
             profileMap[uid] = {
               studentId: data.studentId,
-              firstName: data.firstName,
-              lastName: data.lastName,
+              firstName: fName,
+              lastName: lName,
               department: data.department,
               email: data.email,
             };
           }
           return {
-            id: d.id,
-            activityCode: data.activityCode || '',
+            id: String(data.id),
+            activityCode: String(data.activityCode || ''),
             userId: uid,
             answers: data.answers || {},
             otherAnswers: data.otherAnswers || undefined,
-            timestamp: toDateSafe(data.timestamp),
+            timestamp: toDateSafe(data.submittedAt || data.timestamp),
           };
         })
         .sort((a, b) => b.timestamp.getTime() - a.timestamp.getTime());
       setResponses(rows);
 
-      if (recSnap) {
+      const recList = Array.isArray(res.records) ? res.records : null;
+      if (recList) {
         const responded = new Set(rows.map((r) => r.userId).filter(Boolean));
         const uniqueStudents = new Set<string>();
         const pending: PendingUser[] = [];
         const seenUid = new Set<string>();
 
-        for (const d of recSnap.docs) {
-          const data: any = d.data();
+        for (const data of recList) {
           if (data.studentId) uniqueStudents.add(data.studentId);
-          let uid = data.userId || data.uid || '';
-          if (!uid && typeof d.id === 'string' && d.id.includes('_')) {
-            uid = d.id.slice(code.length + 1);
-          }
+          const uid = String(data.userId || '');
           if (uid && !profileMap[uid] && (data.studentId || data.firstName)) {
             profileMap[uid] = {
               studentId: data.studentId,
@@ -554,7 +548,7 @@ const SurveyResultsPanel: React.FC<Props> = ({ currentAdmin }) => {
     if (!selectedActivity) return null;
     const until = forceOpenUntilFromHours(hours);
     const prev = (selectedActivity.surveyConfig || { enabled: true, questions: [] }) as any;
-    const nextConfig = { ...prev, forceOpenUntil: Timestamp.fromDate(until) };
+    const nextConfig = { ...prev, forceOpenUntil: until.toISOString() };
     await updateActivity(selectedActivity.id, { surveyConfig: nextConfig } as any);
     setActivities((list) =>
       list.map((a) => (a.id === selectedActivity.id ? { ...a, surveyConfig: nextConfig } : a))
@@ -567,7 +561,7 @@ const SurveyResultsPanel: React.FC<Props> = ({ currentAdmin }) => {
     const until = forceOpenUntilFromHours(hours);
     const prev = (selectedActivity.surveyConfig || { enabled: true, questions: [] }) as any;
     const map = { ...(prev.userForceOpenUntil || {}) };
-    map[userId] = Timestamp.fromDate(until);
+    map[userId] = until.toISOString();
     const nextConfig = { ...prev, userForceOpenUntil: map };
     await updateActivity(selectedActivity.id, { surveyConfig: nextConfig } as any);
     setActivities((list) =>
@@ -629,7 +623,10 @@ const SurveyResultsPanel: React.FC<Props> = ({ currentAdmin }) => {
     setActionMsg('');
     setError('');
     try {
-      await deleteDoc(doc(db, 'surveyResponses', r.id));
+      await adminFetchJson('/api/admin/surveys', {
+        method: 'DELETE',
+        body: JSON.stringify({ id: r.id }),
+      });
       setResponses((prev) => prev.filter((x) => x.id !== r.id));
       setSelectedIds((prev) => prev.filter((x) => x !== r.id));
 
@@ -743,12 +740,10 @@ const SurveyResultsPanel: React.FC<Props> = ({ currentAdmin }) => {
     setError('');
     try {
       const ids = responses.map((r) => r.id);
-      for (let i = 0; i < ids.length; i += 450) {
-        const chunk = ids.slice(i, i + 450);
-        const batch = writeBatch(db);
-        chunk.forEach((id) => batch.delete(doc(db, 'surveyResponses', id)));
-        await batch.commit();
-      }
+      await adminFetchJson('/api/admin/surveys', {
+        method: 'DELETE',
+        body: JSON.stringify({ ids }),
+      });
       setResponses([]);
       setExpandedIds(new Set());
       setSelectedIds([]);

@@ -1,15 +1,33 @@
 // src/app/layout.tsx
 import type { Metadata, Viewport } from "next";
-import { Geist, Geist_Mono, Noto_Sans_Thai } from "next/font/google";
+import { Anuphan, Geist_Mono, IBM_Plex_Sans_Thai, Plus_Jakarta_Sans } from "next/font/google";
 import "./globals.css";
 import ToastProvider from "@/components/common/ToastProvider";
+import ZoomLockGuard from "@/components/common/ZoomLockGuard";
+import ChristmasSnowfall from "@/components/common/ChristmasSnowfall";
 import AppThemeProvider from "@/components/providers/AppThemeProvider";
 import { ConfirmDialogProvider } from "@/components/providers/ConfirmDialogProvider";
 import { themeInitScript } from "@/lib/themeInitScript";
 
-const geistSans = Geist({
-  variable: "--font-geist-sans",
+/** ฟอนต์ละตินและตัวเลขแบบเรขาคณิตคมชัด — จับคู่กับ Anuphan และ IBM Plex Sans Thai */
+const plusJakarta = Plus_Jakarta_Sans({
+  variable: "--font-latin",
   subsets: ["latin"],
+  display: "swap",
+});
+
+/** ฟอนต์หัวข้อภาษาไทยร่วมสมัย (Variable font) — บุคลิกทันสมัย อ่านคมชัดบนปกและการ์ด */
+const anuphan = Anuphan({
+  variable: "--font-display-thai",
+  subsets: ["thai", "latin"],
+  display: "swap",
+});
+
+/** ฟอนต์เนื้อหาและ UI ภาษาไทยสไตล์เทคโนโลยี — อ่านสบายตาแม้ขนาดเล็ก */
+const ibmPlexThai = IBM_Plex_Sans_Thai({
+  variable: "--font-body-thai",
+  subsets: ["thai", "latin"],
+  weight: ["400", "500", "600", "700"],
   display: "swap",
 });
 
@@ -18,13 +36,6 @@ const geistMono = Geist_Mono({
   subsets: ["latin"],
   display: "swap",
   preload: false,
-});
-
-/** ฟอนต์ไทยแบบ variable ไฟล์เดียว — เบราว์เซอร์โหลดเฉพาะช่วงอักขระไทย (unicode-range) */
-const notoThai = Noto_Sans_Thai({
-  variable: "--font-thai",
-  subsets: ["thai"],
-  display: "swap",
 });
 
 export const metadata: Metadata = {
@@ -44,9 +55,14 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  minimumScale: 1,
+  maximumScale: 1,
+  userScalable: false,
   themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#f4f7fb" },
-    { media: "(prefers-color-scheme: dark)", color: "#070b14" },
+    { media: "(prefers-color-scheme: light)", color: "#f4f7fc" },
+    { media: "(prefers-color-scheme: dark)", color: "#060b16" },
   ],
 };
 
@@ -61,10 +77,12 @@ export default function RootLayout({
         <link rel="preconnect" href="https://firebasestorage.googleapis.com" crossOrigin="" />
       </head>
       <body
-        className={`${geistSans.variable} ${geistMono.variable} ${notoThai.variable} antialiased h-full w-full overflow-x-hidden bg-background text-foreground`}
+        className={`${plusJakarta.variable} ${anuphan.variable} ${ibmPlexThai.variable} ${geistMono.variable} antialiased h-full w-full overflow-x-hidden bg-background text-foreground`}
         suppressHydrationWarning
       >
+        <ZoomLockGuard />
         <AppThemeProvider>
+          <ChristmasSnowfall />
           <ConfirmDialogProvider>
             <ToastProvider>
               <div className="min-h-[100svh] w-full">

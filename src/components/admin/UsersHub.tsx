@@ -28,7 +28,7 @@ export default function UsersHub({ currentAdmin }: { currentAdmin: AdminProfile 
         {(
           [
             { id: 'accounts', label: 'บัญชีผู้ใช้', icon: UserCog, motion: 'mi-spin' },
-            { id: 'roster', label: 'รายชื่อนักศึกษา (ปี 1)', icon: GraduationCap, motion: 'mi-rise' },
+            { id: 'roster', label: 'รายชื่อนักศึกษา', icon: GraduationCap, motion: 'mi-rise' },
           ] as const
         ).map((t) => {
           const active = tab === t.id;

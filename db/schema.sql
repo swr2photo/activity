@@ -27,6 +27,10 @@ create index if not exists student_roster_cohort_idx on student_roster (cohort);
 create index if not exists student_roster_course_group_idx on student_roster (course_code, group_no);
 create index if not exists student_roster_unlinked_idx on student_roster (cohort) where firebase_uid is null;
 
+alter table student_roster add column if not exists faculty text;
+alter table student_roster add column if not exists department text;
+insert into schema_migrations (version) values ('2026-12-08_roster_department') on conflict do nothing;
+
 -- เวอร์ชันของ schema (ไว้ติดตามการย้ายระยะถัดไป)
 create table if not exists schema_migrations (
   version    text primary key,
@@ -178,3 +182,253 @@ alter table signup_forms add column if not exists event_dress text;
 alter table signup_forms add column if not exists event_bring text;
 
 insert into schema_migrations (version) values ('2026-12-03_signup_event_details') on conflict do nothing;
+
+
+-- ═══════════════════════════════════════════════════════════════════
+-- ระยะที่ 2: ย้ายระบบกิจกรรมทั้งหมด + ตั้งค่าเว็บ + ยืนยันตัวตนสองชั้น (2FA) ลง Neon
+-- ═══════════════════════════════════════════════════════════════════
+
+-- กิจกรรมทั้งหมด (แทน Firestore: activityQRCodes / activities)
+create table if not exists activities (
+  id                         text primary key,
+  activity_code              text not null unique,
+  activity_name              text not null,
+  description                text not null default '',
+  location                   text not null default '',
+  latitude                   double precision not null default 7.007373,
+  longitude                  double precision not null default 100.4925,
+  check_in_radius            integer not null default 100,
+  user_code                  text not null default '',
+  qr_url                     text not null default '',
+  start_date_time            timestamptz,
+  end_date_time              timestamptz,
+  is_active                  boolean not null default true,
+  max_participants           integer not null default 0,
+  current_participants       integer not null default 0,
+  requires_university_login  boolean not null default false,
+  single_user_mode           boolean not null default false,
+  close_reason               text not null default '',
+  department                 text not null default 'science_faculty',
+  banner_url                 text,
+  banner_color               text,
+  banner_tint_color          text,
+  banner_tint_opacity        double precision,
+  banner_aspect              text not null default 'cover',
+  dynamic_qr_enabled         boolean not null default false,
+  dynamic_qr_bg_url          text,
+  dynamic_token              text,
+  previous_dynamic_token     text,
+  onsite_registration_point  text not null default '',
+  custom_code                text unique,
+  link_enabled               boolean not null default true,
+  link_start_at              timestamptz,
+  link_end_at                timestamptz,
+  clicks_count               integer not null default 0,
+  sessions                   jsonb not null default '[]'::jsonb,
+  survey_config              jsonb,
+  attached_files             jsonb not null default '[]'::jsonb,
+  extra                      jsonb not null default '{}'::jsonb,
+  created_by                 text,
+  created_at                 timestamptz not null default now(),
+  updated_at                 timestamptz not null default now()
+);
+
+create index if not exists activities_start_idx on activities (start_date_time desc nulls last);
+create index if not exists activities_updated_idx on activities (updated_at desc);
+create index if not exists activities_dept_idx on activities (department);
+create index if not exists activities_code_upper_idx on activities (upper(activity_code));
+create index if not exists activities_custom_code_lower_idx on activities (lower(custom_code)) where custom_code is not null;
+
+-- ประวัติการแก้ไขกิจกรรม (แทน activityQRCodes/{id}/versions)
+create table if not exists activity_versions (
+  id           bigserial primary key,
+  activity_id  text not null references activities (id) on delete cascade,
+  snapshot     jsonb not null,
+  edited_by    text,
+  edited_at    timestamptz not null default now()
+);
+
+create index if not exists activity_versions_act_idx on activity_versions (activity_id, edited_at desc);
+
+-- บันทึกการลงทะเบียน/เช็กอินกิจกรรม (แทน Firestore: activityRecords)
+create table if not exists activity_records (
+  id                   text primary key,
+  activity_id          text references activities (id) on delete set null,
+  activity_code        text not null,
+  activity_name        text not null,
+  activity_department  text not null default 'science_faculty',
+  user_id              text not null,
+  email                text not null default '',
+  microsoft_id         text,
+  student_id           text not null default '',
+  name_title           text not null default '',
+  first_name           text not null default '',
+  last_name            text not null default '',
+  faculty              text not null default '',
+  department           text not null default '',
+  degree               text not null default '',
+  user_type            text not null default 'university',
+  institution_name     text not null default '',
+  location_lat         double precision not null default 0,
+  location_lng         double precision not null default 0,
+  ip_address           text not null default '',
+  user_agent           text not null default '',
+  user_code            text not null default '',
+  transcript_saved     boolean not null default true,
+  session_id           text,
+  session_name         text,
+  checked_in_sessions  text[] not null default '{}',
+  sessions_details     jsonb not null default '[]'::jsonb,
+  registered_at        timestamptz not null default now(),
+  updated_at           timestamptz not null default now()
+);
+
+create index if not exists activity_records_code_idx on activity_records (upper(activity_code), registered_at desc);
+create index if not exists activity_records_user_idx on activity_records (user_id, registered_at desc);
+create index if not exists activity_records_student_idx on activity_records (student_id, registered_at desc) where student_id <> '';
+create index if not exists activity_records_dept_idx on activity_records (activity_department, registered_at desc);
+create index if not exists activity_records_time_idx on activity_records (registered_at desc);
+
+-- สิทธิ์จองกิจกรรมแบบผู้ใช้เดียว (แทน Firestore: activityClaims)
+create table if not exists activity_claims (
+  activity_code  text primary key,
+  uid            text not null,
+  email          text not null,
+  claimed_at     timestamptz not null default now()
+);
+
+-- คำตอบแบบประเมินหลังจบกิจกรรม (แทน Firestore: surveyResponses)
+create table if not exists survey_responses (
+  id             text primary key,
+  activity_id    text references activities (id) on delete set null,
+  activity_code  text not null,
+  activity_name  text not null default '',
+  user_id        text not null,
+  email          text not null default '',
+  student_id     text not null default '',
+  user_name      text not null default '',
+  answers        jsonb not null default '{}'::jsonb,
+  other_answers  jsonb not null default '{}'::jsonb,
+  meta           jsonb not null default '{}'::jsonb,
+  submitted_at   timestamptz not null default now(),
+  unique (activity_code, user_id)
+);
+
+create index if not exists survey_responses_code_idx on survey_responses (upper(activity_code), submitted_at desc);
+create index if not exists survey_responses_user_idx on survey_responses (user_id, submitted_at desc);
+
+-- ลิงก์ย่อทั่วไป + สถิติการคลิก (แทน Firestore: customShortLinks & shortLinkVisits)
+create table if not exists custom_short_links (
+  id                    text primary key,
+  custom_code           text not null unique,
+  target_url            text not null,
+  title                 text not null default '',
+  department            text not null default 'science_faculty',
+  link_enabled          boolean not null default true,
+  link_start_at         timestamptz,
+  link_end_at           timestamptz,
+  ad_enabled            boolean not null default false,
+  ad_title              text not null default '',
+  ad_message            text not null default '',
+  ad_image_url          text not null default '',
+  ad_countdown_seconds  integer not null default 5,
+  ad_button_text        text not null default '',
+  clicks_count          integer not null default 0,
+  created_by            text,
+  created_at            timestamptz not null default now(),
+  updated_at            timestamptz not null default now()
+);
+
+create index if not exists custom_short_links_lower_idx on custom_short_links (lower(custom_code));
+
+create table if not exists short_link_visits (
+  id          bigserial primary key,
+  link_id     text not null,
+  code        text not null,
+  type        text not null check (type in ('activity', 'general')),
+  ip          text not null default '',
+  user_agent  text not null default '',
+  browser     text not null default 'Unknown',
+  os          text not null default 'Unknown',
+  device      text not null default 'Desktop',
+  country     text not null default 'Unknown',
+  province    text not null default 'Unknown',
+  city        text not null default 'Unknown',
+  visited_at  timestamptz not null default now()
+);
+
+create index if not exists short_link_visits_link_idx on short_link_visits (link_id, visited_at desc);
+create index if not exists short_link_visits_code_idx on short_link_visits (code, visited_at desc);
+
+-- การตั้งค่าเว็บไซต์ส่วนกลาง (แทน Firestore: systemSettings/global — ปกเว็บ, ช่องทางล็อกอิน, Maintenance, แบนเนอร์)
+create table if not exists site_settings (
+  key         text primary key,
+  value       jsonb not null default '{}'::jsonb,
+  updated_by  text,
+  updated_at  timestamptz not null default now()
+);
+
+insert into schema_migrations (version) values ('2026-12-08_phase2_activities_db') on conflict do nothing;
+
+-- ═══════════════════════════════════════════════════════════════════
+-- ระบบยืนยันตัวตนสองชั้น (2FA — แอป Authenticator TOTP + Email OTP + ถามทีหลังได้)
+-- ═══════════════════════════════════════════════════════════════════
+create table if not exists user_mfa (
+  firebase_uid          text primary key,
+  email                 text not null default '',
+  enabled               boolean not null default false,
+  method                text not null default 'none' check (method in ('none', 'totp', 'email', 'both')),
+  totp_secret_enc       text,
+  pending_secret_enc    text,
+  recovery_hashes       text[] not null default '{}',
+  prompt_snoozed_until  timestamptz,
+  prompt_dismissed      boolean not null default false,
+  enabled_at            timestamptz,
+  last_verified_at      timestamptz,
+  updated_at            timestamptz not null default now()
+);
+
+create table if not exists user_mfa_challenges (
+  id           bigserial primary key,
+  firebase_uid text not null,
+  channel      text not null check (channel in ('email_setup', 'email_login')),
+  code_hash    text not null,
+  attempts     smallint not null default 0,
+  expires_at   timestamptz not null,
+  consumed_at  timestamptz,
+  created_at   timestamptz not null default now()
+);
+
+create index if not exists user_mfa_challenges_uid_idx on user_mfa_challenges (firebase_uid, channel, created_at desc);
+
+create table if not exists user_mfa_trusted_devices (
+  id           text primary key,
+  firebase_uid text not null,
+  token_hash   text not null unique,
+  label        text not null default '',
+  expires_at   timestamptz not null,
+  created_at   timestamptz not null default now()
+);
+
+create index if not exists user_mfa_trusted_uid_idx on user_mfa_trusted_devices (firebase_uid, expires_at desc);
+
+insert into schema_migrations (version) values ('2026-12-08_user_mfa_2fa') on conflict do nothing;
+
+-- ═══════════════════════════════════════════════════════════════════
+-- ชีตรวม Google Sheets ต่อหนึ่งงาน (สร้างและอัปเดตอัตโนมัติในไฟล์เดียว ไม่ต้องสร้างใหม่ทุกครั้ง)
+-- ═══════════════════════════════════════════════════════════════════
+create table if not exists event_sheet_syncs (
+  event_key         text primary key,
+  export_token      text not null unique,
+  spreadsheet_id    text,
+  spreadsheet_url   text,
+  sheet_title       text,
+  auto_sync         boolean not null default true,
+  last_synced_at    timestamptz,
+  last_sync_status  text,
+  last_sync_error   text,
+  created_at        timestamptz not null default now(),
+  updated_at        timestamptz not null default now()
+);
+
+insert into schema_migrations (version) values ('2026-12-09_event_sheet_syncs') on conflict do nothing;

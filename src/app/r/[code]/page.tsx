@@ -1,36 +1,14 @@
-// src/app/r/[code]/page.tsx
+// src/app/r/[code]/page.tsx — ระบบลิงก์ย่ออ่านและบันทึกสถิติผ่าน Neon PostgreSQL
 import { redirect } from 'next/navigation';
 import { headers } from 'next/headers';
 import { after } from 'next/server';
-import { FieldValue, getAdminDb } from '../../../lib/firebaseAdmin';
-import FullPageError from '../../../components/common/FullPageError';
-import AdInterstitial from '../../../components/shortlink/AdInterstitial';
-import { formatThai } from '../../../lib/datetime';
+import { getSql, isDbConfigured } from '@/lib/db';
+import FullPageError from '@/components/common/FullPageError';
+import AdInterstitial from '@/components/shortlink/AdInterstitial';
+import { formatThai } from '@/lib/datetime';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
-
-const CUSTOM_LINK_FIELDS = [
-  'customCode',
-  'targetUrl',
-  'linkEnabled',
-  'linkStartAt',
-  'linkEndAt',
-  'adEnabled',
-  'adTitle',
-  'adMessage',
-  'adImageUrl',
-  'adCountdownSeconds',
-  'adButtonText',
-] as const;
-
-const ACTIVITY_LINK_FIELDS = [
-  'activityCode',
-  'customCode',
-  'linkEnabled',
-  'linkStartAt',
-  'linkEndAt',
-] as const;
 
 function buildTargetUrl(baseUrl: string, queryString: string) {
   if (!queryString) return baseUrl;
@@ -38,15 +16,14 @@ function buildTargetUrl(baseUrl: string, queryString: string) {
   return `${baseUrl}${separator}${queryString}`;
 }
 
-function hasActiveAd(linkData: any): boolean {
-  if (!linkData?.adEnabled) return false;
-  const title = typeof linkData.adTitle === 'string' ? linkData.adTitle.trim() : '';
-  const message = typeof linkData.adMessage === 'string' ? linkData.adMessage.trim() : '';
-  const imageUrl = typeof linkData.adImageUrl === 'string' ? linkData.adImageUrl.trim() : '';
+function hasActiveAd(linkData: Record<string, unknown>): boolean {
+  if (!linkData?.ad_enabled) return false;
+  const title = typeof linkData.ad_title === 'string' ? linkData.ad_title.trim() : '';
+  const message = typeof linkData.ad_message === 'string' ? linkData.ad_message.trim() : '';
+  const imageUrl = typeof linkData.ad_image_url === 'string' ? linkData.ad_image_url.trim() : '';
   return Boolean(title || message || imageUrl);
 }
 
-// บันทึกสถิติคลิกผ่าน Next.js after() โดยไม่อาศัย external ip-api.com ที่ติด rate limit 45 req/min
 async function logVisit(
   linkId: string,
   code: string,
@@ -56,7 +33,8 @@ async function logVisit(
   geo: { country: string; province: string; city: string }
 ) {
   try {
-    const adminDb = getAdminDb();
+    if (!isDbConfigured()) return;
+    const sql = getSql();
     const cleanIp = ip.split(',')[0].trim();
 
     let browser = 'Unknown';
@@ -80,64 +58,47 @@ async function logVisit(
     } else if (ua.includes('macintosh') || ua.includes('mac os')) os = 'MacOS';
     else if (ua.includes('linux')) os = 'Linux';
 
-    const colName = type === 'general' ? 'customShortLinks' : 'activityQRCodes';
     await Promise.all([
-      adminDb.collection('shortLinkVisits').add({
-        linkId,
-        code,
-        type,
-        ip: cleanIp,
-        userAgent: userAgent.slice(0, 300),
-        browser,
-        os,
-        device,
-        ...geo,
-        timestamp: FieldValue.serverTimestamp(),
-      }),
-      adminDb.collection(colName).doc(linkId).update({
-        clicksCount: FieldValue.increment(1),
-      }),
+      sql`
+        insert into short_link_visits (link_id, code, type, ip, user_agent, browser, os, device, country, province, city, visited_at)
+        values (${linkId}, ${code}, ${type}, ${cleanIp}, ${userAgent.slice(0, 300)}, ${browser}, ${os}, ${device}, ${geo.country}, ${geo.province}, ${geo.city}, now())
+      `,
+      type === 'general'
+        ? sql`update custom_short_links set clicks_count = clicks_count + 1 where id = ${linkId}`
+        : sql`update activities set clicks_count = clicks_count + 1 where id = ${linkId}`,
     ]);
   } catch (err) {
-    console.error('logVisit failed:', err);
+    console.error('[r/:code] logVisit failed:', err);
   }
 }
 
-function checkLinkAccess(docData: any): {
+function checkLinkAccess(row: Record<string, unknown>): {
   allowed: boolean;
   reason?: 'disabled' | 'not-started' | 'expired';
-  details?: any;
+  details?: Date;
 } {
   const now = new Date();
-
-  if (docData.linkEnabled === false) {
+  if (row.link_enabled === false) {
     return { allowed: false, reason: 'disabled' };
   }
-
-  if (docData.linkStartAt) {
-    const start = docData.linkStartAt.toDate
-      ? docData.linkStartAt.toDate()
-      : new Date(docData.linkStartAt);
-    if (now < start) {
+  if (row.link_start_at) {
+    const start = new Date(String(row.link_start_at));
+    if (!Number.isNaN(start.getTime()) && now < start) {
       return { allowed: false, reason: 'not-started', details: start };
     }
   }
-
-  if (docData.linkEndAt) {
-    const end = docData.linkEndAt.toDate
-      ? docData.linkEndAt.toDate()
-      : new Date(docData.linkEndAt);
-    if (now > end) {
+  if (row.link_end_at) {
+    const end = new Date(String(row.link_end_at));
+    if (!Number.isNaN(end.getTime()) && now > end) {
       return { allowed: false, reason: 'expired', details: end };
     }
   }
-
   return { allowed: true };
 }
 
-function renderErrorPage(reason: 'disabled' | 'not-started' | 'expired', details?: any) {
+function renderErrorPage(reason: 'disabled' | 'not-started' | 'expired', details?: Date) {
   const timeStr = details
-    ? formatThai(new Date(details), { dateStyle: 'medium', timeStyle: 'short' })
+    ? formatThai(details, { dateStyle: 'medium', timeStyle: 'short' })
     : '';
 
   if (reason === 'disabled') {
@@ -207,86 +168,98 @@ export default async function R({
 
   const queryObj: Record<string, string> = {};
   for (const [key, val] of Object.entries(sParams)) {
-    if (typeof val === 'string') {
-      queryObj[key] = val;
-    }
+    if (typeof val === 'string') queryObj[key] = val;
   }
   const queryString = new URLSearchParams(queryObj).toString();
   const suffix = queryString ? `&${queryString}` : '';
 
+  let resolvedAd: {
+    targetUrl: string;
+    title: string;
+    message: string;
+    imageUrl: string;
+    countdownSeconds: number;
+    buttonText: string;
+  } | null = null;
+  let resolvedError: { reason: 'disabled' | 'not-started' | 'expired'; details?: Date } | null = null;
+  let resolvedRedirect: string | null = null;
+
   try {
-    const adminDb = getAdminDb();
+    if (isDbConfigured()) {
+      const sql = getSql();
+      const [customRows, actRows] = await Promise.all([
+        sql`
+          select * from custom_short_links
+          where upper(custom_code) = ${normalized}
+          limit 1
+        `,
+        sql`
+          select id, activity_code, custom_code, link_enabled, link_start_at, link_end_at
+          from activities
+          where upper(custom_code) = ${normalized} or upper(activity_code) = ${normalized}
+          order by case when upper(custom_code) = ${normalized} then 0 else 1 end
+          limit 1
+        `,
+      ]);
 
-    // ยิงทั้ง 3 lookup พร้อมกัน (1 RTT แทน 3 sequential RTT) และดึงเฉพาะฟิลด์ที่จำเป็น
-    const [customQs, qsCustom, qsDirect] = await Promise.all([
-      adminDb
-        .collection('customShortLinks')
-        .where('customCode', '==', normalized)
-        .select(...CUSTOM_LINK_FIELDS)
-        .limit(1)
-        .get(),
-      adminDb
-        .collection('activityQRCodes')
-        .where('customCode', '==', normalized)
-        .select(...ACTIVITY_LINK_FIELDS)
-        .limit(1)
-        .get(),
-      adminDb
-        .collection('activityQRCodes')
-        .where('activityCode', '==', normalized)
-        .select(...ACTIVITY_LINK_FIELDS)
-        .limit(1)
-        .get(),
-    ]);
+      const customList = customRows as Array<Record<string, unknown>>;
+      const actList = actRows as Array<Record<string, unknown>>;
 
-    if (!customQs.empty) {
-      const linkDoc = customQs.docs[0];
-      const linkData = linkDoc.data();
-
-      const access = checkLinkAccess(linkData);
-      if (!access.allowed) {
-        return renderErrorPage(access.reason!, access.details);
-      }
-
-      if (linkData.targetUrl) {
-        after(() => logVisit(linkDoc.id, normalized, 'general', ip, userAgent, geo));
-
-        const extUrl = buildTargetUrl(linkData.targetUrl, queryString);
-        if (hasActiveAd(linkData)) {
-          const countdown = Number(linkData.adCountdownSeconds);
-          return (
-            <AdInterstitial
-              targetUrl={extUrl}
-              title={linkData.adTitle || 'ประกาศ'}
-              message={linkData.adMessage || ''}
-              imageUrl={linkData.adImageUrl || ''}
-              countdownSeconds={Number.isFinite(countdown) ? countdown : 5}
-              buttonText={linkData.adButtonText || 'ไปยังลิงก์ปลายทาง'}
-            />
-          );
+      if (customList.length > 0) {
+        const link = customList[0];
+        const access = checkLinkAccess(link);
+        if (!access.allowed) {
+          resolvedError = { reason: access.reason!, details: access.details };
+        } else if (link.target_url) {
+          after(() => logVisit(String(link.id), normalized, 'general', ip, userAgent, geo));
+          const extUrl = buildTargetUrl(String(link.target_url), queryString);
+          if (hasActiveAd(link)) {
+            const countdown = Number(link.ad_countdown_seconds);
+            resolvedAd = {
+              targetUrl: extUrl,
+              title: String(link.ad_title || 'ประกาศ'),
+              message: String(link.ad_message || ''),
+              imageUrl: String(link.ad_image_url || ''),
+              countdownSeconds: Number.isFinite(countdown) ? countdown : 5,
+              buttonText: String(link.ad_button_text || 'ไปยังลิงก์ปลายทาง'),
+            };
+          } else {
+            resolvedRedirect = extUrl;
+          }
         }
-
-        redirect(extUrl);
+      } else if (actList.length > 0) {
+        const act = actList[0];
+        const access = checkLinkAccess(act);
+        if (!access.allowed) {
+          resolvedError = { reason: access.reason!, details: access.details };
+        } else {
+          const targetCode = String(act.activity_code || normalized);
+          after(() => logVisit(String(act.id), normalized, 'activity', ip, userAgent, geo));
+          resolvedRedirect = `/register?activity=${encodeURIComponent(targetCode)}${suffix}`;
+        }
       }
     }
+  } catch (e: unknown) {
+    console.error('[r/:code] Error resolving short link:', e);
+  }
 
-    const actDoc = !qsCustom.empty ? qsCustom.docs[0] : !qsDirect.empty ? qsDirect.docs[0] : null;
-    if (actDoc) {
-      const act = actDoc.data();
-      const access = checkLinkAccess(act);
-      if (!access.allowed) {
-        return renderErrorPage(access.reason!, access.details);
-      }
-
-      const targetCode = String(act.activityCode || normalized);
-      after(() => logVisit(actDoc.id, normalized, 'activity', ip, userAgent, geo));
-      redirect(`/register?activity=${encodeURIComponent(targetCode)}${suffix}`);
-    }
-  } catch (e: any) {
-    if (e?.digest?.startsWith?.('NEXT_REDIRECT') || e?.message === 'NEXT_REDIRECT') {
-      throw e;
-    }
-    console.error('Error resolving custom short link:', e);
+  if (resolvedError) {
+    return renderErrorPage(resolvedError.reason, resolvedError.details);
+  }
+  if (resolvedAd) {
+    return (
+      <AdInterstitial
+        targetUrl={resolvedAd.targetUrl}
+        title={resolvedAd.title}
+        message={resolvedAd.message}
+        imageUrl={resolvedAd.imageUrl}
+        countdownSeconds={resolvedAd.countdownSeconds}
+        buttonText={resolvedAd.buttonText}
+      />
+    );
+  }
+  if (resolvedRedirect) {
+    redirect(resolvedRedirect);
   }
 
   redirect(`/register?activity=${encodeURIComponent(normalized)}${suffix}`);

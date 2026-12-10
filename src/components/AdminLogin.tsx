@@ -8,13 +8,13 @@ import { useSnackbar } from '@/lib/toast';
 
 import { adminAuth as auth } from '@/lib/firebaseAdminClient';
 import { signOut } from 'firebase/auth';
-import { signInAdmin } from '@/lib/adminFirebase';
+import { signInAdmin, type AdminSignInProvider } from '@/lib/adminFirebase';
 import { startSession } from '@/lib/useAdminSession';
 
 import type { AdminProfile } from '@/types/admin';
 
-import { Button } from '@/components/ui/button';
 import { Alert, AlertDescription } from '@/components/ui/alert';
+import { AuthProviderButtons } from '@/components/auth/AuthProviderButtons';
 import ThemeToggle from '@/components/common/ThemeToggle';
 import AuroraBackground from '@/components/graphics/AuroraBackground';
 import ScienceOrbit from '@/components/graphics/ScienceOrbit';
@@ -22,15 +22,6 @@ import ScienceOrbit from '@/components/graphics/ScienceOrbit';
 type Props = {
   onLoginSuccess: (adminUser: AdminProfile) => void;
 };
-
-const GoogleIcon = () => (
-  <svg viewBox="0 0 24 24" className="mr-2 h-5 w-5 shrink-0" aria-hidden>
-    <path d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" fill="#4285F4"/>
-    <path d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" fill="#34A853"/>
-    <path d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z" fill="#FBBC05"/>
-    <path d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z" fill="#EA4335"/>
-  </svg>
-);
 
 const FEATURES = [
   { icon: CalendarCheck2, title: 'จัดการกิจกรรม', desc: 'สร้าง เปิด-ปิดรับ และตั้งค่ารอบได้ในที่เดียว' },
@@ -40,7 +31,7 @@ const FEATURES = [
 
 const AdminLogin: React.FC<Props> = ({ onLoginSuccess }) => {
   const { enqueueSnackbar } = useSnackbar();
-  const [loading, setLoading] = useState(false);
+  const [busyProvider, setBusyProvider] = useState<AdminSignInProvider | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
   const parseFirebaseError = (code?: string, message?: string) => {
@@ -49,33 +40,37 @@ const AdminLogin: React.FC<Props> = ({ onLoginSuccess }) => {
     if (code.includes('cancelled-popup-request')) return 'มีหน้าต่างล็อกอินกำลังทำงานอยู่';
     if (code.includes('network-request-failed')) return 'เครือข่ายมีปัญหา กรุณาลองใหม่';
     if (code.includes('account-exists-with-different-credential'))
-      return 'อีเมลนี้ผูกกับ PSU Microsoft อยู่ — ที่หน้าหลักให้กด “เข้าสู่ระบบด้วย Google” แล้วกด “เข้าสู่ระบบด้วย PSU Microsoft” ตามที่ระบบแนะนำ ระบบจะเชื่อม Google ให้ จากนั้นกลับมาเข้าหน้าแอดมินได้';
+      return 'อีเมลนี้ผูกกับอีกช่องทางหนึ่งอยู่ — กรุณาเข้าสู่ระบบด้วยช่องทางที่เคยลงทะเบียนไว้';
     return message || 'ไม่สามารถเข้าสู่ระบบได้';
   };
 
-  const handleGoogleLogin = async () => {
+  const handleAdminLogin = async (
+    method: AdminSignInProvider,
+    opts?: { loginHint?: string; fast?: boolean }
+  ) => {
     setErr(null);
-    setLoading(true);
+    setBusyProvider(method);
     try {
-      const data = await signInAdmin();
+      const data = await signInAdmin(method, opts);
       startSession(data.uid, 30);
       enqueueSnackbar(`ยินดีต้อนรับ ${data.displayName} (${data.role})`, { variant: 'success' });
       onLoginSuccess(data);
-    } catch (e: any) {
+    } catch (e: unknown) {
       console.error(e);
-      let msg = 'ไม่สามารถเข้าสู่ระบบได้';
-      if (e?.message === 'NOT_ADMIN') {
+      const errObj = e as { code?: string; message?: string } | null;
+      let msg: string;
+      if (errObj?.message === 'NOT_ADMIN') {
         msg = 'บัญชีนี้ยังไม่ได้รับอนุญาตให้เป็นผู้ดูแลระบบ';
-      } else if (e?.message === 'ADMIN_DISABLED') {
+      } else if (errObj?.message === 'ADMIN_DISABLED') {
         msg = 'บัญชีผู้ดูแลระบบนี้ถูกปิดการใช้งาน';
       } else {
-        msg = parseFirebaseError(e?.code, e?.message);
+        msg = parseFirebaseError(errObj?.code, errObj?.message);
       }
       setErr(msg);
       enqueueSnackbar(msg, { variant: 'error' });
-      try { await signOut(auth); } catch {}
+      try { await signOut(auth); } catch { /* ignore sign-out error */ }
     } finally {
-      setLoading(false);
+      setBusyProvider(null);
     }
   };
 
@@ -103,7 +98,7 @@ const AdminLogin: React.FC<Props> = ({ onLoginSuccess }) => {
         </div>
 
         <div className="relative max-w-md">
-          <h2 className="animate-fade-up text-4xl font-extrabold leading-tight tracking-tight xl:text-5xl">
+          <h2 className="animate-fade-up font-display text-4xl font-bold leading-tight tracking-tight xl:text-5xl">
             ศูนย์ควบคุม
             <br />
             <span className="text-gradient-brand animate-gradient-x">กิจกรรมของคุณ</span>
@@ -147,7 +142,7 @@ const AdminLogin: React.FC<Props> = ({ onLoginSuccess }) => {
                   <Lock className="h-7 w-7 text-white" />
                 </div>
               </div>
-              <h1 className="text-2xl font-extrabold tracking-tight text-slate-900 dark:text-slate-50">
+              <h1 className="font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-50">
                 เข้าสู่ระบบผู้ดูแล
               </h1>
               <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
@@ -161,23 +156,15 @@ const AdminLogin: React.FC<Props> = ({ onLoginSuccess }) => {
               </Alert>
             )}
 
-            <Button
-              className="shine h-12 w-full border border-slate-200 bg-white text-sm font-bold text-slate-700 shadow-sm hover:-translate-y-0.5 hover:bg-slate-50 hover:text-slate-900 hover:shadow-md dark:border-white/10 dark:bg-white/[0.06] dark:text-slate-100 dark:hover:bg-white/10 dark:hover:text-white"
-              onClick={handleGoogleLogin}
-              disabled={loading}
-            >
-              {loading ? (
-                <>
-                  <span className="mr-2 h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" />
-                  กำลังเข้าสู่ระบบ...
-                </>
-              ) : (
-                <>
-                  <GoogleIcon />
-                  เข้าสู่ระบบด้วย Google
-                </>
-              )}
-            </Button>
+            <AuthProviderButtons
+              providers={{ microsoft: true, google: true }}
+              accountScope="admin"
+              busyProvider={busyProvider}
+              onMicrosoft={(opts) => handleAdminLogin('microsoft', opts)}
+              onGoogle={(opts) => handleAdminLogin('google', opts)}
+              microsoftLabel="เข้าสู่ระบบด้วย PSU Microsoft"
+              googleLabel="เข้าสู่ระบบด้วย Google"
+            />
 
             <div className="mt-6 flex items-center justify-center gap-2 text-xs text-muted-foreground">
               <ShieldCheck className="h-3.5 w-3.5 text-emerald-500" />

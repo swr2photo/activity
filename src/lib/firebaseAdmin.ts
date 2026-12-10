@@ -89,10 +89,37 @@ function ensureApp() {
   throw new Error('FIREBASE_SERVICE_ACCOUNT_KEY_JSON is missing');
 }
 
+export function getFirebaseProjectId(): string {
+  const fbCfg = parseFirebaseConfigEnv();
+  return (
+    process.env.FIREBASE_PROJECT_ID ||
+    process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID ||
+    process.env.GOOGLE_CLOUD_PROJECT ||
+    fbCfg.projectId ||
+    'webapp-78231'
+  );
+}
+
+export function isFirebaseAdminConfigured(): boolean {
+  if (getApps().length > 0) return true;
+  if (process.env.FIREBASE_SERVICE_ACCOUNT_KEY_JSON?.trim()) return true;
+  if (
+    process.env.K_SERVICE ||
+    process.env.FIREBASE_CONFIG ||
+    process.env.GOOGLE_APPLICATION_CREDENTIALS ||
+    process.env.GOOGLE_CLOUD_PROJECT
+  ) {
+    return true;
+  }
+  return false;
+}
+
 // Export functions to ensure initialization happens at runtime
 export function getAdminDb() {
   return getFirestore(ensureApp());
 }
+/** alias ของ getAdminDb (Firestore ฝั่งเซิร์ฟเวอร์) */
+export const getAdminFirestore = getAdminDb;
 export function getAdminAuth() {
   return getAuth(ensureApp());
 }

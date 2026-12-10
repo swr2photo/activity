@@ -1,68 +1,54 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { verifyAdminToken } from '@/lib/apiAuth';
-import { getAdminDb } from '@/lib/firebaseAdmin';
+import { getSql, isDbConfigured } from '@/lib/db';
 import { currentDynamicQrToken, getDynamicQrSecret } from '@/lib/dynamicQrToken';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-type ActivityQrDoc = {
-  id: string;
-  activityCode?: string;
-  customCode?: string;
-  dynamicQREnabled?: boolean;
-};
-
-async function resolveActivity(code: string): Promise<ActivityQrDoc | null> {
-  const db = getAdminDb();
-  const normalized = code.trim().toUpperCase();
-
-  let snap = await db
-    .collection('activityQRCodes')
-    .where('activityCode', '==', normalized)
-    .limit(1)
-    .get();
-
-  if (snap.empty) {
-    snap = await db
-      .collection('activityQRCodes')
-      .where('activityCode', '==', code.trim())
-      .limit(1)
-      .get();
-  }
-
-  if (snap.empty) return null;
-  const doc = snap.docs[0];
-  const data = doc.data() as Omit<ActivityQrDoc, 'id'>;
-  return { id: doc.id, ...data };
-}
-
 export async function GET(req: NextRequest) {
   try {
     await verifyAdminToken(req);
+    if (!isDbConfigured()) {
+      return NextResponse.json({ error: 'database not configured' }, { status: 503 });
+    }
 
     const code = (req.nextUrl.searchParams.get('code') || '').trim();
     if (!code) {
       return NextResponse.json({ error: 'missing code' }, { status: 400 });
     }
 
-    const activity = await resolveActivity(code);
-    if (!activity) {
+    const normalized = code.toUpperCase();
+    const sql = getSql();
+    const rows = (await sql`
+      select id, activity_code, custom_code, dynamic_qr_enabled
+      from activities
+      where upper(activity_code) = ${normalized}
+      limit 1
+    `) as Array<{
+      id: string;
+      activity_code: string;
+      custom_code: string | null;
+      dynamic_qr_enabled: boolean;
+    }>;
+
+    if (!rows.length) {
       return NextResponse.json({ error: 'activity not found' }, { status: 404 });
     }
 
-    if (activity.dynamicQREnabled !== true) {
+    const activity = rows[0];
+    if (activity.dynamic_qr_enabled !== true) {
       return NextResponse.json({ error: 'dynamic QR is not enabled' }, { status: 400 });
     }
 
-    const activityCode = String(activity.activityCode || code).trim().toUpperCase();
+    const activityCode = String(activity.activity_code || code).trim().toUpperCase();
     const secret = getDynamicQrSecret();
     const payload = currentDynamicQrToken(secret, activityCode);
 
     return NextResponse.json(
       {
         activityCode,
-        customCode: activity.customCode || null,
+        customCode: activity.custom_code || null,
         token: payload.token,
         windowSeconds: payload.windowSeconds,
         expiresIn: payload.expiresIn,

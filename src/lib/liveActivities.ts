@@ -1,58 +1,64 @@
 /**
- * อัปเดตรายการกิจกรรมแบบเรียลไทม์บนหน้าสาธารณะ (หน้าแรก / /activities)
+ * อัปเดตรายการกิจกรรมแบบเรียลไทม์บนหน้าสาธารณะจาก Neon PostgreSQL
  *
- * ใช้ "delta listener": ฟังเฉพาะกิจกรรมที่ updatedAt ใหม่กว่าเวลาที่โหลดหน้า
- * → ตอนเริ่มแทบไม่อ่านเอกสารเลย (รายการแรกมาจาก API แบบ lean อยู่แล้ว)
- *   และหลังจากนั้นอ่านเฉพาะกิจกรรมที่เพิ่งเปลี่ยน (เปิด/ปิดรับ, ที่นั่ง, แก้ไขข้อมูล)
- *
- * ทุกจุดที่แก้กิจกรรมต้องอัปเดต updatedAt (ลงทะเบียน, เปิด/ปิด, แก้ไข) จึงจะส่งถึงหน้าจอทันที
- * Firebase SDK โหลดแบบ dynamic import หลังหน้าแรกพร้อมแล้ว — ไม่เพิ่ม JS ตอนโหลดครั้งแรก
+ * ใช้ delta polling ไปยัง GET /api/activities?since=<ms> ทุก 25 วินาทีเฉพาะเมื่อแท็บเปิดอยู่
+ * - ดึงเฉพาะกิจกรรมที่มี updated_at ใหม่กว่าครั้งก่อน (payload เล็กมาก แทบเป็น 0 ถ้าไม่มีอะไรเปลี่ยน)
+ * - ไม่โหลด Firebase SDK เข้าหน้าสาธารณะเลย
  */
-import { toActivityListItem, type ActivityListItem } from '@/lib/activitiesList';
+import type { ActivityListItem } from '@/lib/activitiesList';
 
 export type LiveStatus = 'connecting' | 'live' | 'offline';
+
+const POLL_INTERVAL_MS = 25_000;
 
 export function subscribeActivityChanges(
   sinceMs: number,
   onChange: (items: ActivityListItem[]) => void,
   onStatus: (s: LiveStatus) => void
 ): () => void {
-  let unsub: (() => void) | null = null;
   let cancelled = false;
+  let cursor = sinceMs;
+  let timer: number | null = null;
+  let controller: AbortController | null = null;
+
   onStatus('connecting');
 
-  (async () => {
+  const poll = async () => {
+    if (cancelled || document.visibilityState !== 'visible') return;
+    controller?.abort();
+    controller = new AbortController();
     try {
-      const [{ collection, query, where, onSnapshot, Timestamp }, { db }] = await Promise.all([
-        import('firebase/firestore'),
-        import('@/lib/firebase'),
-      ]);
+      const res = await fetch(`/api/activities?since=${encodeURIComponent(String(cursor))}`, {
+        cache: 'no-store',
+        signal: controller.signal,
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const json = (await res.json()) as {
+        activities?: ActivityListItem[];
+        syncedAt?: number;
+      };
       if (cancelled) return;
-      // ย้อนเวลาเผื่อนาฬิกาเครื่องผู้ใช้ไม่ตรง / เหตุการณ์ระหว่างโหลดหน้า
-      const since = Timestamp.fromMillis(Math.max(0, sinceMs - 60_000));
-      const q = query(collection(db, 'activityQRCodes'), where('updatedAt', '>', since));
-      unsub = onSnapshot(
-        q,
-        { includeMetadataChanges: false },
-        (snap) => {
-          onStatus('live');
-          const changed: ActivityListItem[] = [];
-          for (const ch of snap.docChanges()) {
-            if (ch.type === 'removed') continue;
-            const item = toActivityListItem(ch.doc.id, ch.doc.data() as Record<string, unknown>);
-            if (item) changed.push(item);
-          }
-          if (changed.length) onChange(changed);
-        },
-        () => onStatus('offline')
-      );
+      onStatus('live');
+      if (typeof json.syncedAt === 'number') {
+        cursor = json.syncedAt;
+      }
+      if (Array.isArray(json.activities) && json.activities.length > 0) {
+        onChange(json.activities);
+      }
     } catch {
-      onStatus('offline');
+      if (!cancelled) onStatus('offline');
+    } finally {
+      if (!cancelled) {
+        timer = window.setTimeout(poll, POLL_INTERVAL_MS);
+      }
     }
-  })();
+  };
+
+  void poll();
 
   return () => {
     cancelled = true;
-    unsub?.();
+    controller?.abort();
+    if (timer !== null) window.clearTimeout(timer);
   };
 }

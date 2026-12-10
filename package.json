@@ -25,6 +25,7 @@
     "firebase": "^13.4.0",
     "firebase-admin": "^13.10.0",
     "googleapis": "^190.0.0",
+    "jsqr": "^1.4.0",
     "lucide-react": "^1.85.0",
     "next": "^16.4.6",
     "next-themes": "^0.4.6",
@@ -34,7 +35,8 @@
     "react-dom": "^19.3.1",
     "react-easy-crop": "^6.2.5",
     "server-only": "^0.0.1",
-    "tailwind-merge": "^3.7.2"
+    "tailwind-merge": "^3.7.2",
+    "xlsx": "^0.18.5"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
@@ -46,18 +48,20 @@
     "eslint": "^10.16.0",
     "eslint-config-next": "^16.4.6",
     "globals": "^17.15.0",
+    "playwright": "^1.65.2",
     "postcss": "^8.5.34",
     "tailwindcss": "^4.3.5",
     "typescript": "~6.0.3",
-    "typescript-eslint": "^8.74.0",
-    "xlsx": "^0.18.5"
+    "typescript-eslint": "^8.74.0"
   },
   "scripts": {
     "dev": "node --dns-result-order=ipv4first ./node_modules/next/dist/bin/next dev",
     "build": "next build",
     "build:thai-schools": "node scripts/build-thai-schools.js",
     "start": "next start",
+    "db:setup": "node scripts/db-setup.mjs",
+    "migrate:activities-db": "node scripts/migrate-activities-to-db.mjs",
     "lint": "eslint .",
-    "test": "node --experimental-strip-types --test src/lib/eventMatchCore.test.ts src/lib/surveyWindow.test.ts src/lib/dynamicQrToken.test.ts src/lib/mediaMigrationCore.test.ts src/lib/surveyModel.test.ts src/lib/signupEligibility.test.ts"
+    "test": "node --experimental-strip-types --test src/lib/eventMatchCore.test.ts src/lib/eventCardDesign.test.ts src/lib/contactLinks.test.ts src/lib/contactAvatar.test.ts src/lib/psuNetworkAccess.test.ts src/lib/signupBuddy.test.ts src/lib/signupActivityLink.test.ts src/lib/signupPageTabs.test.ts src/lib/activityEligibility.test.ts src/lib/eventMasterSheetCore.test.ts src/lib/surveyWindow.test.ts src/lib/dynamicQrToken.test.ts src/lib/mediaMigrationCore.test.ts src/lib/surveyModel.test.ts src/lib/signupEligibility.test.ts src/lib/heroCover.test.ts src/lib/loginProviders.test.ts src/lib/mfaCore.test.ts src/lib/lastLoginAccount.test.ts src/lib/firebaseJwtVerify.test.ts src/lib/signupImport.test.ts src/lib/adminPermissions.test.ts"
   }
 }

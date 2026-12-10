@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { api, downloadCsv, Group, Segmented, ToggleRow, type AdminApplication, type AdminForm } from './shared';
+import MasterSheetPanel from './MasterSheetPanel';
 import { formatAnswerForDisplay } from '@/lib/surveyModel';
 import { formatThai } from '@/lib/datetime';
 
@@ -213,11 +214,13 @@ export default function SheetsShare({ form, onFormChange }: { form: AdminForm; o
   };
 
   return (
-    <div className="animate-section space-y-4">
+    <div className="animate-section space-y-5">
+      <MasterSheetPanel eventKey={form.eventKey || '_all'} />
+
       <Group
         icon={<FileSpreadsheet className="h-5 w-5" />}
-        title="Google Sheets แบบอัปเดตอัตโนมัติ"
-        description="ข้อมูลผู้สมัครไหลเข้าชีตเอง ไม่ต้องดาวน์โหลดซ้ำ — แชร์ชีตให้ทีมงานดูได้ทันที"
+        title="ส่งออกเฉพาะฟอร์มนี้ (แยกเดี่ยว)"
+        description="ใช้เมื่อต้องการดึงข้อมูลเฉพาะฟอร์มนี้เพียงแท็บเดียว — หากต้องการรวมทุกชั้นปี + ผลจับคู่ + คำใบ้ ใช้ “ชีตรวม Google Sheets” ด้านบนได้เลย"
       >
         {!form.exportToken ? (
           <div className="rounded-2xl border border-dashed border-border p-5 text-center">

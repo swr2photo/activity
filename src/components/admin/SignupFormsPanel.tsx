@@ -12,6 +12,7 @@ import {
   Copy,
   Download,
   ExternalLink,
+  FileSpreadsheet,
   FileText,
   GraduationCap,
   Inbox,
@@ -40,8 +41,10 @@ import { SurveyFields } from '@/components/activity/SurveyFields';
 import { clearLocalDraft, formatDraftTime, loadLocalDraft, saveLocalDraft } from '@/lib/formDraft';
 import { ACCENT_OPTIONS, ACCENT_PALETTE, accentVars } from '@/lib/signupTheme';
 import EventDetails, { hasEventDetails } from '@/components/event/EventDetails';
+import { ContactAnswerLinks } from '@/components/event/ContactLinksBar';
 import { useRealtimeSignal } from '@/lib/useRealtimeSignal';
 import type { FormRole } from '@/lib/signup';
+import { buddyRoleLabel, DEFAULT_CLUE_WINDOW, pairLabels, type ClueWindow, type PairKind } from '@/lib/signupBuddy';
 import { useConfirm } from '@/components/providers/ConfirmDialogProvider';
 import { PageHeader } from './shared/PageHeader';
 import { Card, CardContent } from '@/components/ui/card';
@@ -57,6 +60,7 @@ import CountUp from '@/components/graphics/CountUp';
 import EmptyIllustration from '@/components/graphics/EmptyIllustration';
 import EligibilityConfigurator from './signup/EligibilityConfigurator';
 import PlaceSearchInput from '@/components/maps/PlaceSearchInput';
+import ScheduleEditor from './signup/ScheduleEditor';
 import {
   api,
   downloadCsv,
@@ -75,6 +79,10 @@ import {
   type FormStatus,
 } from './signup/shared';
 import type { PendingCover } from './signup/CoverUploader';
+import {
+  AddApplicationDialog,
+  ImportApplicationsDialog,
+} from './signup/SignupApplicationModals';
 
 const SurveyBuilder = dynamic(() => import('./SurveyBuilder'), { ssr: false, loading: () => <Skeleton className="h-64 rounded-2xl" /> });
 const SheetsShare = dynamic(() => import('./signup/SheetsShare'), { ssr: false, loading: () => <Skeleton className="h-80 rounded-2xl" /> });
@@ -82,8 +90,17 @@ const EventMatchPanel = dynamic(() => import('./signup/EventMatchPanel'), { ssr:
 const CoverUploader = dynamic(() => import('./signup/CoverUploader'), { ssr: false, loading: () => <Skeleton className="aspect-[16/6] w-full rounded-xl" /> });
 const AnnouncementsPanel = dynamic(() => import('./signup/AnnouncementsPanel'), { ssr: false, loading: () => <Skeleton className="h-64 rounded-2xl" /> });
 const EventCardDesigner = dynamic(() => import('./signup/EventCardDesigner'), { ssr: false, loading: () => <Skeleton className="h-[32rem] rounded-2xl" /> });
+const MasterSheetPanel = dynamic(() => import('./signup/MasterSheetPanel'), { ssr: false, loading: () => <Skeleton className="h-96 rounded-2xl" /> });
 
 type NotApplied = { student_id: string; title: string | null; first_name: string; last_name: string; linked: boolean };
+type ActivityOption = {
+  activityCode: string;
+  activityName: string;
+  startDateTime?: string | null;
+  endDateTime?: string | null;
+  isActive?: boolean;
+  surveyConfig?: { enabled?: boolean; questions?: unknown[] } | null;
+};
 
 const STATUS_LABEL: Record<FormStatus, { label: string; variant: 'success' | 'info' | 'secondary' | 'warning' }> = {
   open: { label: 'เปิดรับสมัคร', variant: 'success' },
@@ -107,10 +124,12 @@ const DEFAULT_RSVP = 'จะเข้าร่วมงานรับน้อ�
 /** ระบบสมัครเข้าร่วมงาน — ฟอร์มน้อง/พี่, ตั้งค่าละเอียด, แชร์ Google Sheets, จับคู่พี่-น้อง และบัตรเข้างาน */
 export default function SignupFormsPanel() {
   const [forms, setForms] = useState<AdminForm[] | null>(null);
+  const [activities, setActivities] = useState<ActivityOption[]>([]);
   const [configured, setConfigured] = useState(true);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
-  const [view, setView] = useState<'forms' | 'announcements'>('forms');
+  const [view, setView] = useState<'forms' | 'sheets' | 'announcements'>('forms');
+  const [sheetEventKey, setSheetEventKey] = useState<string>('');
 
   const loadForms = useCallback(async () => {
     try {
@@ -127,6 +146,17 @@ export default function SignupFormsPanel() {
   useEffect(() => {
     void loadForms();
   }, [loadForms]);
+  useEffect(() => {
+    let alive = true;
+    api<{ activities?: ActivityOption[] }>('/api/admin/activities')
+      .then((res) => {
+        if (alive && Array.isArray(res.activities)) setActivities(res.activities);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
   // อัปเดตสด: จำนวนผู้สมัคร/สถานะฟอร์มเปลี่ยน → ดึงรายการใหม่ทันที
   useRealtimeSignal(['signup-forms'], () => void loadForms());
 
@@ -150,10 +180,11 @@ export default function SignupFormsPanel() {
         }
       />
 
-      <div role="tablist" aria-label="มุมมอง" className="inline-flex gap-1 rounded-2xl border border-border bg-muted/40 p-1">
+      <div role="tablist" aria-label="มุมมอง" className="inline-flex flex-wrap gap-1 rounded-2xl border border-border bg-muted/40 p-1">
         {(
           [
             { k: 'forms', label: 'ฟอร์มสมัคร', icon: ClipboardPenLine },
+            { k: 'sheets', label: 'ชีตรวม Sheets', icon: FileSpreadsheet },
             { k: 'announcements', label: 'ประกาศ', icon: Megaphone },
           ] as const
         ).map((t) => (
@@ -173,6 +204,14 @@ export default function SignupFormsPanel() {
           </button>
         ))}
       </div>
+
+      {view === 'sheets' && configured && (
+        <MasterSheetPanel
+          eventKey={sheetEventKey || eventKeys[0] || '_all'}
+          eventKeys={eventKeys}
+          onSelectEventKey={setSheetEventKey}
+        />
+      )}
 
       {view === 'announcements' && configured && <AnnouncementsPanel forms={forms ?? []} eventKeys={eventKeys} />}
 
@@ -232,7 +271,9 @@ export default function SignupFormsPanel() {
                   </div>
                   <p className="mt-1 truncate font-mono text-[11px] text-muted-foreground">/signup/{f.slug}</p>
                   <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs font-semibold text-muted-foreground">
-                    <span className={cn('rounded-md px-1.5 py-0.5 text-[10px] font-bold', ROLE_UI[f.role].cls)}>{ROLE_UI[f.role].label}</span>
+                    <span className={cn('rounded-md px-1.5 py-0.5 text-[10px] font-bold', ROLE_UI[f.role].cls)}>
+                      {f.role === 'participant' ? ROLE_UI[f.role].label : buddyRoleLabel(f.role, f.pairKind)}
+                    </span>
                     {f.eventKey && <span className="truncate rounded-md bg-muted px-1.5 py-0.5 font-mono text-[10px]">{f.eventKey}</span>}
                     <span className="ml-auto flex items-center gap-1">
                       <Users className="h-3.5 w-3.5" />
@@ -251,6 +292,7 @@ export default function SignupFormsPanel() {
               key={selected.id}
               form={selected}
               eventKeys={eventKeys}
+              activities={activities}
               onSaved={patchForm}
               onFormChange={patchForm}
               onDeleted={async () => {
@@ -458,12 +500,14 @@ type Tab = 'settings' | 'questions' | 'applicants' | 'share' | 'match' | 'card';
 function FormEditor({
   form,
   eventKeys,
+  activities,
   onSaved,
   onFormChange,
   onDeleted,
 }: {
   form: AdminForm;
   eventKeys: string[];
+  activities: ActivityOption[];
   onSaved: (f: AdminForm) => void;
   onFormChange: (f: AdminForm) => void;
   onDeleted: () => void;
@@ -475,8 +519,19 @@ function FormEditor({
   const [draftSavedAt, setDraftSavedAt] = useState<number | null>(null);
   const [draft, setDraft] = useState<AdminForm>(() => {
     const saved = loadLocalDraft<ReturnType<typeof toPayload>>(draftStorageKey);
-    if (saved?.data && JSON.stringify(saved.data) !== JSON.stringify(toPayload(form))) {
-      return { ...form, ...saved.data };
+    const serverUpdatedMs = form.updatedAt ? Date.parse(form.updatedAt) : 0;
+    if (saved?.data) {
+      // ถ้าข้อมูลบนเซิร์ฟเวอร์อัปเดตใหม่กว่าฉบับร่างในเครื่อง ห้ามนำฉบับร่างเก่ามาทับ (กันค่าที่แก้บนเซิร์ฟเวอร์หาย)
+      if (Number.isFinite(serverUpdatedMs) && serverUpdatedMs > 0 && saved.savedAt < serverUpdatedMs) {
+        clearLocalDraft(draftStorageKey);
+        return form;
+      }
+      if (JSON.stringify(saved.data) !== JSON.stringify(toPayload(form))) {
+        const cleanData = Object.fromEntries(
+          Object.entries(saved.data).filter(([, v]) => v !== undefined)
+        ) as Partial<AdminForm>;
+        return { ...form, ...cleanData };
+      }
     }
     return form;
   });
@@ -491,7 +546,12 @@ function FormEditor({
   // แจ้งเตือนเมื่อกู้คืนฉบับร่างที่แก้ไขค้างไว้จาก localStorage
   useEffect(() => {
     const saved = loadLocalDraft<ReturnType<typeof toPayload>>(draftStorageKey);
-    if (saved?.data && JSON.stringify(saved.data) !== JSON.stringify(toPayload(form))) {
+    const serverUpdatedMs = form.updatedAt ? Date.parse(form.updatedAt) : 0;
+    if (
+      saved?.data &&
+      (!Number.isFinite(serverUpdatedMs) || serverUpdatedMs <= 0 || saved.savedAt >= serverUpdatedMs) &&
+      JSON.stringify(saved.data) !== JSON.stringify(toPayload(form))
+    ) {
       setDraftRestoredAt(saved.savedAt);
       setDraftSavedAt(saved.savedAt);
     }
@@ -770,10 +830,13 @@ function FormEditor({
                 <Field label="การแต่งกาย" hint="ไม่บังคับ">
                   <Input value={draft.eventDress ?? ''} maxLength={200} onChange={(e) => set('eventDress', e.target.value)} placeholder="เช่น เสื้อชุมนุม / ชุดนักศึกษา" />
                 </Field>
-                <Field label="สิ่งที่ต้องเตรียม" hint="ไม่บังคับ">
-                  <Input value={draft.eventBring ?? ''} maxLength={500} onChange={(e) => set('eventBring', e.target.value)} placeholder="เช่น บัตรนักศึกษา ขวดน้ำ" />
+                <Field label="สิ่งที่ต้องเตรียม" hint="ไม่บังคับ — คั่นด้วยจุลภาค (,) จะแสดงเป็นเช็กลิสต์">
+                  <Input value={draft.eventBring ?? ''} maxLength={500} onChange={(e) => set('eventBring', e.target.value)} placeholder="เช่น บัตรนักศึกษา, ขวดน้ำ, ปากกา" />
                 </Field>
-                <Field label="รายละเอียดเพิ่มเติม" hint="ไม่บังคับ — กำหนดการ ข้อควรรู้ ฯลฯ (เว้นบรรทัดเพื่อขึ้นย่อหน้าใหม่)" className="sm:col-span-2">
+                <Field label="กำหนดการ" hint="ไม่บังคับ — ผู้สมัครจะเห็นเป็นไทม์ไลน์ และไฮไลต์ช่วงที่กำลังเกิดขึ้นในวันงาน" className="sm:col-span-2">
+                  <ScheduleEditor value={draft.eventSchedule ?? []} onChange={(v) => set('eventSchedule', v)} />
+                </Field>
+                <Field label="รายละเอียดเพิ่มเติม" hint="ไม่บังคับ — ข้อควรรู้ ฯลฯ (เว้นบรรทัดเพื่อขึ้นย่อหน้าใหม่)" className="sm:col-span-2">
                   <Textarea rows={3} value={draft.description ?? ''} onChange={(e) => set('description', e.target.value)} />
                 </Field>
               </div>
@@ -785,7 +848,7 @@ function FormEditor({
               )}
             </Group>
 
-            <Group icon={<Network className="h-5 w-5" />} title="งานและบทบาท" description="ฟอร์มน้องและพี่ที่ใช้รหัสงานเดียวกันจะจับคู่พี่-น้องรหัสและใช้บัตรเข้างานร่วมกัน">
+            <Group icon={<Network className="h-5 w-5" />} title="งานและบทบาท" description="ฟอร์มน้องและพี่ที่ใช้รหัสงานเดียวกันจะจับคู่และแสดงคำใบ้ร่วมกัน">
               <div className="grid gap-4 sm:grid-cols-2">
                 <Field label="บทบาทของผู้สมัครฟอร์มนี้">
                   <Segmented
@@ -793,8 +856,8 @@ function FormEditor({
                     onChange={(v) => set('role', v)}
                     options={[
                       { value: 'participant', label: 'ทั่วไป' },
-                      { value: 'junior', label: 'น้องรหัส' },
-                      { value: 'senior', label: 'พี่รหัส' },
+                      { value: 'junior', label: pairLabels(draft.pairKind).junior },
+                      { value: 'senior', label: pairLabels(draft.pairKind).senior },
                     ]}
                   />
                 </Field>
@@ -810,6 +873,73 @@ function FormEditor({
                       <option key={k} value={k} />
                     ))}
                   </datalist>
+                </Field>
+                {draft.role !== 'participant' && (
+                  <Field
+                    label="รูปแบบคำเรียกพี่–น้อง"
+                    hint="ใช้แสดงบนหน้าฟอร์ม บัตรเข้างาน ผลจับคู่ และส่วนคำใบ้ของงานนี้"
+                    className="sm:col-span-2"
+                  >
+                    <Segmented<PairKind>
+                      value={draft.pairKind ?? 'code'}
+                      onChange={(v) => set('pairKind', v)}
+                      options={[
+                        { value: 'code', label: 'พี่รหัส / น้องรหัส' },
+                        { value: 'raffle', label: 'พี่ฉลาก / น้องฉลาก' },
+                      ]}
+                    />
+                  </Field>
+                )}
+                <Field
+                  label="เชื่อมกับกิจกรรมในระบบเช็กอิน / แบบประเมิน (ถ้ามี)"
+                  hint="เมื่อเชื่อมแล้ว หน้าใบสมัครและประวัติของนักศึกษาจะแสดงสถานะกิจกรรมจริงอัตโนมัติ (รอวันงาน → เปิดลงทะเบียนเข้าร่วมงาน → เปิดทำแบบประเมิน → เสร็จสิ้น / สิ้นสุดกิจกรรม) และเช็กอินบัตรเข้างานจะซิงก์ข้ามระบบให้ทันที"
+                  className="sm:col-span-2"
+                >
+                  <div className="space-y-2">
+                    <CustomSelect
+                      value={draft.linkedActivityCode ?? ''}
+                      onChange={(v) => set('linkedActivityCode', v ? v.toUpperCase() : null)}
+                      placeholder="ไม่เชื่อมกิจกรรม"
+                      options={[
+                        { value: '', label: 'ไม่เชื่อมกิจกรรม' },
+                        ...activities.map((a) => ({
+                          value: a.activityCode.toUpperCase(),
+                          label: a.activityName,
+                          badge: a.surveyConfig?.enabled ? 'มีแบบประเมิน' : a.isActive ? 'เปิดอยู่' : 'ปิดอยู่',
+                        })),
+                        ...(draft.linkedActivityCode &&
+                        !activities.some((a) => a.activityCode.toUpperCase() === draft.linkedActivityCode?.toUpperCase())
+                          ? [{ value: draft.linkedActivityCode.toUpperCase(), label: `รหัส ${draft.linkedActivityCode.toUpperCase()}` }]
+                          : []),
+                      ]}
+                    />
+                    {draft.linkedActivityCode && (() => {
+                      const matched = activities.find(
+                        (a) => a.activityCode.toUpperCase() === draft.linkedActivityCode?.toUpperCase()
+                      );
+                      return (
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/25 bg-emerald-500/[0.05] px-3 py-2 text-xs">
+                          <div className="min-w-0">
+                            <p className="truncate font-semibold text-foreground">
+                              {matched?.activityName || draft.linkedActivityCode}
+                            </p>
+                            <p className="font-mono text-[11px] text-muted-foreground">
+                              รหัส: {draft.linkedActivityCode}
+                              {matched?.startDateTime
+                                ? ` · ${formatThai(new Date(matched.startDateTime), { dateStyle: 'medium', timeStyle: 'short' })}`
+                                : ''}
+                            </p>
+                          </div>
+                          <Button size="sm" variant="outline" asChild className="h-7 rounded-lg text-[11px]">
+                            <a href={`/register?activity=${encodeURIComponent(draft.linkedActivityCode)}`} target="_blank" rel="noopener noreferrer">
+                              <ExternalLink className="h-3 w-3" />
+                              หน้ากิจกรรม
+                            </a>
+                          </Button>
+                        </div>
+                      );
+                    })()}
+                  </div>
                 </Field>
               </div>
             </Group>
@@ -885,38 +1015,227 @@ function FormEditor({
               </div>
             </Group>
 
-            {draft.role === 'senior' && (
-              <Group icon={<Lightbulb className="h-5 w-5" />} title="คำใบ้สำหรับน้องรหัส" description="คำตอบของพี่ในคำถามที่เลือกจะแสดงให้น้องรหัสเห็นเป็นคำใบ้ (ก่อนเฉลยชื่อ)">
-                {draft.form.questions.length === 0 ? (
-                  <p className="text-sm text-muted-foreground">ยังไม่มีคำถาม — เพิ่มในแท็บ “คำถาม” ก่อน</p>
-                ) : (
-                  <div className="grid gap-1.5 sm:grid-cols-2">
-                    {draft.form.questions.map((q) => {
-                      const on = draft.clueQuestionIds.includes(q.id);
-                      return (
-                        <label
-                          key={q.id}
-                          className={cn(
-                            'flex cursor-pointer items-center gap-2.5 rounded-xl border px-3 py-2 text-sm transition-colors',
-                            on ? 'border-amber-500/50 bg-amber-500/10' : 'border-border hover:border-amber-500/30'
-                          )}
-                        >
-                          <input
-                            type="checkbox"
-                            checked={on}
-                            onChange={(e) =>
-                              set('clueQuestionIds', e.target.checked ? [...draft.clueQuestionIds, q.id] : draft.clueQuestionIds.filter((x) => x !== q.id))
-                            }
-                            className="h-4 w-4 accent-amber-500"
-                          />
-                          <span className="min-w-0 truncate">{q.question}</span>
-                        </label>
-                      );
-                    })}
+            {draft.role === 'senior' && (() => {
+              const labels = pairLabels(draft.pairKind);
+              const cw: ClueWindow = draft.clueWindow ?? DEFAULT_CLUE_WINDOW;
+              const setCw = (patch: Partial<ClueWindow>) => set('clueWindow', { ...cw, ...patch });
+              const addQuickClueQuestion = () => {
+                const nextNum = draft.clueQuestionIds.length + 1;
+                const newId = `clue_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
+                const sections = draft.form.sections ?? [];
+                const clueSec = sections.find((s) => s.id === 'clues');
+                const nextSections = clueSec
+                  ? sections
+                  : [
+                      ...(sections.length ? sections : [{ id: 'general', label: `ข้อมูล${labels.senior}`, order: 0 }]),
+                      {
+                        id: 'clues',
+                        label: `คำใบ้ให้${labels.junior}`,
+                        description: `${labels.junior}จะเห็นคำใบ้เหล่านี้ (ไม่เห็นชื่อ) จนกว่าจะถึงเวลาเฉลย`,
+                        order: sections.length || 1,
+                      },
+                    ];
+                setDraft((d) => ({
+                  ...d,
+                  form: {
+                    sections: nextSections,
+                    questions: [
+                      ...d.form.questions,
+                      {
+                        id: newId,
+                        type: 'text',
+                        question: `คำใบ้ที่ ${nextNum} จาก${labels.senior}`,
+                        required: true,
+                        sectionId: 'clues',
+                      },
+                    ],
+                  },
+                  clueQuestionIds: [...d.clueQuestionIds, newId],
+                }));
+              };
+
+              return (
+                <Group
+                  icon={<Lightbulb className="h-5 w-5" />}
+                  title={`คำใบ้จาก${labels.senior} (ให้${labels.junior})`}
+                  description={`คำตอบของ${labels.senior}ในคำถามที่เลือกจะแสดงให้${labels.junior}เห็นเป็นคำใบ้ก่อนเฉลยชื่อ — และตั้งเวลาเปิดกรอกคำใบ้แยกจากฟอร์มรับสมัครได้`}
+                >
+                  <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-muted-foreground">
+                      เลือกคำถามที่เป็นคำใบ้ ({draft.clueQuestionIds.length} ข้อ)
+                    </span>
+                    <Button type="button" size="sm" variant="outline" onClick={addQuickClueQuestion} className="h-8 rounded-xl text-xs">
+                      <Plus className="h-3.5 w-3.5" />
+                      เพิ่มคำถามคำใบ้
+                    </Button>
                   </div>
-                )}
-              </Group>
-            )}
+
+                  {draft.form.questions.length === 0 ? (
+                    <p className="text-sm text-muted-foreground">ยังไม่มีคำถาม — กด “เพิ่มคำถามคำใบ้” หรือเพิ่มในแท็บ “คำถาม” ก่อน</p>
+                  ) : (
+                    <div className="grid gap-1.5 sm:grid-cols-2">
+                      {draft.form.questions.map((q) => {
+                        const on = draft.clueQuestionIds.includes(q.id);
+                        return (
+                          <label
+                            key={q.id}
+                            className={cn(
+                              'flex cursor-pointer items-center gap-2.5 rounded-xl border px-3 py-2 text-sm transition-colors',
+                              on ? 'border-amber-500/50 bg-amber-500/10' : 'border-border hover:border-amber-500/30'
+                            )}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={on}
+                              onChange={(e) =>
+                                set('clueQuestionIds', e.target.checked ? [...draft.clueQuestionIds, q.id] : draft.clueQuestionIds.filter((x) => x !== q.id))
+                              }
+                              className="h-4 w-4 accent-amber-500"
+                            />
+                            <span className="min-w-0 truncate">{q.question}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  <div className="mt-4 space-y-3 rounded-2xl border border-amber-500/25 bg-amber-500/[0.04] p-3.5">
+                    {(() => {
+                      const y1 = firstYearCohort();
+                      const year2Prefix = String(y1 - 1);
+                      const allowed = cw.allowedPrefixes ?? [];
+                      const prefixPool = Array.from(
+                        new Set([
+                          year2Prefix,
+                          String(y1 - 2),
+                          String(y1 - 3),
+                          ...draft.idPrefixes.filter((p) => /^\d{2}$/.test(p)),
+                          ...allowed,
+                        ])
+                      ).sort((a, b) => Number(b) - Number(a));
+                      const isAllYears = allowed.length === 0;
+                      const isOnlyYear2 = allowed.length === 1 && allowed[0] === year2Prefix;
+                      const togglePrefix = (p: string) => {
+                        const current = isAllYears ? prefixPool : allowed;
+                        const next = current.includes(p) ? current.filter((x) => x !== p) : [...current, p];
+                        // เลือกครบทุกชั้นปี (หรือเอาออกหมด) → กลับเป็นทุกชั้นปี ([])
+                        setCw({
+                          allowedPrefixes: next.length === 0 || next.length === prefixPool.length ? [] : next,
+                        });
+                      };
+                      const labelOf = (p: string) =>
+                        /^\d{2}$/.test(p) ? `${yearLabel(Number(p))} (รหัส ${p})` : `รหัสขึ้นต้น ${p}`;
+
+                      return (
+                        <div className="space-y-2 pb-2 border-b border-amber-500/20">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-xs font-bold text-foreground">ชั้นปีที่ให้กรอกคำใบ้</span>
+                            <div className="flex flex-wrap gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setCw({ allowedPrefixes: [year2Prefix] })}
+                                className={cn(
+                                  'rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-colors',
+                                  isOnlyYear2
+                                    ? 'border-amber-600 bg-amber-500 text-white'
+                                    : 'border-border bg-background text-muted-foreground hover:text-foreground'
+                                )}
+                              >
+                                เฉพาะปี 2 (รหัส {year2Prefix})
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setCw({ allowedPrefixes: [] })}
+                                className={cn(
+                                  'rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-colors',
+                                  isAllYears
+                                    ? 'border-amber-600 bg-amber-500 text-white'
+                                    : 'border-border bg-background text-muted-foreground hover:text-foreground'
+                                )}
+                              >
+                                ทุกชั้นปี
+                              </button>
+                            </div>
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {prefixPool.map((p) => {
+                              const on = isAllYears || allowed.includes(p);
+                              return (
+                                <button
+                                  key={p}
+                                  type="button"
+                                  aria-pressed={on}
+                                  onClick={() => togglePrefix(p)}
+                                  className={cn(
+                                    'inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition-colors',
+                                    on
+                                      ? 'border-amber-500/60 bg-amber-500/15 text-amber-900 dark:text-amber-200'
+                                      : 'border-border bg-background text-muted-foreground hover:bg-muted'
+                                  )}
+                                >
+                                  <span
+                                    className={cn(
+                                      'flex h-3.5 w-3.5 items-center justify-center rounded-full border',
+                                      on ? 'border-amber-600 bg-amber-500 text-white' : 'border-muted-foreground/40'
+                                    )}
+                                  >
+                                    {on && <Check className="h-2.5 w-2.5 stroke-[3]" />}
+                                  </span>
+                                  {labelOf(p)}
+                                </button>
+                              );
+                            })}
+                          </div>
+                          <p className="text-[11px] text-muted-foreground">
+                            {isAllYears
+                              ? `ทุกชั้นปีที่สมัครในฟอร์มนี้จะเห็นและกรอกคำใบ้ได้`
+                              : `ให้กรอกคำใบ้เฉพาะ ${allowed.map(labelOf).join(', ')} — ชั้นปีอื่นสมัครได้ตามปกติโดยไม่ต้องกรอกคำใบ้`}
+                          </p>
+                        </div>
+                      );
+                    })()}
+
+                    <ToggleRow
+                      title="ตั้งเวลากรอกคำใบ้แยกจากฟอร์มรับสมัคร"
+                      description={`เปิด = ${labels.senior}ลงทะเบียนก่อนโดยไม่ต้องกรอกคำใบ้ แล้วค่อยมากรอก/แก้ไขคำใบ้ตามช่วงเวลาด้านล่างได้แม้ปิดรับสมัครแล้ว`}
+                      checked={cw.separate}
+                      onChange={(v) => setCw({ separate: v, isOpen: v ? cw.isOpen || true : false })}
+                    />
+                    {cw.separate && (
+                      <div className="space-y-3 border-t border-amber-500/20 pt-3">
+                        <ToggleRow
+                          title={cw.isOpen ? 'เปิดให้กรอกคำใบ้อยู่' : 'ปิดการกรอกคำใบ้'}
+                          description="ปิดไว้ก่อนระหว่างเตรียมรอบ — เปิดเมื่อพร้อม (ใช้ร่วมกับเวลาเปิด–ปิดด้านล่าง)"
+                          checked={cw.isOpen}
+                          onChange={(v) => setCw({ isOpen: v })}
+                        />
+                        <div className="grid gap-3 sm:grid-cols-2">
+                          <Field label="เปิดกรอกคำใบ้ตั้งแต่" hint="เว้นว่าง = ทันทีที่เปิด">
+                            <Input
+                              type="datetime-local"
+                              value={toLocalInput(cw.opensAt)}
+                              onChange={(e) => setCw({ opensAt: fromLocalInput(e.target.value) })}
+                            />
+                          </Field>
+                          <Field label="ปิดกรอกคำใบ้เมื่อ" hint="เว้นว่าง = ไม่มีกำหนด">
+                            <Input
+                              type="datetime-local"
+                              value={toLocalInput(cw.closesAt)}
+                              onChange={(e) => setCw({ closesAt: fromLocalInput(e.target.value) })}
+                            />
+                          </Field>
+                        </div>
+                        {draft.clueQuestionIds.length === 0 && (
+                          <p className="text-xs font-medium text-amber-700 dark:text-amber-300">
+                            อย่าลืมติ๊กเลือกหรือเพิ่มคำถามคำใบ้อย่างน้อย 1 ข้อด้านบน เพื่อให้{labels.senior}มีช่องสำหรับกรอกคำใบ้
+                          </p>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </Group>
+              );
+            })()}
 
             <div className="flex justify-end border-t border-border pt-4">
               <Button variant="ghost" onClick={() => void remove()} className="motion-trigger text-rose-600 hover:bg-rose-500/10 hover:text-rose-600">
@@ -971,6 +1290,9 @@ function Applicants({ form }: { form: AdminForm }) {
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [expanded, setExpanded] = useState<number | null>(null);
   const [editingApp, setEditingApp] = useState<AdminApplication | null>(null);
+  const [addOpen, setAddOpen] = useState(false);
+  const [addPrefill, setAddPrefill] = useState<NotApplied | null>(null);
+  const [importOpen, setImportOpen] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(
@@ -1168,19 +1490,35 @@ function Applicants({ form }: { form: AdminForm }) {
         </div>
       )}
 
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-        <div className="relative flex-1">
+      <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+        <div className="relative min-w-[200px] flex-1">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
           <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="ค้นหารหัส ชื่อ หรืออีเมล…" className="pl-9" />
         </div>
-        <Button variant="outline" onClick={() => void load()} className="motion-trigger">
-          <RefreshCw className="mi mi-spin h-4 w-4" />
-          รีเฟรช
-        </Button>
-        <Button variant="outline" onClick={exportCsv} className="motion-trigger text-emerald-600">
-          <Download className="mi mi-bounce h-4 w-4" />
-          CSV
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            onClick={() => {
+              setAddPrefill(null);
+              setAddOpen(true);
+            }}
+            className="motion-trigger"
+          >
+            <UserPlus className="h-4 w-4" />
+            เพิ่มผู้สมัคร
+          </Button>
+          <Button variant="outline" onClick={() => setImportOpen(true)} className="motion-trigger">
+            <FileSpreadsheet className="h-4 w-4 text-emerald-600" />
+            นำเข้า Excel/CSV
+          </Button>
+          <Button variant="outline" onClick={() => void load()} className="motion-trigger">
+            <RefreshCw className="mi mi-spin h-4 w-4" />
+            รีเฟรช
+          </Button>
+          <Button variant="outline" onClick={exportCsv} className="motion-trigger text-emerald-600">
+            <Download className="mi mi-bounce h-4 w-4" />
+            CSV
+          </Button>
+        </div>
       </div>
 
       {selected.size > 0 && filter !== 'not_applied' && (
@@ -1228,6 +1566,18 @@ function Applicants({ form }: { form: AdminForm }) {
                   </span>
                   <span className="font-mono text-xs text-muted-foreground">{r.student_id}</span>
                   <span className="hidden w-28 text-right text-[11px] text-muted-foreground sm:block">{r.linked ? 'เคยเข้าระบบ' : 'ยังไม่เคยเข้าระบบ'}</span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="h-7 shrink-0 rounded-lg px-2.5 text-xs font-semibold"
+                    onClick={() => {
+                      setAddPrefill(r);
+                      setAddOpen(true);
+                    }}
+                  >
+                    + ลงทะเบียนให้
+                  </Button>
                 </div>
               ))}
             </div>
@@ -1297,12 +1647,18 @@ function Applicants({ form }: { form: AdminForm }) {
                         <p className="text-xs text-muted-foreground">ฟอร์มนี้ไม่มีคำถามเพิ่มเติม</p>
                       ) : (
                         <dl className="grid gap-x-6 gap-y-2 sm:grid-cols-2">
-                          {form.form.questions.map((qq) => (
-                            <div key={qq.id} className="min-w-0">
-                              <dt className="text-[11px] font-semibold text-muted-foreground">{qq.question}</dt>
-                              <dd className="break-words">{formatAnswerForDisplay(qq, a.answers[qq.id], a.otherAnswers[qq.id]) || '—'}</dd>
-                            </div>
-                          ))}
+                          {form.form.questions.map((qq) => {
+                            const val = formatAnswerForDisplay(qq, a.answers[qq.id], a.otherAnswers[qq.id]);
+                            return (
+                              <div key={qq.id} className="min-w-0">
+                                <dt className="text-[11px] font-semibold text-muted-foreground">{qq.question}</dt>
+                                <dd className="break-words">
+                                  <span>{val || '—'}</span>
+                                  {val && <ContactAnswerLinks question={qq.question} answer={val} size="sm" className="mt-1" />}
+                                </dd>
+                              </div>
+                            );
+                          })}
                         </dl>
                       )}
                       {a.adminNote && (
@@ -1347,6 +1703,34 @@ function Applicants({ form }: { form: AdminForm }) {
           onClose={() => setEditingApp(null)}
           onSaved={async () => {
             setEditingApp(null);
+            await load(true);
+          }}
+        />
+      )}
+
+      {addOpen && (
+        <AddApplicationDialog
+          form={form}
+          notApplied={notApplied}
+          prefill={addPrefill}
+          onClose={() => {
+            setAddOpen(false);
+            setAddPrefill(null);
+          }}
+          onSaved={async () => {
+            setAddOpen(false);
+            setAddPrefill(null);
+            await load(true);
+          }}
+        />
+      )}
+
+      {importOpen && (
+        <ImportApplicationsDialog
+          form={form}
+          onClose={() => setImportOpen(false)}
+          onImported={async () => {
+            setImportOpen(false);
             await load(true);
           }}
         />

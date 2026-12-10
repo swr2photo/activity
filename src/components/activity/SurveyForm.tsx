@@ -11,8 +11,7 @@ import {
   RotateCcw,
   Send,
 } from 'lucide-react';
-import { addDoc, collection, serverTimestamp } from 'firebase/firestore';
-import { db } from '../../lib/firebase';
+import { auth } from '../../lib/firebase';
 import {
   getOrderedSections,
   getQuestionSectionId,
@@ -317,23 +316,40 @@ export default function SurveyForm({
         if (v.trim()) cleanOther[k] = v.trim();
       }
 
-      await addDoc(collection(db, 'surveyResponses'), {
-        activityCode,
-        activityDocId,
-        userId,
-        ...(userProfile
-          ? {
-              studentId: userProfile.studentId || '',
-              firstName: userProfile.firstName || '',
-              lastName: userProfile.lastName || '',
-              department: userProfile.department || '',
-              email: userProfile.email || '',
-            }
-          : {}),
-        answers,
-        ...(Object.keys(cleanOther).length > 0 ? { otherAnswers: cleanOther } : {}),
-        timestamp: serverTimestamp(),
+      const currentUser = auth?.currentUser;
+      if (!currentUser) {
+        throw new Error('กรุณาเข้าสู่ระบบก่อนส่งแบบประเมิน');
+      }
+      const idToken = await currentUser.getIdToken();
+      const userName = [userProfile?.firstName, userProfile?.lastName].filter(Boolean).join(' ').trim();
+      const res = await fetch('/api/surveys', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({
+          activityId: activityDocId,
+          activityCode,
+          studentId: userProfile?.studentId || '',
+          userName,
+          answers,
+          otherAnswers: cleanOther,
+          meta: userProfile
+            ? {
+                firstName: userProfile.firstName || '',
+                lastName: userProfile.lastName || '',
+                department: userProfile.department || '',
+                email: userProfile.email || '',
+                activityDocId,
+              }
+            : { activityDocId },
+        }),
       });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(json?.error || 'เกิดข้อผิดพลาดในการส่งแบบประเมิน');
+      }
       try {
         window.localStorage.removeItem(draftKey);
       } catch {}

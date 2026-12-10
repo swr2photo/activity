@@ -364,7 +364,6 @@ export default function MediaMigrationCard({ currentAdmin }: Props) {
 
         {storageError && (
           <Alert variant="warning">
-            <AlertTriangle className="h-4 w-4" />
             <AlertDescription className="space-y-2">
               <p className="font-semibold">
                 {storageError.kind === 'billing_disabled'

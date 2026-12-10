@@ -1,7 +1,7 @@
 import React from 'react';
 import { ShieldAlert } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
-import type { AdminProfile, AdminPermission, AdminRole, AdminDepartment } from '../../types/admin';
+import { can, PERMISSION_META, type AdminProfile, type AdminPermission, type AdminRole, type AdminDepartment } from '../../types/admin';
 
 interface AdminRoleGuardProps {
   currentAdmin: AdminProfile | null;
@@ -30,13 +30,13 @@ export const AdminRoleGuard: React.FC<AdminRoleGuardProps> = ({
     );
   }
 
-  if (requiredPermission && !currentAdmin.permissions.includes(requiredPermission)) {
+  if (requiredPermission && !can(currentAdmin, requiredPermission)) {
     return (
       <>{fallback || (
         <div className="p-4">
           <Alert variant="warning">
             <AlertDescription>
-              คุณไม่มีสิทธิ์ในการดำเนินการนี้ (Missing: {requiredPermission})
+              คุณไม่มีสิทธิ์ในการดำเนินการนี้ (ต้องมีสิทธิ์: {PERMISSION_META[requiredPermission]?.label ?? requiredPermission})
             </AlertDescription>
           </Alert>
         </div>

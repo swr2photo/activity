@@ -1,8 +1,10 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { after, NextRequest, NextResponse } from 'next/server';
 import { ApiAuthError, verifyAdminToken } from '@/lib/apiAuth';
 import { DbNotConfiguredError, getSql } from '@/lib/db';
 import { verifyCardToken } from '@/lib/eventCard';
 import { publishRealtime, RealtimeChannel } from '@/lib/realtime';
+import { triggerEventSheetAutoSyncByAppId } from '@/lib/googleSheetsSync';
+import { syncSignupCheckinToLinkedActivity } from '@/lib/eventActivityLink';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -19,7 +21,7 @@ const fail = (err: any) => {
 /** POST — ทีมงานสแกน QR บนบัตรแล้วกดเช็กอิน (ครั้งแรกเท่านั้น — สแกนซ้ำจะได้เวลาเดิมกลับไป) */
 export async function POST(req: NextRequest, { params }: Ctx) {
   try {
-    await verifyAdminToken(req);
+    await verifyAdminToken(req, { requiredPermission: 'checkin_scan' });
     const appId = verifyCardToken((await params).token);
     if (!appId) return NextResponse.json({ error: 'บัตรไม่ถูกต้อง' }, { status: 404 });
     const sql = getSql();
@@ -31,6 +33,12 @@ export async function POST(req: NextRequest, { params }: Ctx) {
     `;
     if (!row) return NextResponse.json({ error: 'บัตรนี้ใช้เช็กอินไม่ได้ (ยกเลิก/ไม่เข้าร่วม)' }, { status: 409 });
     publishRealtime(RealtimeChannel.signupForm(row.form_id));
+    after(async () => {
+      await Promise.all([
+        triggerEventSheetAutoSyncByAppId(appId),
+        syncSignupCheckinToLinkedActivity(appId),
+      ]);
+    });
     return NextResponse.json({ checkedInAt: row.checked_in_at });
   } catch (err) {
     return fail(err);
@@ -40,11 +48,14 @@ export async function POST(req: NextRequest, { params }: Ctx) {
 /** DELETE — ยกเลิกการเช็กอิน (กรณีกดผิดคน) */
 export async function DELETE(req: NextRequest, { params }: Ctx) {
   try {
-    await verifyAdminToken(req);
+    await verifyAdminToken(req, { requiredPermission: 'checkin_scan' });
     const appId = verifyCardToken((await params).token);
     if (!appId) return NextResponse.json({ error: 'บัตรไม่ถูกต้อง' }, { status: 404 });
     const [row] = await getSql()`update signup_applications set checked_in_at = null where id = ${appId} returning form_id`;
-    if (row) publishRealtime(RealtimeChannel.signupForm(row.form_id));
+    if (row) {
+      publishRealtime(RealtimeChannel.signupForm(row.form_id));
+      after(() => triggerEventSheetAutoSyncByAppId(appId));
+    }
     return NextResponse.json({ checkedInAt: null });
   } catch (err) {
     return fail(err);

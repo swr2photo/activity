@@ -1,8 +1,9 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { after, NextRequest, NextResponse } from 'next/server';
 import { ApiAuthError, verifyAdminToken } from '@/lib/apiAuth';
 import { DbNotConfiguredError, getSql, isDbConfigured } from '@/lib/db';
 import { computeStatus, mapForm, slugifyEventKey } from '@/lib/signup';
 import { publishRealtime, RealtimeChannel } from '@/lib/realtime';
+import { triggerEventSheetAutoSync } from '@/lib/googleSheetsSync';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -19,7 +20,7 @@ const fail = (err: any) => {
 /** GET — รายการฟอร์มทั้งหมด + จำนวนผู้สมัคร (เข้าร่วม / ไม่เข้าร่วม) */
 export async function GET(req: NextRequest) {
   try {
-    await verifyAdminToken(req, { requiredPermission: 'manage_activities' });
+    await verifyAdminToken(req, { requiredPermission: 'manage_signup_forms' });
     if (!isDbConfigured()) return NextResponse.json({ configured: false, forms: [] });
     const rows = await getSql()`
       select f.*,
@@ -66,7 +67,7 @@ const JUNIOR_STARTER = {
 /** POST — สร้างฟอร์มใหม่ (ค่าเริ่มต้น: ปิดอยู่) พร้อม preset น้อง/พี่ */
 export async function POST(req: NextRequest) {
   try {
-    const admin = await verifyAdminToken(req, { requiredPermission: 'manage_activities' });
+    const admin = await verifyAdminToken(req, { requiredPermission: 'manage_signup_forms' });
     const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
     const title = String(body.title ?? '').trim().slice(0, 150);
     const slug = String(body.slug ?? '').trim().toLowerCase();
@@ -89,8 +90,10 @@ export async function POST(req: NextRequest) {
               ${admin.email ?? admin.uid})
       returning *
     `;
+    const created = mapForm(rows[0]);
     publishRealtime(RealtimeChannel.signupForms);
-    return NextResponse.json({ form: mapForm(rows[0]) });
+    after(() => triggerEventSheetAutoSync(created.eventKey));
+    return NextResponse.json({ form: created });
   } catch (err) {
     return fail(err);
   }

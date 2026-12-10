@@ -2,9 +2,8 @@
 
 import React, { useEffect, useState, useRef } from 'react';
 import { useParams, useRouter } from 'next/navigation';
-import { doc, onSnapshot, query, collection, where, getDocs } from 'firebase/firestore';
 import { onAuthStateChanged, type User } from 'firebase/auth';
-import { adminDb as db, adminAuth } from '../../../../lib/firebaseAdminClient';
+import { adminAuth } from '../../../../lib/firebaseAdminClient';
 import QRCode from 'qrcode';
 import { ArrowLeft, Maximize2, ScanLine } from 'lucide-react';
 import { Activity } from '../../../../lib/adminFirebase';
@@ -90,44 +89,48 @@ export default function DynamicQrPage() {
 
 
   useEffect(() => {
-    if (!code || !user) return;
-    
-    // 1. Resolve docId from activityCode
-    const fetchDoc = async () => {
+    if (!code || !user) {
+      if (!authLoading) setLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    const loadActivity = async () => {
       try {
-        const q = query(collection(db, 'activityQRCodes'), where('activityCode', '==', String(code)));
-        const snap = await getDocs(q);
-        if (!snap.empty) {
-          const id = snap.docs[0].id;
-          setDocId(id);
-        } else {
-          // fallback to legacy
-          const q2 = query(collection(db, 'activities'), where('activityCode', '==', String(code)));
-          const snap2 = await getDocs(q2);
-          if (!snap2.empty) setDocId(snap2.docs[0].id);
+        const idToken = await user.getIdToken();
+        const res = await fetch(
+          `/api/admin/activities?code=${encodeURIComponent(String(code))}`,
+          { headers: { Authorization: `Bearer ${idToken}` }, cache: 'no-store' }
+        );
+        if (cancelled) return;
+        if (res.ok) {
+          const data = await res.json();
+          if (data?.activity) {
+            setDocId(data.activity.id);
+            setActivity(data.activity as Activity);
+          } else {
+            setActivity(null);
+            setDocId(null);
+          }
         }
       } catch (err) {
         console.error(err);
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     };
-    
-    fetchDoc();
-  }, [code, user]);
 
-  useEffect(() => {
-    if (!docId) return;
-    
-    // Subscribe to activity changes (just to show name/status)
-    const unsub = onSnapshot(doc(db, 'activityQRCodes', docId), (snap) => {
-      if (snap.exists()) {
-        setActivity({ id: snap.id, ...snap.data() } as Activity);
-      }
-    });
-    
-    return () => unsub();
-  }, [docId]);
+    void loadActivity();
+    const poll = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      void loadActivity();
+    }, 30_000);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(poll);
+    };
+  }, [code, user, authLoading]);
 
   // Sync activity ref to avoid stale closures
   const activityRef = useRef<Activity | null>(null);

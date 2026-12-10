@@ -1,7 +1,10 @@
-// src/app/api/register/route.ts
-import { NextRequest, NextResponse } from 'next/server';
-import { getAdminDb, FieldValue } from '@/lib/firebaseAdmin';
+// src/app/api/register/route.ts — ลงทะเบียน/เช็กอินกิจกรรมผ่าน Neon PostgreSQL
+import { after, NextRequest, NextResponse } from 'next/server';
+import { revalidateTag } from 'next/cache';
+import { getSql, isDbConfigured } from '@/lib/db';
 import { verifyUserToken } from '@/lib/apiAuth';
+import { syncActivityRegistrationToSignups } from '@/lib/eventActivityLink';
+import { checkActivityEligibilityForUser } from '@/lib/activityAccessServer';
 import {
   getDynamicQrSecret,
   verifyDynamicQrClaim,
@@ -19,12 +22,14 @@ type RegisterBody = {
   dt?: string;
   claim?: string;
   profileOverride?: {
+    studentId?: string;
     nameTitle?: string;
     firstName?: string;
     lastName?: string;
     faculty?: string;
     department?: string;
     degree?: string;
+    userType?: string;
     institutionName?: string;
   };
 };
@@ -40,11 +45,10 @@ function haversineMeters(lat1: number, lon1: number, lat2: number, lon2: number)
   return 2 * R * Math.asin(Math.sqrt(a));
 }
 
-function toDateSafe(v: any): Date | null {
+function toDateSafe(v: unknown): Date | null {
   if (!v) return null;
-  if (typeof v?.toDate === 'function') return v.toDate();
-  if (v instanceof Date) return v;
-  const d = new Date(v);
+  if (v instanceof Date) return Number.isNaN(v.getTime()) ? null : v;
+  const d = new Date(String(v));
   return Number.isNaN(d.getTime()) ? null : d;
 }
 
@@ -59,7 +63,6 @@ const ERROR_MESSAGES: Record<string, { status: number; message: string }> = {
   FULL: { status: 409, message: 'กิจกรรมนี้มีผู้สมัครครบจำนวนแล้ว' },
   ALREADY_REGISTERED: { status: 409, message: 'คุณได้ลงทะเบียนกิจกรรม/รอบนี้ไปแล้ว' },
   SINGLE_USER_TAKEN: { status: 409, message: 'กิจกรรมนี้อนุญาตให้ลงทะเบียนได้เพียงผู้ใช้เดียว และมีผู้ลงทะเบียนแล้ว' },
-  INVALID_USER_CODE: { status: 400, message: 'รหัสยืนยันเข้าร่วมกิจกรรมไม่ถูกต้อง' },
   INVALID_DYNAMIC_QR: { status: 400, message: 'QR Code หมดอายุหรือไม่ถูกต้อง กรุณาสแกนใหม่ที่หน้างาน' },
   OUT_OF_RANGE: { status: 400, message: 'ตำแหน่งของคุณอยู่นอกรัศมีเช็กอินที่กำหนด' },
   LOCATION_REQUIRED: { status: 400, message: 'กรุณาเปิด GPS เพื่อยืนยันตำแหน่งก่อนลงทะเบียน' },
@@ -96,8 +99,22 @@ function inferPsuFaculty(studentId: string): string {
   return '';
 }
 
+async function readOptionalFirestoreProfile(uid: string): Promise<Record<string, any> | null> {
+  try {
+    const { getAdminDb } = await import('@/lib/firebaseAdmin');
+    const snap = await getAdminDb().collection('universityUsers').doc(uid).get();
+    return snap.exists ? (snap.data() as Record<string, any>) : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function POST(req: NextRequest) {
   try {
+    if (!isDbConfigured()) {
+      return NextResponse.json({ ok: false, error: 'ระบบฐานข้อมูลยังไม่พร้อมใช้งาน' }, { status: 503 });
+    }
+
     const authUser = await verifyUserToken(req);
     const body = (await req.json()) as RegisterBody;
 
@@ -106,7 +123,6 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: false, error: 'กรุณาระบุรหัสกิจกรรม' }, { status: 400 });
     }
 
-    // อ่าน IP จาก Header ทันที 0ms — ไม่ยิง external ipify.org ใน Transaction
     const rawIp =
       req.headers.get('x-forwarded-for') ||
       req.headers.get('x-real-ip') ||
@@ -114,249 +130,320 @@ export async function POST(req: NextRequest) {
     const clientIp = rawIp.split(',')[0].trim() || 'unknown';
     const userAgent = (req.headers.get('user-agent') || '').slice(0, 300);
 
-    const db = getAdminDb();
+    const sql = getSql();
+    const docIdHint = String(body?.activityDocId || '').trim();
 
-    // หา activityDocId นอก Transaction ถ้าไม่ได้ส่งมา
-    let docId = String(body?.activityDocId || '').trim();
-    // กัน path แปลก ๆ เช่น "abc/versions/x" ที่ชี้ไปเอกสารย่อยแทนกิจกรรม
-    if (docId && !/^[A-Za-z0-9_-]{1,128}$/.test(docId)) docId = '';
-    if (!docId) {
-      const snap = await db
-        .collection('activityQRCodes')
-        .where('activityCode', '==', activityCode)
-        .limit(1)
-        .get();
-      if (snap.empty) {
-        return NextResponse.json(
-          { ok: false, code: 'ACT_NOT_FOUND', error: ERROR_MESSAGES.ACT_NOT_FOUND.message },
-          { status: 404 }
-        );
-      }
-      docId = snap.docs[0].id;
+    // โหลดกิจกรรม, โปรไฟล์เสริม (ถ้ามี), รายชื่อนักศึกษา และบันทึกเดิมพร้อมกัน
+    const recordId = `${activityCode}_${authUser.uid}`;
+    const [actRows, rosterRows, existingRecRows, fbProfile] = await Promise.all([
+      docIdHint
+        ? sql`
+            select * from activities
+            where id = ${docIdHint} and upper(activity_code) = ${activityCode}
+            limit 1
+          `
+        : sql`
+            select * from activities
+            where upper(activity_code) = ${activityCode}
+            limit 1
+          `,
+      sql`
+        select student_id, title, first_name, last_name, email
+        from student_roster
+        where firebase_uid = ${authUser.uid}
+           or (${authUser.email ?? ''} <> '' and lower(email) = ${authUser.email ?? ''})
+        limit 1
+      `,
+      sql`select * from activity_records where id = ${recordId} limit 1`,
+      readOptionalFirestoreProfile(authUser.uid),
+    ]);
+
+    if (!(actRows as any[]).length) throw new Error('ACT_NOT_FOUND');
+    const act = (actRows as Record<string, any>[])[0];
+    const roster = (rosterRows as Record<string, any>[])[0] ?? null;
+    const existingRec = (existingRecRows as Record<string, any>[])[0] ?? null;
+    const ov = body?.profileOverride || {};
+
+    if (fbProfile?.isActive === false) throw new Error('ACCOUNT_DISABLED');
+
+    // อีเมลจาก ID token ที่ยืนยันแล้วเท่านั้น
+    const userEmail = String(authUser.email || '').trim().toLowerCase();
+    const psuIdFromEmail = /^\d{8,12}@psu\.ac\.th$/.test(userEmail) ? userEmail.split('@')[0] : '';
+    const profileStudentId =
+      psuIdFromEmail ||
+      String(roster?.student_id || fbProfile?.studentId || ov.studentId || '').trim();
+
+    if (!profileStudentId) throw new Error('NO_STUDENT_ID');
+
+    // กันสวมรอยรหัสนักศึกษา PSU ของผู้อื่น
+    if (!psuIdFromEmail && /^\d{8,12}$/.test(profileStudentId)) {
+      const ownerRows = (await sql`
+        select firebase_uid from student_roster
+        where student_id = ${profileStudentId}
+          and firebase_uid is not null
+          and firebase_uid <> ${authUser.uid}
+        limit 1
+      `) as Array<{ firebase_uid: string }>;
+      if (ownerRows.length > 0) throw new Error('STUDENT_ID_TAKEN');
     }
 
-    const result = await db.runTransaction(async (tx) => {
-      const activityRef = db.collection('activityQRCodes').doc(docId);
-      const userRef = db.collection('universityUsers').doc(authUser.uid);
-      const recordId = `${activityCode}_${authUser.uid}`;
-      const recordRef = db.collection('activityRecords').doc(recordId);
-
-      const [actSnap, userSnap, recordSnap] = await Promise.all([
-        tx.get(activityRef),
-        tx.get(userRef),
-        tx.get(recordRef),
-      ]);
-
-      if (!actSnap.exists) throw new Error('ACT_NOT_FOUND');
-      if (!userSnap.exists) throw new Error('NO_PROFILE');
-
-      const act = actSnap.data() as Record<string, any>;
-      const profile = userSnap.data() as Record<string, any>;
-
-      // activityDocId ที่ส่งมาต้องเป็นกิจกรรมเดียวกับ activityCode
-      // เดิมไม่ตรวจ → สลับรหัสกิจกรรมได้ ลงทะเบียนซ้ำ/ข้าม QR แบบไดนามิกของอีกกิจกรรมได้
-      if (String(act.activityCode || '').trim().toUpperCase() !== activityCode) throw new Error('ACT_NOT_FOUND');
-
-      if (profile.isActive === false) throw new Error('ACCOUNT_DISABLED');
-
-      // อีเมลจาก ID token ที่ยืนยันแล้วเท่านั้น (profile.email ผู้ใช้แก้เองได้)
-      const userEmail = String(authUser.email || '').trim().toLowerCase();
-      // บัญชีนักศึกษา PSU: รหัสนักศึกษา = ส่วนหน้าอีเมล เสมอ (โปรไฟล์แก้เองได้ จึงห้ามใช้สวมรอยรหัสคนอื่น)
-      const psuIdFromEmail = /^\d{8,12}@psu\.ac\.th$/.test(userEmail) ? userEmail.split('@')[0] : '';
-      const profileStudentId = psuIdFromEmail || String(profile.studentId || '').trim();
-      if (!profileStudentId) throw new Error('NO_STUDENT_ID');
-      if (!psuIdFromEmail && /^\d{8,12}$/.test(profileStudentId)) {
-        // บัญชีอื่นที่ใช้รหัสรูปแบบนักศึกษา PSU → ต้องไม่ใช่รหัสของบัญชี PSU ที่มีอยู่แล้ว
-        const owner = await tx.get(
-          db.collection('universityUsers').where('email', '==', `${profileStudentId}@psu.ac.th`).limit(1)
+    // ตรวจสิทธิ์การลงทะเบียนกิจกรรม (บัญชี ม.อ., ชั้นปี, รายชื่อทะเบียน, สมัครงานล่วงหน้า, allowList/denyList)
+    if (!existingRec) {
+      const accessRules =
+        act.extra && typeof act.extra === 'object'
+          ? (act.extra as Record<string, unknown>).accessRules
+          : undefined;
+      const elig = await checkActivityEligibilityForUser(
+        {
+          activityCode,
+          requiresUniversityLogin: Boolean(act.requires_university_login),
+          accessRules,
+        },
+        { uid: authUser.uid, email: userEmail, studentId: profileStudentId }
+      );
+      if (!elig.eligible) {
+        return NextResponse.json(
+          { ok: false, code: elig.code, error: elig.reason || 'คุณไม่มีสิทธิ์ลงทะเบียนกิจกรรมนี้' },
+          { status: 403 }
         );
-        if (!owner.empty && owner.docs[0].id !== authUser.uid) throw new Error('STUDENT_ID_TAKEN');
       }
+    }
 
-      if (act.requiresUniversityLogin && !userEmail.endsWith('@psu.ac.th')) {
-        throw new Error('UNIVERSITY_ONLY');
+    // ตรวจ Dynamic QR ฝั่งเซิร์ฟเวอร์
+    if (act.dynamic_qr_enabled === true) {
+      const dt = String(body?.dt || '').trim();
+      const claimIn = String(body?.claim || '').trim();
+      const secret = getDynamicQrSecret();
+      const hmacOk = dt ? verifyDynamicQrToken(secret, activityCode, dt) : false;
+      const legacyOk =
+        Boolean(dt) && (dt === act.dynamic_token || dt === act.previous_dynamic_token);
+      const claimOk =
+        dt && claimIn ? verifyDynamicQrClaim(secret, activityCode, dt, claimIn) : false;
+      if (!hmacOk && !legacyOk && !claimOk) {
+        throw new Error('INVALID_DYNAMIC_QR');
       }
+    }
 
-      // ตรวจ Dynamic QR ฝั่งเซิร์ฟเวอร์ (ไม่เสียเวลา HTTP 2 รอบ)
-      if (act.dynamicQREnabled === true) {
-        const dt = String(body?.dt || '').trim();
-        const claimIn = String(body?.claim || '').trim();
-        const secret = getDynamicQrSecret();
-        const hmacOk = dt ? verifyDynamicQrToken(secret, activityCode, dt) : false;
-        const legacyOk =
-          Boolean(dt) && (dt === act.dynamicToken || dt === act.previousDynamicToken);
-        const claimOk =
-          dt && claimIn ? verifyDynamicQrClaim(secret, activityCode, dt, claimIn) : false;
-        if (!hmacOk && !legacyOk && !claimOk) {
-          throw new Error('INVALID_DYNAMIC_QR');
-        }
+    // ตรวจวันเวลาเปิดรับ / รอบย่อย
+    const now = new Date();
+    if (act.is_active === false) throw new Error('FORM_CLOSED');
+
+    let sessionId: string | undefined;
+    let sessionName: string | undefined;
+    let inWindow = false;
+    const sessions = Array.isArray(act.sessions) ? act.sessions : [];
+
+    if (sessions.length > 0) {
+      const activeSession = sessions.find((s: any) => {
+        const sStart = toDateSafe(s.startDateTime);
+        const sEnd = toDateSafe(s.endDateTime);
+        return sStart && sEnd && now >= sStart && now <= sEnd;
+      });
+      if (activeSession) {
+        inWindow = true;
+        sessionId = String(activeSession.id || '');
+        sessionName = String(activeSession.name || '');
       }
+    } else {
+      const start = toDateSafe(act.start_date_time);
+      const end = toDateSafe(act.end_date_time);
+      inWindow = (!start || now >= start) && (!end || now <= end);
+    }
 
-      // userCode เป็นรหัสภายในของกิจกรรม (สร้างอัตโนมัติจาก QRCodeAdminPanel) ไม่ใช่รหัสให้นักศึกษากรอกเอง
-      const expectedUserCode = String(act.userCode || '').trim();
+    if (!inWindow) throw new Error('FORM_CLOSED');
 
-      // ตรวจวันเวลาเปิดรับ / รอบย่อย
-      const now = new Date();
-      if (act.isActive === false) throw new Error('FORM_CLOSED');
-
-      let sessionId: string | undefined;
-      let sessionName: string | undefined;
-      let inWindow = false;
-
-      if (Array.isArray(act.sessions) && act.sessions.length > 0) {
-        const activeSession = act.sessions.find((s: any) => {
-          const sStart = toDateSafe(s.startDateTime);
-          const sEnd = toDateSafe(s.endDateTime);
-          return sStart && sEnd && now >= sStart && now <= sEnd;
-        });
-        if (activeSession) {
-          inWindow = true;
-          sessionId = String(activeSession.id || '');
-          sessionName = String(activeSession.name || '');
-        }
-      } else {
-        const start = toDateSafe(act.startDateTime);
-        const end = toDateSafe(act.endDateTime);
-        inWindow = (!start || now >= start) && (!end || now <= end);
-      }
-
-      if (!inWindow) throw new Error('FORM_CLOSED');
-
-      // ตรวจโควต้า (เฉพาะการลงทะเบียนครั้งแรก)
-      const isNewRecord = !recordSnap.exists;
-      if (isNewRecord) {
-        const max = Number(act.maxParticipants || 0);
-        const cur = Number(act.currentParticipants || 0);
-        if (max > 0 && cur >= max) throw new Error('FULL');
-      } else {
-        const existing = recordSnap.data() || {};
-        if (sessionId) {
-          if (Array.isArray(existing.checkedInSessions) && existing.checkedInSessions.includes(sessionId)) {
-            throw new Error('ALREADY_REGISTERED');
-          }
-        } else {
+    const isNewRecord = !existingRec;
+    if (!isNewRecord) {
+      const existingSessions: string[] = Array.isArray(existingRec.checked_in_sessions)
+        ? existingRec.checked_in_sessions
+        : [];
+      if (sessionId) {
+        if (existingSessions.includes(sessionId)) {
           throw new Error('ALREADY_REGISTERED');
         }
+      } else {
+        throw new Error('ALREADY_REGISTERED');
       }
+    }
 
-      // ตรวจพิกัด Geofence ฝั่งเซิร์ฟเวอร์ (ถ้ากิจกรรมตั้งพิกัดและรัศมี > 0)
-      const actLat = Number(act.latitude);
-      const actLng = Number(act.longitude);
-      const radius = Number(act.checkInRadius || 0);
-      const loc = body?.location;
-      if (Number.isFinite(actLat) && Number.isFinite(actLng) && radius > 0) {
-        if (!loc || !Number.isFinite(loc.latitude) || !Number.isFinite(loc.longitude)) {
-          throw new Error('LOCATION_REQUIRED');
-        }
-        const dist = haversineMeters(loc.latitude, loc.longitude, actLat, actLng);
-        // เผื่อค่า accuracy เบื้องต้นเล็กน้อย (ไม่เกิน 25m) สำหรับ GPS ในอาคาร
-        const tolerance = Math.min(25, Math.max(0, Number(loc.accuracy || 0) * 0.25));
-        if (dist > radius + tolerance) {
-          throw new Error('OUT_OF_RANGE');
-        }
+    // ตรวจพิกัด Geofence ฝั่งเซิร์ฟเวอร์
+    const actLat = Number(act.latitude);
+    const actLng = Number(act.longitude);
+    const radius = Number(act.check_in_radius || 0);
+    const loc = body?.location;
+    if (Number.isFinite(actLat) && Number.isFinite(actLng) && radius > 0) {
+      if (!loc || !Number.isFinite(loc.latitude) || !Number.isFinite(loc.longitude)) {
+        throw new Error('LOCATION_REQUIRED');
       }
+      const dist = haversineMeters(loc.latitude, loc.longitude, actLat, actLng);
+      const tolerance = Math.min(25, Math.max(0, Number(loc.accuracy || 0) * 0.25));
+      if (dist > radius + tolerance) {
+        throw new Error('OUT_OF_RANGE');
+      }
+    }
 
-      // Single user mode claim
-      if (isNewRecord && act.singleUserMode === true) {
-        const claimRef = db.collection('activityClaims').doc(activityCode);
-        const claimSnap = await tx.get(claimRef);
-        const requester = userEmail || authUser.uid;
-        if (claimSnap.exists && claimSnap.data()?.email && claimSnap.data()?.email !== requester) {
+    // Single user mode claim
+    if (isNewRecord && act.single_user_mode === true) {
+      const requester = userEmail || authUser.uid;
+      const claimed = (await sql`
+        insert into activity_claims (activity_code, uid, email, claimed_at)
+        values (${activityCode}, ${authUser.uid}, ${requester}, now())
+        on conflict (activity_code) do nothing
+        returning email
+      `) as Array<{ email: string }>;
+      if (claimed.length === 0) {
+        const existingClaim = (await sql`
+          select email from activity_claims where activity_code = ${activityCode} limit 1
+        `) as Array<{ email: string }>;
+        if (existingClaim[0]?.email && existingClaim[0].email !== requester) {
           throw new Error('SINGLE_USER_TAKEN');
         }
-        tx.set(
-          claimRef,
-          { email: requester, claimedAt: FieldValue.serverTimestamp(), uid: authUser.uid },
-          { merge: false }
-        );
       }
+    }
 
-      const ov = body?.profileOverride || {};
-      const rawFaculty = String(ov.faculty ?? profile.faculty ?? '').trim();
-      const resolvedFaculty =
-        rawFaculty && rawFaculty !== 'ไม่ระบุ'
-          ? rawFaculty
-          : profile.userType === 'external'
-            ? 'บุคคลภายนอก'
-            : inferPsuFaculty(profileStudentId);
+    const userType = String(ov.userType ?? fbProfile?.userType ?? (userEmail.endsWith('@psu.ac.th') ? 'university' : 'external'));
+    const rawFaculty = String(ov.faculty ?? fbProfile?.faculty ?? '').trim();
+    const resolvedFaculty =
+      rawFaculty && rawFaculty !== 'ไม่ระบุ'
+        ? rawFaculty
+        : userType === 'external'
+          ? 'บุคคลภายนอก'
+          : inferPsuFaculty(profileStudentId);
 
-      const payload: Record<string, any> = {
-        userId: authUser.uid,
-        email: userEmail,
-        microsoftId: authUser.uid,
-        studentId: profileStudentId,
-        nameTitle: String(ov.nameTitle ?? profile.nameTitle ?? '').trim(),
-        firstName: String(ov.firstName ?? profile.firstName ?? '').trim(),
-        lastName: String(ov.lastName ?? profile.lastName ?? '').trim(),
-        faculty: resolvedFaculty,
-        department: String(
-          ov.department ??
-            (profile.userType === 'external'
-              ? profile.institutionName || profile.department
-              : profile.department) ??
-            ''
-        ).trim(),
-        activityDepartment: String(act.department || 'science_faculty'),
-        degree: String(ov.degree ?? profile.educationLevel ?? profile.degreeLevel ?? '').trim(),
-        userType: profile.userType || 'university',
-        institutionName: String(ov.institutionName ?? profile.institutionName ?? '').trim(),
-        activityCode,
-        activityName: String(act.activityName || activityCode),
-        activityDocId: docId,
-        location: loc
-          ? { latitude: loc.latitude, longitude: loc.longitude }
-          : { latitude: 0, longitude: 0 },
-        ipAddress: clientIp,
-        userAgent,
-        userCode: expectedUserCode,
-        transcriptSaved: true,
-        timestamp: FieldValue.serverTimestamp(),
-      };
-      if (sessionId) payload.sessionId = sessionId;
-      if (sessionName) payload.sessionName = sessionName;
+    const nameTitle = String(ov.nameTitle ?? fbProfile?.nameTitle ?? roster?.title ?? '').trim();
+    const firstName = String(ov.firstName ?? fbProfile?.firstName ?? roster?.first_name ?? '').trim();
+    const lastName = String(ov.lastName ?? fbProfile?.lastName ?? roster?.last_name ?? '').trim();
+    const department = String(
+      ov.department ??
+        (userType === 'external'
+          ? fbProfile?.institutionName || fbProfile?.department
+          : fbProfile?.department) ??
+        ''
+    ).trim();
+    const degree = String(ov.degree ?? fbProfile?.educationLevel ?? fbProfile?.degreeLevel ?? '').trim();
+    const institutionName = String(ov.institutionName ?? fbProfile?.institutionName ?? '').trim();
+    const expectedUserCode = String(act.user_code || '').trim();
+    const locLat = loc && Number.isFinite(loc.latitude) ? loc.latitude : 0;
+    const locLng = loc && Number.isFinite(loc.longitude) ? loc.longitude : 0;
 
-      if (isNewRecord) {
-        if (sessionId) {
-          payload.checkedInSessions = [sessionId];
-          payload.sessionsDetails = [{ sessionId, sessionName, timestamp: new Date() }];
+    if (isNewRecord) {
+      // จองที่นั่งแบบ atomic ใน Postgres (ป้องกัน race condition เกินจำนวนรับ)
+      const maxP = Number(act.max_participants || 0);
+      const seatRows = (await sql`
+        update activities
+        set current_participants = current_participants + 1,
+            updated_at = now()
+        where id = ${act.id}
+          and is_active = true
+          and (${maxP} <= 0 or current_participants < ${maxP})
+        returning current_participants
+      `) as Array<{ current_participants: number }>;
+
+      if (!seatRows.length) throw new Error('FULL');
+
+      const checkedInSessions = sessionId ? [sessionId] : [];
+      const sessionsDetails = sessionId
+        ? [{ sessionId, sessionName: sessionName || '', timestamp: now.toISOString() }]
+        : [];
+
+      try {
+        await sql`
+          insert into activity_records (
+            id, activity_id, activity_code, activity_name, activity_department,
+            user_id, email, microsoft_id, student_id,
+            name_title, first_name, last_name, faculty, department, degree,
+            user_type, institution_name,
+            location_lat, location_lng, ip_address, user_agent, user_code,
+            transcript_saved, session_id, session_name,
+            checked_in_sessions, sessions_details, registered_at, updated_at
+          ) values (
+            ${recordId}, ${act.id}, ${activityCode}, ${String(act.activity_name || activityCode)},
+            ${String(act.department || 'science_faculty')},
+            ${authUser.uid}, ${userEmail}, ${authUser.uid}, ${profileStudentId},
+            ${nameTitle}, ${firstName}, ${lastName}, ${resolvedFaculty}, ${department}, ${degree},
+            ${userType}, ${institutionName},
+            ${locLat}, ${locLng}, ${clientIp}, ${userAgent}, ${expectedUserCode},
+            true, ${sessionId ?? null}, ${sessionName ?? null},
+            ${checkedInSessions}, ${JSON.stringify(sessionsDetails)}::jsonb, now(), now()
+          )
+        `;
+      } catch (insertErr: any) {
+        // คืนที่นั่งหาก insert ชน unique key (ผู้ใช้กดซ้ำพร้อมกัน)
+        await sql`
+          update activities
+          set current_participants = greatest(0, current_participants - 1), updated_at = now()
+          where id = ${act.id}
+        `;
+        if (String(insertErr?.code || '') === '23505') {
+          throw new Error('ALREADY_REGISTERED', { cause: insertErr });
         }
-        tx.set(recordRef, payload, { merge: false });
-        // updatedAt → หน้ารวมกิจกรรมที่เปิดอยู่ได้รับจำนวนที่นั่งใหม่แบบเรียลไทม์
-        tx.update(activityRef, { currentParticipants: FieldValue.increment(1), updatedAt: FieldValue.serverTimestamp() });
-        return {
-          recordId,
-          isNewRecord: true,
-          checkedInSessions: sessionId ? [sessionId] : [],
-          sessionName,
-        };
-      } else {
-        const existing = recordSnap.data() || {};
-        const currentSessions = Array.isArray(existing.checkedInSessions)
-          ? existing.checkedInSessions
-          : [];
-        const currentDetails = Array.isArray(existing.sessionsDetails)
-          ? existing.sessionsDetails
-          : [];
-        const nextSessions = sessionId ? [...currentSessions, sessionId] : currentSessions;
-        const nextDetails = sessionId
-          ? [...currentDetails, { sessionId, sessionName, timestamp: new Date() }]
-          : currentDetails;
-
-        tx.update(recordRef, {
-          ...payload,
-          checkedInSessions: nextSessions,
-          sessionsDetails: nextDetails,
-        });
-        return {
-          recordId,
-          isNewRecord: false,
-          checkedInSessions: nextSessions,
-          sessionName,
-        };
+        throw insertErr;
       }
-    });
 
-    return NextResponse.json({ ok: true, ...result });
+      revalidateTag('activities', 'max');
+      after(() =>
+        syncActivityRegistrationToSignups(activityCode, {
+          uid: authUser.uid,
+          email: userEmail,
+          studentId: profileStudentId,
+        })
+      );
+      return NextResponse.json({
+        ok: true,
+        recordId,
+        isNewRecord: true,
+        checkedInSessions,
+        sessionName,
+      });
+    } else {
+      // ลงทะเบียนรอบเพิ่มเติม (multi-session)
+      const currentSessions: string[] = Array.isArray(existingRec.checked_in_sessions)
+        ? existingRec.checked_in_sessions
+        : [];
+      const currentDetails: any[] = Array.isArray(existingRec.sessions_details)
+        ? existingRec.sessions_details
+        : [];
+      const nextSessions = sessionId ? [...currentSessions, sessionId] : currentSessions;
+      const nextDetails = sessionId
+        ? [...currentDetails, { sessionId, sessionName: sessionName || '', timestamp: now.toISOString() }]
+        : currentDetails;
+
+      await sql`
+        update activity_records
+        set name_title = ${nameTitle},
+            first_name = ${firstName},
+            last_name = ${lastName},
+            faculty = ${resolvedFaculty},
+            department = ${department},
+            degree = ${degree},
+            institution_name = ${institutionName},
+            location_lat = ${locLat},
+            location_lng = ${locLng},
+            ip_address = ${clientIp},
+            user_agent = ${userAgent},
+            session_id = ${sessionId ?? existingRec.session_id ?? null},
+            session_name = ${sessionName ?? existingRec.session_name ?? null},
+            checked_in_sessions = ${nextSessions},
+            sessions_details = ${JSON.stringify(nextDetails)}::jsonb,
+            updated_at = now()
+        where id = ${recordId}
+      `;
+
+      after(() =>
+        syncActivityRegistrationToSignups(activityCode, {
+          uid: authUser.uid,
+          email: userEmail,
+          studentId: profileStudentId,
+        })
+      );
+      return NextResponse.json({
+        ok: true,
+        recordId,
+        isNewRecord: false,
+        checkedInSessions: nextSessions,
+        sessionName,
+      });
+    }
   } catch (e: any) {
     const code = String(e?.message || '');
     const mapped = ERROR_MESSAGES[code];
@@ -368,7 +455,6 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(
       {
         ok: false,
-        // ข้อความภายใน (เช่น error ของ Firestore) ไม่ส่งถึงผู้ใช้ — ส่งเฉพาะข้อความ auth ที่ตั้งใจไว้
         error:
           status < 500 && e?.message ? e.message : 'ไม่สามารถบันทึกการลงทะเบียนได้ กรุณาลองใหม่',
       },

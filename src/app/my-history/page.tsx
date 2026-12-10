@@ -6,11 +6,11 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
+import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Skeleton } from '@/components/ui/skeleton';
 import { HistoryIcon } from '@/components/icons/history';
 import { cn } from '@/lib/utils';
-import { collection, query, where, getDocs, doc, getDoc } from 'firebase/firestore';
-import { db, auth } from '../../lib/firebase';
+import { auth } from '../../lib/firebase';
 import { notifyAuthError, useAuth } from '../../lib/firebaseAuth';
 import { getSurveyWindowStatus, surveyStatusLabelTh } from '../../lib/surveyWindow';
 import Navbar from '@/components/Navbar';
@@ -18,11 +18,15 @@ import Footer from '@/components/Footer';
 import AuroraBackground from '@/components/graphics/AuroraBackground';
 import ScienceOrbit from '@/components/graphics/ScienceOrbit';
 import EmptyIllustration from '@/components/graphics/EmptyIllustration';
+import { useLoginProviders } from '@/lib/useLoginProviders';
+import { AuthProviderButtons } from '@/components/auth/AuthProviderButtons';
 import { formatThai } from '@/lib/datetime';
 import Link from 'next/link';
 import Image from 'next/image';
 import { useAlertDialog } from '@/components/providers/ConfirmDialogProvider';
 import { optimizeAvatarUrl } from '@/utils/avatar';
+import { LinkedActivityPhaseBadge } from '@/components/event/LinkedActivityJourneyCard';
+import type { LinkedActivitySummary } from '@/lib/signupActivityLink';
 
 function utf8ToBase64(str: string): string {
   const bytes = new TextEncoder().encode(str);
@@ -35,6 +39,7 @@ function utf8ToBase64(str: string): string {
 
 type RegistrationRecord = {
   id: string;
+  kind?: 'activity' | 'signup';
   activityCode: string;
   activityDocId?: string;
   activityName?: string;
@@ -52,9 +57,24 @@ type RegistrationRecord = {
   surveyStatusLabel?: string;
   files?: any[];
   sessions?: any[];
+  signupSlug?: string;
+  signupRole?: string;
+  signupPairKind?: 'code' | 'raffle';
+  signupStatus?: 'submitted' | 'approved' | 'rejected';
+  signupAttending?: boolean;
+  signupCheckedInAt?: string | null;
+  eventStartsAt?: string | null;
+  linkedActivity?: LinkedActivitySummary | null;
 };
 
-type FilterKey = 'all' | 'survey' | 'files';
+type FilterKey = 'all' | 'signup' | 'survey' | 'files';
+
+function signupRoleLabel(role?: string, pairKind?: 'code' | 'raffle') {
+  if (role === 'junior') return pairKind === 'raffle' ? 'น้องฉลาก' : 'น้องรหัส';
+  if (role === 'senior') return pairKind === 'raffle' ? 'พี่ฉลาก' : 'พี่รหัส';
+  if (role === 'staff') return 'สต๊าฟ';
+  return 'สมัครงาน';
+}
 
 const formatDate = (d: Date) =>
   formatThai(d, { year: 'numeric', month: 'long', day: 'numeric' });
@@ -133,10 +153,13 @@ function HistoryPageSkeleton() {
 
 const MyHistoryPage: React.FC = () => {
   const { user, userData, loading: authLoading, login: userLogin, loginWithGoogle } = useAuth();
+  const { providers: loginProviders } = useLoginProviders();
   const alertDialog = useAlertDialog();
 
   const [records, setRecords] = useState<RegistrationRecord[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+  const [reloadNonce, setReloadNonce] = useState(0);
   const [searchText, setSearchText] = useState('');
   const deferredSearch = useDeferredValue(searchText);
   const [filter, setFilter] = useState<FilterKey>('all');
@@ -183,16 +206,12 @@ const MyHistoryPage: React.FC = () => {
     if (!user?.uid) {
       lastFetchKeyRef.current = '';
       setLoading(false);
+      setLoadError('');
       setRecords([]);
       return;
     }
 
-    if (!userData?.studentId) {
-      setLoading(!userData);
-      return;
-    }
-
-    const fetchKey = `${user.uid}:${userData.studentId}`;
+    const fetchKey = `${user.uid}:${userData?.studentId || ''}:${reloadNonce}`;
     if (lastFetchKeyRef.current === fetchKey) return;
     lastFetchKeyRef.current = fetchKey;
 
@@ -200,193 +219,150 @@ const MyHistoryPage: React.FC = () => {
 
     const fetchRecords = async () => {
       setLoading(true);
+      setLoadError('');
       try {
-        // สิทธิ์อ่าน (firestore.rules): ของตัวเอง (userId) หรือรหัสนักศึกษาที่ตรงกับอีเมล @psu.ac.th ใน token
-        // บัญชี PSU ค้นด้วยรหัสจากอีเมล (รวมรายการที่แอดมินเพิ่มให้) — บุคคลภายนอกค้นด้วย userId
-        const mail = String(user.email || '').toLowerCase();
-        const psuId = /^\d{8,12}@psu\.ac\.th$/.test(mail) ? mail.split('@')[0] : null;
-        const [byUser, byStudent] = await Promise.all([
-          getDocs(query(collection(db, 'activityRecords'), where('userId', '==', user.uid))),
-          psuId
-            ? getDocs(query(collection(db, 'activityRecords'), where('studentId', '==', psuId)))
-            : Promise.resolve(null),
-        ]);
-        if (cancelled) return;
-        const seenIds = new Set<string>();
-        const snap = {
-          docs: [...byUser.docs, ...(byStudent?.docs ?? [])].filter((d) =>
-            seenIds.has(d.id) ? false : (seenIds.add(d.id), true)
-          ),
+        const currentUser = auth?.currentUser;
+        if (!currentUser) {
+          // รอ Firebase Auth ฟื้นเซสชันจริงก่อน (กรณีกำลังแสดง auth shell cache)
+          lastFetchKeyRef.current = '';
+          setLoading(false);
+          return;
+        }
+        const runFetch = async (forceRefresh: boolean) => {
+          const token = await currentUser.getIdToken(forceRefresh);
+          return fetch('/api/my-history', {
+            headers: { Authorization: `Bearer ${token}` },
+            cache: 'no-store',
+          });
         };
 
-        const rawRecords: RegistrationRecord[] = snap.docs.map((d) => {
-          const data: any = d.data();
-          const ts: Date =
-            data.timestamp?.toDate?.() ??
-            (data.timestamp instanceof Date ? data.timestamp : new Date(data.timestamp || Date.now()));
+        let res = await runFetch(false);
+        if (res.status === 401) {
+          res = await runFetch(true);
+        }
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          if (!cancelled) {
+            setLoadError(
+              typeof json?.error === 'string' && json.error
+                ? json.error
+                : 'ไม่สามารถโหลดประวัติการลงทะเบียนได้ กรุณาลองใหม่อีกครั้ง'
+            );
+          }
+          lastFetchKeyRef.current = '';
+          return;
+        }
+        if (cancelled) return;
 
+        const completedSurveyCodes = new Set<string>(
+          Array.isArray(json.surveyActivityCodes)
+            ? json.surveyActivityCodes.map((c: string) => String(c || '').toUpperCase())
+            : []
+        );
+        const activitiesByCode: Record<string, any> = json.activitiesByCode || {};
+
+        const rawRecords: RegistrationRecord[] = (Array.isArray(json.records) ? json.records : []).map(
+          (data: any) => {
+            const ts = new Date(data.timestamp || Date.now());
+            const codeKey = String(data.activityCode || '').trim().toUpperCase();
+            const actData = activitiesByCode[codeKey];
+            const cfg = actData?.surveyConfig || {};
+            const win = actData
+              ? getSurveyWindowStatus({
+                  enabled: cfg.enabled,
+                  questionsLength: cfg.questions?.length ?? 0,
+                  openAt: cfg.openAt,
+                  closeAt: cfg.closeAt,
+                  surveyOpenMinutes: cfg.surveyOpenMinutes,
+                  forceOpenUntil: cfg.forceOpenUntil,
+                  userForceOpenUntil: cfg.userForceOpenUntil,
+                  userId: user?.uid,
+                  endDateTime: actData.endDateTime,
+                  sessions: actData.sessions || [],
+                })
+              : null;
+
+            const metaName = actData?.activityName || '';
+            const recName = data.activityName || '';
+            const resolvedName =
+              (metaName && !looksLikeRawActivityCode(metaName) ? metaName : '') ||
+              (recName && !looksLikeRawActivityCode(recName) ? recName : '') ||
+              metaName ||
+              recName ||
+              '';
+
+            return {
+              id: String(data.id),
+              kind: 'activity' as const,
+              activityCode: String(data.activityCode || ''),
+              activityDocId: data.activityDocId || actData?.id || '',
+              activityName: resolvedName,
+              studentId: String(data.studentId || ''),
+              firstName: String(data.firstName || ''),
+              lastName: String(data.lastName || ''),
+              department: String(data.department || ''),
+              institutionName: String(data.institutionName || ''),
+              timestamp: Number.isNaN(ts.getTime()) ? new Date() : ts,
+              location: actData?.location || undefined,
+              bannerUrl: actData?.bannerUrl || undefined,
+              surveyEnabled: Boolean(cfg.enabled),
+              surveyCompleted: completedSurveyCodes.has(codeKey),
+              surveyStatus: win?.label,
+              surveyStatusLabel: win ? surveyStatusLabelTh(win) : undefined,
+              files: actData?.files || actData?.attachedFiles || [],
+              sessions: actData?.sessions || [],
+            };
+          }
+        );
+
+        const existingActivityCodes = new Set(rawRecords.map((r) => r.activityCode.trim().toUpperCase()).filter(Boolean));
+        const signupMapped: RegistrationRecord[] = (
+          Array.isArray(json.signupRecords) ? json.signupRecords : []
+        ).map((s: any) => {
+          const ts = new Date(s.checkedInAt || s.createdAt || Date.now());
+          const slug = String(s.slug || '');
+          const coverVer = s.coverVersion != null ? Number(s.coverVersion) : null;
+          const linked: LinkedActivitySummary | null = s.linkedActivity ?? null;
+          const linkedCode = linked?.activityCode?.toUpperCase() || '';
+          const alreadyHasActCard = Boolean(linkedCode && existingActivityCodes.has(linkedCode));
           return {
-            id: d.id,
-            activityCode: data.activityCode || '',
-            activityDocId: data.activityDocId || '',
-            activityName: data.activityName || '',
-            studentId: data.studentId || '',
-            firstName: data.firstName || '',
-            lastName: data.lastName || '',
-            department: data.department || '',
-            institutionName: data.institutionName || '',
-            timestamp: ts,
+            id: `signup:${String(s.id)}`,
+            kind: 'signup' as const,
+            activityCode: linked?.activityCode || String(s.eventKey || slug || ''),
+            activityName: String(s.formTitle || 'กิจกรรมสมัครเข้าร่วม'),
+            studentId: String(s.studentId || ''),
+            firstName: String(s.firstName || ''),
+            lastName: String(s.lastName || ''),
+            department: '',
+            timestamp: Number.isNaN(ts.getTime()) ? new Date() : ts,
+            location: s.eventLocation ? String(s.eventLocation) : linked?.location || undefined,
+            bannerUrl:
+              slug && coverVer
+                ? `/api/signup-cover/${encodeURIComponent(slug)}?v=${encodeURIComponent(String(coverVer))}`
+                : undefined,
+            surveyEnabled: Boolean(linked?.surveyEnabled && linked.hasRegisteredActivity && !alreadyHasActCard),
+            surveyCompleted: Boolean(linked?.surveyCompleted),
+            surveyStatus: linked?.surveyStatus,
+            signupSlug: slug,
+            signupRole: String(s.role || 'participant'),
+            signupPairKind: s.pairKind === 'raffle' ? 'raffle' : 'code',
+            signupStatus:
+              s.status === 'approved' || s.status === 'rejected' ? s.status : 'submitted',
+            signupAttending: s.attending !== false,
+            signupCheckedInAt: s.checkedInAt ? String(s.checkedInAt) : null,
+            eventStartsAt: s.eventStartsAt ? String(s.eventStartsAt) : null,
+            linkedActivity: linked,
           };
         });
 
-        rawRecords.sort((a, b) => b.timestamp.getTime() - a.timestamp.getTime());
-
-        let completedSurveyCodes = new Set<string>();
-        const uniqueCodes = [...new Set(rawRecords.map((r) => r.activityCode).filter(Boolean))];
-        const uniqueDocIds = [
-          ...new Set(
-            rawRecords
-              .map((r) => r.activityDocId)
-              .filter((id): id is string => Boolean(id))
-          ),
-        ];
-        type ActivityMeta = {
-          activityName?: string;
-          location?: string;
-          bannerUrl?: string;
-          surveyEnabled?: boolean;
-          surveyStatus?: RegistrationRecord['surveyStatus'];
-          surveyStatusLabel?: string;
-          files?: any[];
-          sessions?: any[];
-        };
-        const activityMapByCode: Record<string, ActivityMeta> = {};
-        const activityMapByDocId: Record<string, ActivityMeta> = {};
-
-        const putActivityMeta = (docId: string, actData: any) => {
-          const cfg = actData.surveyConfig || {};
-          const win = getSurveyWindowStatus({
-            enabled: cfg.enabled,
-            questionsLength: cfg.questions?.length ?? 0,
-            openAt: cfg.openAt,
-            closeAt: cfg.closeAt,
-            surveyOpenMinutes: cfg.surveyOpenMinutes,
-            forceOpenUntil: cfg.forceOpenUntil,
-            userForceOpenUntil: cfg.userForceOpenUntil,
-            userId: user?.uid,
-            endDateTime: actData.endDateTime,
-            sessions: actData.sessions || [],
-          });
-          const meta: ActivityMeta = {
-            activityName: actData.activityName || '',
-            location: actData.location,
-            bannerUrl: actData.bannerUrl,
-            surveyEnabled: Boolean(cfg.enabled),
-            surveyStatus: win.label,
-            surveyStatusLabel: surveyStatusLabelTh(win),
-            files: actData.files || [],
-            sessions: actData.sessions || [],
-          };
-          activityMapByDocId[docId] = meta;
-          const code = String(actData.activityCode || '').trim();
-          if (code) {
-            activityMapByCode[code] = meta;
-            activityMapByCode[code.toUpperCase()] = meta;
-          }
-        };
-
-        const surveyPromise = (async () => {
-          if (!user?.uid) return;
-          try {
-            const surveyQ = query(collection(db, 'surveyResponses'), where('userId', '==', user.uid));
-            const surveySnap = await getDocs(surveyQ);
-            completedSurveyCodes = new Set(
-              surveySnap.docs.map((d) => (d.data().activityCode || '').toUpperCase())
-            );
-          } catch (err) {
-            console.error('Error fetching surveys:', err);
-          }
-        })();
-
-        const metaPromise = (async () => {
-          if (uniqueDocIds.length > 0) {
-            try {
-              const snaps = await Promise.all(
-                uniqueDocIds.map((id) => getDoc(doc(db, 'activityQRCodes', id)))
-              );
-              snaps.forEach((snap, i) => {
-                if (snap.exists()) putActivityMeta(uniqueDocIds[i], snap.data());
-              });
-            } catch (err) {
-              console.error('Error fetching activities by doc id:', err);
-            }
-          }
-
-          const missingCodes = uniqueCodes.filter((code) => {
-            const key = code.toUpperCase();
-            return !activityMapByCode[code] && !activityMapByCode[key];
-          });
-          if (missingCodes.length === 0) return;
-
-          const queryCodes = [
-            ...new Set(missingCodes.flatMap((c) => [c, c.toUpperCase(), c.toLowerCase()])),
-          ];
-          const chunks: string[][] = [];
-          for (let i = 0; i < queryCodes.length; i += 30) {
-            chunks.push(queryCodes.slice(i, i + 30));
-          }
-          try {
-            const actSnaps = await Promise.all(
-              chunks.map((chunk) =>
-                getDocs(query(collection(db, 'activityQRCodes'), where('activityCode', 'in', chunk)))
-              )
-            );
-            actSnaps.forEach((actSnap) => {
-              actSnap.forEach((d) => putActivityMeta(d.id, d.data()));
-            });
-          } catch (err) {
-            console.error('Error batch fetching activities:', err);
-          }
-        })();
-
-        await Promise.all([surveyPromise, metaPromise]);
-        if (cancelled) return;
-
-        const resolveMeta = (r: RegistrationRecord): ActivityMeta | undefined => {
-          if (r.activityDocId && activityMapByDocId[r.activityDocId]) {
-            return activityMapByDocId[r.activityDocId];
-          }
-          const code = r.activityCode || '';
-          return activityMapByCode[code] || activityMapByCode[code.toUpperCase()];
-        };
-
-        const enriched = rawRecords.map((r) => {
-          const meta = resolveMeta(r);
-          const resolvedName =
-            (meta?.activityName && !looksLikeRawActivityCode(meta.activityName)
-              ? meta.activityName
-              : '') ||
-            (r.activityName && !looksLikeRawActivityCode(r.activityName) ? r.activityName : '') ||
-            meta?.activityName ||
-            r.activityName ||
-            '';
-          return {
-            ...r,
-            activityName: resolvedName,
-            location: meta?.location || r.location,
-            bannerUrl: meta?.bannerUrl,
-            surveyEnabled: meta?.surveyEnabled || false,
-            surveyCompleted: completedSurveyCodes.has((r.activityCode || '').toUpperCase()),
-            surveyStatus: meta?.surveyStatus,
-            surveyStatusLabel: meta?.surveyStatusLabel,
-            files: meta?.files || [],
-            sessions: meta?.sessions || [],
-          };
-        });
-
-        setRecords(enriched);
+        const merged = [...rawRecords, ...signupMapped];
+        merged.sort((a, b) => b.timestamp.getTime() - a.timestamp.getTime());
+        setRecords(merged);
       } catch (e) {
         console.error('Error fetching history:', e);
+        if (!cancelled) {
+          setLoadError('เกิดข้อผิดพลาดในการเชื่อมต่อ กรุณาลองใหม่อีกครั้ง');
+        }
         lastFetchKeyRef.current = '';
       } finally {
         if (!cancelled) {
@@ -399,8 +375,12 @@ const MyHistoryPage: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [user?.uid, userData?.studentId]);
+  }, [user, userData?.studentId, reloadNonce]);
 
+  const signupCount = useMemo(
+    () => records.filter((r) => r.kind === 'signup').length,
+    [records]
+  );
   const surveyPendingCount = useMemo(
     () =>
       records.filter(
@@ -415,7 +395,9 @@ const MyHistoryPage: React.FC = () => {
 
   const filteredRecords = useMemo(() => {
     let list = records;
-    if (filter === 'survey') {
+    if (filter === 'signup') {
+      list = list.filter((r) => r.kind === 'signup');
+    } else if (filter === 'survey') {
       list = list.filter(
         (r) =>
           r.surveyEnabled &&
@@ -432,7 +414,8 @@ const MyHistoryPage: React.FC = () => {
         r.activityCode.toLowerCase().includes(s) ||
         (r.activityName || '').toLowerCase().includes(s) ||
         (r.location || '').toLowerCase().includes(s) ||
-        r.department.toLowerCase().includes(s)
+        r.department.toLowerCase().includes(s) ||
+        (r.kind === 'signup' && signupRoleLabel(r.signupRole, r.signupPairKind).toLowerCase().includes(s))
     );
   }, [records, deferredSearch, filter]);
 
@@ -481,24 +464,11 @@ const MyHistoryPage: React.FC = () => {
           <p className="mb-6 text-sm leading-relaxed text-[var(--page-text-secondary)]">
             เข้าสู่ระบบเพื่อดูกิจกรรมที่เคยลงทะเบียน เอกสาร และแบบประเมินที่ค้างอยู่
           </p>
-          <div className="flex flex-col gap-3">
-            <Button
-              size="lg"
-              className="shine w-full rounded-[14px] bg-brand-gradient py-3 font-bold text-white shadow-[0_10px_24px_-10px_rgba(10,107,207,0.7)] hover:bg-transparent"
-              onClick={() => userLogin().catch(notifyAuthError)}
-            >
-              <HistoryIcon.Login />
-              เข้าสู่ระบบด้วย PSU Microsoft
-            </Button>
-            <Button
-              size="lg"
-              variant="outline"
-              className="w-full rounded-[14px] border-[var(--page-border)] py-3 font-bold"
-              onClick={() => loginWithGoogle().catch(notifyAuthError)}
-            >
-              เข้าสู่ระบบด้วย Google (บุคคลภายนอก)
-            </Button>
-          </div>
+          <AuthProviderButtons
+            providers={loginProviders}
+            onMicrosoft={(opts) => userLogin(opts).catch(notifyAuthError)}
+            onGoogle={(opts) => loginWithGoogle(opts).catch(notifyAuthError)}
+          />
         </div>
       </div>
     );
@@ -568,6 +538,7 @@ const MyHistoryPage: React.FC = () => {
             {(
               [
                 { key: 'all' as FilterKey, label: 'ทั้งหมด', count: records.length },
+                { key: 'signup' as FilterKey, label: 'สมัครงาน / รับน้อง', count: signupCount },
                 { key: 'survey' as FilterKey, label: 'ค้างแบบประเมิน', count: surveyPendingCount },
                 { key: 'files' as FilterKey, label: 'มีเอกสาร', count: withFilesCount },
               ] as const
@@ -594,6 +565,22 @@ const MyHistoryPage: React.FC = () => {
       </div>
 
       <div className="mx-auto mt-6 max-w-3xl px-4">
+        {loadError && (
+          <Alert variant="destructive" className="mb-4 rounded-2xl">
+            <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
+              <span>{loadError}</span>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="rounded-xl font-semibold"
+                onClick={() => setReloadNonce((n) => n + 1)}
+              >
+                ลองใหม่อีกครั้ง
+              </Button>
+            </AlertDescription>
+          </Alert>
+        )}
         {filteredRecords.length === 0 ? (
           <div className="animate-scale-in px-4 py-16 text-center">
             <EmptyIllustration
@@ -603,11 +590,13 @@ const MyHistoryPage: React.FC = () => {
             <h2 className="mb-2 text-lg font-extrabold">
               {records.length === 0
                 ? 'ยังไม่มีประวัติ'
-                : filter === 'survey'
-                  ? 'ไม่มีแบบประเมินค้าง'
-                  : filter === 'files'
-                    ? 'ไม่พบเอกสารแนบ'
-                    : 'ไม่พบผลลัพธ์'}
+                : filter === 'signup'
+                  ? 'ยังไม่มีประวัติสมัครงาน'
+                  : filter === 'survey'
+                    ? 'ไม่มีแบบประเมินค้าง'
+                    : filter === 'files'
+                      ? 'ไม่พบเอกสารแนบ'
+                      : 'ไม่พบผลลัพธ์'}
             </h2>
             <p className="mb-6 text-sm text-[var(--page-text-secondary)]">
               {records.length === 0
@@ -656,13 +645,19 @@ const MyHistoryPage: React.FC = () => {
                       );
                       const expanded = Boolean(expandedCards[record.id]);
                       const hasDetails = fileCount > 0 || (record.sessions && record.sessions.length > 0);
+                      const isSignup = record.kind === 'signup';
                       const safeBannerUrl =
                         record.bannerUrl &&
-                        ((record.bannerUrl.startsWith('data:image/') && record.bannerUrl.length < 450_000) ||
+                        (record.bannerUrl.startsWith('/api/signup-cover/') ||
+                          (record.bannerUrl.startsWith('data:image/') && record.bannerUrl.length < 450_000) ||
                           record.bannerUrl.includes('firebasestorage.googleapis.com') ||
                           record.bannerUrl.includes('lh3.googleusercontent.com'))
                           ? record.bannerUrl
                           : undefined;
+                      const eventDateObj =
+                        isSignup && record.eventStartsAt ? new Date(record.eventStartsAt) : null;
+                      const validEventDate =
+                        eventDateObj && !Number.isNaN(eventDateObj.getTime()) ? eventDateObj : null;
 
                       return (
                         <div key={record.id}>
@@ -680,12 +675,24 @@ const MyHistoryPage: React.FC = () => {
                                 <div className="shrink-0">
                                   {safeBannerUrl ? (
                                     <div className="relative h-[52px] w-[52px] overflow-hidden rounded-xl sm:h-[60px] sm:w-[60px]">
-                                      <Image src={safeBannerUrl} alt="" fill sizes="60px" style={{ objectFit: 'cover' }} />
+                                      {safeBannerUrl.startsWith('/api/') ? (
+                                        <img
+                                          src={safeBannerUrl}
+                                          alt=""
+                                          className="h-full w-full object-cover"
+                                        />
+                                      ) : (
+                                        <Image src={safeBannerUrl} alt="" fill sizes="60px" style={{ objectFit: 'cover' }} />
+                                      )}
                                     </div>
                                   ) : (
                                     <div
                                       className="flex h-[52px] w-[52px] items-center justify-center rounded-xl sm:h-[60px] sm:w-[60px]"
-                                      style={{ background: 'linear-gradient(145deg, #0a6bcf 0%, #1aa35a 100%)' }}
+                                      style={{
+                                        background: isSignup
+                                          ? 'linear-gradient(145deg, #4f46e5 0%, #0a6bcf 100%)'
+                                          : 'linear-gradient(145deg, #0a6bcf 0%, #1aa35a 100%)',
+                                      }}
                                     >
                                       <HistoryIcon.ActivityThumb className="text-white" />
                                     </div>
@@ -696,7 +703,8 @@ const MyHistoryPage: React.FC = () => {
                                   <p className="mb-1 text-[0.95rem] font-extrabold leading-tight tracking-tight sm:text-[1.02rem]">
                                     {displayActivityTitle(record)}
                                   </p>
-                                  {looksLikeRawActivityCode(record.activityName || record.activityCode) &&
+                                  {!isSignup &&
+                                    looksLikeRawActivityCode(record.activityName || record.activityCode) &&
                                     record.activityCode && (
                                       <p className="mb-1 block font-mono text-[0.7rem] text-[var(--page-text-secondary)]">
                                         รหัส {record.activityCode.slice(0, 8)}…
@@ -706,8 +714,14 @@ const MyHistoryPage: React.FC = () => {
                                   <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[var(--page-text-secondary)]">
                                     <span className="inline-flex items-center gap-1 text-xs font-semibold">
                                       <HistoryIcon.Time />
+                                      {isSignup && record.signupCheckedInAt ? 'เช็กอิน ' : ''}
                                       {formatShortDate(record.timestamp)} · {formatTime(record.timestamp)}
                                     </span>
+                                    {validEventDate && (
+                                      <span className="inline-flex items-center gap-1 text-xs font-semibold">
+                                        วันงาน {formatShortDate(validEventDate)}
+                                      </span>
+                                    )}
                                     {record.location && (
                                       <span className="inline-flex max-w-[160px] items-center gap-1 truncate text-xs font-semibold">
                                         <HistoryIcon.Location />
@@ -723,29 +737,115 @@ const MyHistoryPage: React.FC = () => {
                                   </div>
 
                                   <div className="mt-2 flex flex-wrap gap-1.5">
-                                    <Badge className="h-6 gap-1 rounded-lg border-0 bg-[rgba(26,163,90,0.12)] text-[0.7rem] font-bold text-[#1a7a45]">
-                                      <HistoryIcon.Registered />
-                                      ลงทะเบียนแล้ว
-                                    </Badge>
-                                    {fileCount > 0 && (
-                                      <button type="button" onClick={() => toggleExpand(record.id)}>
-                                        <Badge className="h-6 cursor-pointer gap-1 rounded-lg border-0 bg-[rgba(10,107,207,0.1)] text-[0.7rem] font-bold text-[#0a6bcf]">
-                                          <HistoryIcon.Docs />
-                                          เอกสาร {fileCount}
+                                    {isSignup ? (
+                                      <>
+                                        <Badge
+                                          className={cn(
+                                            'h-6 gap-1 rounded-lg border-0 text-[0.7rem] font-bold',
+                                            record.signupRole === 'junior'
+                                              ? 'bg-[rgba(20,184,166,0.14)] text-teal-700 dark:text-teal-300'
+                                              : record.signupRole === 'senior'
+                                                ? 'bg-[rgba(99,102,241,0.14)] text-indigo-700 dark:text-indigo-300'
+                                                : 'bg-[rgba(10,107,207,0.12)] text-[#0a6bcf] dark:text-sky-300'
+                                          )}
+                                        >
+                                          {signupRoleLabel(record.signupRole, record.signupPairKind)}
                                         </Badge>
-                                      </button>
-                                    )}
-                                    {record.surveyEnabled && record.surveyCompleted && (
-                                      <Badge variant="secondary" className="h-6 gap-1 rounded-lg text-[0.7rem] font-bold">
-                                        <HistoryIcon.SurveyDone />
-                                        ทำแบบประเมินแล้ว
-                                      </Badge>
+                                        {record.signupCheckedInAt ? (
+                                          <Badge className="h-6 gap-1 rounded-lg border-0 bg-[rgba(26,163,90,0.12)] text-[0.7rem] font-bold text-[#1a7a45] dark:text-emerald-300">
+                                            <HistoryIcon.Registered />
+                                            เช็กอินเข้างานแล้ว
+                                          </Badge>
+                                        ) : record.signupAttending === false ? (
+                                          <Badge variant="secondary" className="h-6 gap-1 rounded-lg text-[0.7rem] font-bold">
+                                            แจ้งไม่เข้าร่วม
+                                          </Badge>
+                                        ) : record.signupStatus === 'approved' ? (
+                                          <Badge className="h-6 gap-1 rounded-lg border-0 bg-[rgba(26,163,90,0.12)] text-[0.7rem] font-bold text-[#1a7a45] dark:text-emerald-300">
+                                            <HistoryIcon.Registered />
+                                            อนุมัติแล้ว
+                                          </Badge>
+                                        ) : record.signupStatus === 'rejected' ? (
+                                          <Badge className="h-6 gap-1 rounded-lg border-0 bg-rose-500/12 text-[0.7rem] font-bold text-rose-700 dark:text-rose-300">
+                                            ไม่ผ่านการอนุมัติ
+                                          </Badge>
+                                        ) : (
+                                          <Badge className="h-6 gap-1 rounded-lg border-0 bg-[rgba(10,107,207,0.12)] text-[0.7rem] font-bold text-[#0a6bcf] dark:text-sky-300">
+                                            <HistoryIcon.Registered className="text-[#0a6bcf] dark:text-sky-300" />
+                                            ส่งใบสมัครแล้ว
+                                          </Badge>
+                                        )}
+                                        {record.linkedActivity && record.signupAttending !== false && (
+                                          <LinkedActivityPhaseBadge
+                                            phase={record.linkedActivity.phase}
+                                            label={record.linkedActivity.phaseLabel}
+                                            className="h-6 rounded-lg text-[0.7rem]"
+                                          />
+                                        )}
+                                      </>
+                                    ) : (
+                                      <>
+                                        <Badge className="h-6 gap-1 rounded-lg border-0 bg-[rgba(26,163,90,0.12)] text-[0.7rem] font-bold text-[#1a7a45]">
+                                          <HistoryIcon.Registered />
+                                          ลงทะเบียนแล้ว
+                                        </Badge>
+                                        {fileCount > 0 && (
+                                          <button type="button" onClick={() => toggleExpand(record.id)}>
+                                            <Badge className="h-6 cursor-pointer gap-1 rounded-lg border-0 bg-[rgba(10,107,207,0.1)] text-[0.7rem] font-bold text-[#0a6bcf]">
+                                              <HistoryIcon.Docs />
+                                              เอกสาร {fileCount}
+                                            </Badge>
+                                          </button>
+                                        )}
+                                        {record.surveyEnabled && record.surveyCompleted && (
+                                          <Badge variant="secondary" className="h-6 gap-1 rounded-lg text-[0.7rem] font-bold">
+                                            <HistoryIcon.SurveyDone />
+                                            ทำแบบประเมินแล้ว
+                                          </Badge>
+                                        )}
+                                      </>
                                     )}
                                   </div>
                                 </div>
                               </div>
 
                               <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">
+                                {isSignup && record.signupSlug && (
+                                  <Button
+                                    asChild
+                                    size="sm"
+                                    className="flex-1 rounded-[10px] bg-[#0a6bcf] py-2 text-[0.8rem] font-bold text-white shadow-none hover:bg-[#0858ad] hover:shadow-none"
+                                  >
+                                    <Link href={`/signup/${record.signupSlug}`}>
+                                      <HistoryIcon.OpenFile className="text-white" />
+                                      ดูสถานะ / บัตรเข้างาน
+                                    </Link>
+                                  </Button>
+                                )}
+                                {isSignup && record.linkedActivity?.phase === 'checkin_open' && (
+                                  <Button
+                                    asChild
+                                    size="sm"
+                                    className="flex-1 rounded-[10px] bg-emerald-600 py-2 text-[0.8rem] font-extrabold text-white shadow-none hover:bg-emerald-700 hover:shadow-none"
+                                  >
+                                    <Link href={record.linkedActivity.registerUrl}>
+                                      <HistoryIcon.Registered className="text-white" />
+                                      ลงทะเบียนเข้าร่วมงาน
+                                    </Link>
+                                  </Button>
+                                )}
+                                {isSignup && record.linkedActivity?.phase === 'survey_open' && !needsSurvey && (
+                                  <Button
+                                    asChild
+                                    size="sm"
+                                    className="flex-1 rounded-[10px] bg-[#e8a317] py-2 text-[0.8rem] font-extrabold text-[#1d1d1f] shadow-none hover:bg-[#d4920f] hover:shadow-none"
+                                  >
+                                    <Link href={record.linkedActivity.registerUrl}>
+                                      <HistoryIcon.SurveyAction />
+                                      ทำแบบประเมินกิจกรรม
+                                    </Link>
+                                  </Button>
+                                )}
                                 {needsSurvey && (
                                   <Button
                                     asChild

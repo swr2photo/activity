@@ -11,7 +11,9 @@ import {
   Mail,
   Camera,
   CircleUser,
+  ShieldCheck,
 } from 'lucide-react';
+import { openTwoFactorSetupDialog } from '@/components/auth/TwoFactorGuard';
 import {
   Dialog,
   DialogContent,
@@ -869,6 +871,35 @@ const ProfileEditDialog: React.FC<ProfileEditDialogProps> = ({
                 </div>
               </CardContent>
             </Card>
+
+            {!isFirstTimeSetup && (
+              <Card className="border border-primary/25 bg-primary/[0.04]">
+                <CardContent className="flex flex-wrap items-center justify-between gap-3 pt-4">
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <p className="flex items-center gap-2 text-sm font-bold text-foreground">
+                      <ShieldCheck className="h-4 w-4 text-primary" />
+                      การยืนยันตัวตนสองชั้น (2FA)
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      เปิดหรือจัดการแอป Authenticator (QR) และรหัส OTP ทางอีเมลได้ตลอดเวลา
+                    </p>
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="shrink-0 rounded-xl font-semibold"
+                    onClick={() => {
+                      onClose();
+                      openTwoFactorSetupDialog();
+                    }}
+                  >
+                    <ShieldCheck className="h-4 w-4 text-primary" />
+                    ตั้งค่า / จัดการ 2FA
+                  </Button>
+                </CardContent>
+              </Card>
+            )}
 
             <Alert variant="info">
               <AlertDescription>

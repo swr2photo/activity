@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getAdminDb } from '@/lib/firebaseAdmin';
+import { getSql, isDbConfigured } from '@/lib/db';
 import {
   getDynamicQrSecret,
   makeDynamicQrClaim,
@@ -8,38 +8,13 @@ import {
 } from '@/lib/dynamicQrToken';
 
 export const runtime = 'nodejs';
-
-type ActivityQrDoc = {
-  activityCode?: string;
-  dynamicQREnabled?: boolean;
-  dynamicToken?: string;
-  previousDynamicToken?: string;
-};
-
-async function resolveActivity(code: string): Promise<ActivityQrDoc | null> {
-  const db = getAdminDb();
-  const normalized = code.trim().toUpperCase();
-
-  let snap = await db
-    .collection('activityQRCodes')
-    .where('activityCode', '==', normalized)
-    .limit(1)
-    .get();
-
-  if (snap.empty) {
-    snap = await db
-      .collection('activityQRCodes')
-      .where('activityCode', '==', code.trim())
-      .limit(1)
-      .get();
-  }
-
-  if (snap.empty) return null;
-  return snap.docs[0].data() as ActivityQrDoc;
-}
+export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
   try {
+    if (!isDbConfigured()) {
+      return NextResponse.json({ valid: false, reason: 'db_unavailable' }, { status: 503 });
+    }
     const code = (req.nextUrl.searchParams.get('code') || '').trim();
     const dt = (req.nextUrl.searchParams.get('dt') || '').trim();
     const claimIn = (req.nextUrl.searchParams.get('claim') || '').trim();
@@ -48,41 +23,41 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ valid: false, reason: 'missing_params' }, { status: 400 });
     }
 
-    const activity = await resolveActivity(code);
-    if (!activity) {
+    const normalized = code.toUpperCase();
+    const sql = getSql();
+    const rows = (await sql`
+      select activity_code, dynamic_qr_enabled, dynamic_token, previous_dynamic_token
+      from activities
+      where upper(activity_code) = ${normalized}
+      limit 1
+    `) as Array<{
+      activity_code: string;
+      dynamic_qr_enabled: boolean;
+      dynamic_token: string | null;
+      previous_dynamic_token: string | null;
+    }>;
+
+    if (!rows.length) {
       return NextResponse.json({ valid: false, reason: 'not_found' }, { status: 404 });
     }
 
-    if (activity.dynamicQREnabled !== true) {
+    const activity = rows[0];
+    if (activity.dynamic_qr_enabled !== true) {
       return NextResponse.json({ valid: true, reason: 'dynamic_disabled' });
     }
 
-    const activityCode = String(activity.activityCode || code).trim().toUpperCase();
+    const activityCode = String(activity.activity_code || code).trim().toUpperCase();
     const secret = getDynamicQrSecret();
     const hmacOk = verifyDynamicQrToken(secret, activityCode, dt);
-
-    // รองรับ QR เก่าที่ยังใช้ dynamicToken จาก Firestore (ช่วงเปลี่ยนผ่าน)
-    const legacyOk =
-      dt === activity.dynamicToken || dt === activity.previousDynamicToken;
-
-    // สิทธิ์หลังสแกนสำเร็จแล้ว — ข้ามช่วง login / เน็ตช้าโดยไม่ต้องสแกนใหม่
-    const claimOk = claimIn
-      ? verifyDynamicQrClaim(secret, activityCode, dt, claimIn)
-      : false;
+    const legacyOk = dt === activity.dynamic_token || dt === activity.previous_dynamic_token;
+    const claimOk = claimIn ? verifyDynamicQrClaim(secret, activityCode, dt, claimIn) : false;
 
     const valid = hmacOk || Boolean(legacyOk) || claimOk;
     if (!valid) {
-      return NextResponse.json({
-        valid: false,
-        reason: 'invalid',
-      });
+      return NextResponse.json({ valid: false, reason: 'invalid' });
     }
 
     const reason = hmacOk ? 'hmac' : legacyOk ? 'legacy' : 'claim';
-
-    // ออกสิทธิ์ใหม่เฉพาะตอนสแกน QR ที่ยังไม่หมดอายุจริง ๆ
-    // ถ้าผ่านด้วยสิทธิ์เดิม (claim) ให้คืนอันเดิม ไม่ต่ออายุ — เดิมต่ออายุได้เรื่อย ๆ
-    // ทำให้ถ่ายรูป QR ครั้งเดียวแล้วเช็กอินจากที่ไหนก็ได้ไม่มีวันหมดอายุ
     if (reason === 'claim') {
       const expSec = Number(claimIn.split('.')[0]);
       return NextResponse.json({

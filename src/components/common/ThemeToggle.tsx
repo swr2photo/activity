@@ -19,6 +19,8 @@ interface ThemeToggleProps {
   className?: string;
   /** @deprecated kept for call-site compatibility — always uses shadcn */
   appearance?: "mui" | "plain";
+  /** segmented: แสดงชื่อธีมเสมอ (เช่น ในเมนูโปรไฟล์บนมือถือ) */
+  showLabels?: boolean;
 }
 
 const OPTIONS = [
@@ -30,6 +32,7 @@ const OPTIONS = [
 export default function ThemeToggle({
   variant = "icon",
   className,
+  showLabels = false,
 }: ThemeToggleProps) {
   const { theme, setTheme, resolvedTheme } = useTheme();
   const [mounted, setMounted] = useState(false);
@@ -73,13 +76,14 @@ export default function ThemeToggle({
             onClick={() => setTheme(value)}
             className={cn(
               "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors",
+              showLabels && "flex-1 justify-center whitespace-nowrap px-1.5",
               theme === value
                 ? "bg-background text-foreground shadow-sm"
                 : "text-muted-foreground hover:text-foreground"
             )}
           >
             <Icon className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">{label}</span>
+            <span className={showLabels ? "inline" : "hidden sm:inline"}>{label}</span>
           </button>
         ))}
       </div>

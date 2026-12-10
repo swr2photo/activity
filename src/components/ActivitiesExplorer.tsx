@@ -9,20 +9,16 @@ import DeferredNavbar from "@/components/DeferredNavbar";
 import Footer from "@/components/Footer";
 import ActivityCard from "@/components/ActivityCard";
 import { BrandLogo } from "@/components/BrandMark";
-import DeferredHeroVideo from "@/components/DeferredHeroVideo";
-import OpenSignupBanner from "@/components/OpenSignupBanner";
-import dynamic from "next/dynamic";
+import HeroCover from "@/components/HeroCover";
 import AuroraBackground from "@/components/graphics/AuroraBackground";
 import ScienceOrbit from "@/components/graphics/ScienceOrbit";
 import EmptyIllustration from "@/components/graphics/EmptyIllustration";
-import CountUp from "@/components/graphics/CountUp";
+import SccMascot from "@/components/graphics/SccMascot";
 import { subscribeActivityChanges, type LiveStatus } from "@/lib/liveActivities";
+import { resolveHeroCover, type ResolvedHeroCover } from "@/lib/heroCover";
 import {
-  ArrowDown,
-  FlaskConical,
   RefreshCw,
   Search,
-  CalendarCheck,
   Filter,
   X,
 } from "lucide-react";
@@ -34,7 +30,6 @@ import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
-import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Separator } from "@/components/ui/separator";
 import { cn } from "@/lib/utils";
@@ -56,16 +51,11 @@ import {
   getPaginationItems,
 } from "@/components/ui/pagination";
 
-// โหลดกราฟิก canvas แยก chunk หลังหน้าแรกพร้อม — ไม่บล็อก LCP ของข้อความ
-const PhysicsAtom = dynamic(() => import("@/components/graphics/PhysicsAtom"), { ssr: false });
-
-// --- Hero media ---
-// วิดีโอบanner ม.อ. — override ได้ด้วย NEXT_PUBLIC_HERO_VIDEO_URL / NEXT_PUBLIC_HERO_POSTER_URL
-// ค่าเริ่มต้นไม่โหลดวิดีโอ (ประหยัดแบนด์วิดท์หลายสิบ MB และให้กราฟิกฟิสิกส์เป็นจุดเด่น)
-// ตั้ง NEXT_PUBLIC_HERO_VIDEO_URL เพื่อเปิดวิดีโอพื้นหลังกลับมา
-const HERO_VIDEO = process.env.NEXT_PUBLIC_HERO_VIDEO_URL || "";
-const HERO_POSTER =
-  process.env.NEXT_PUBLIC_HERO_POSTER_URL || "/hero-poster.svg";
+// ค่าปกเริ่มต้นกรณีไม่ได้ส่งมาจาก Server Component
+const FALLBACK_HERO_COVER: ResolvedHeroCover = resolveHeroCover(null, {
+  videoUrl: process.env.NEXT_PUBLIC_HERO_VIDEO_URL || "",
+  posterUrl: process.env.NEXT_PUBLIC_HERO_POSTER_URL || "",
+});
 
 // --- Types ---
 type StatusKey = "active" | "upcoming" | "full" | "ended" | "inactive";
@@ -143,9 +133,15 @@ type ActivitiesExplorerProps = {
   initialActivities: ActivityListItem[] | null;
   /** เวลาที่เซิร์ฟเวอร์อ่าน initialActivities จาก Firestore */
   initialSyncedAt?: number | null;
+  /** ภาพหรือวิดีโอปกหน้าแรก (โหลดจาก System Settings ฝั่งเซิร์ฟเวอร์) */
+  initialHeroCover?: ResolvedHeroCover;
 };
 
-const HomePage: React.FC<ActivitiesExplorerProps> = ({ initialActivities, initialSyncedAt = null }) => {
+const HomePage: React.FC<ActivitiesExplorerProps> = ({
+  initialActivities,
+  initialSyncedAt = null,
+  initialHeroCover = FALLBACK_HERO_COVER,
+}) => {
   const pathname = usePathname();
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -480,72 +476,69 @@ const HomePage: React.FC<ActivitiesExplorerProps> = ({ initialActivities, initia
     >
       <DeferredNavbar />
 
-      {/* ===================== Hero — เฉพาะหน้าแรก ===================== */}
+      {/* ===================== Hero — แบนเนอร์เต็มความกว้างพร้อมช่องค้นหากลางปก ===================== */}
       {!isActivitiesPage && (
       <section className="home-hero relative z-[1] isolate overflow-hidden">
-        {/* พื้นหลัง: แสงไล่เฉดนุ่ม ๆ ตามธีม (สว่าง = ฟ้าอ่อน / มืด = น้ำเงินเข้ม) — ดู .home-hero ใน globals.css */}
-
-        {/* วิดีโอพื้นหลัง (ไม่บังคับ) — เปิดได้ด้วย NEXT_PUBLIC_HERO_VIDEO_URL */}
-        {HERO_VIDEO ? (
-          <>
-            <DeferredHeroVideo src={HERO_VIDEO} poster={HERO_POSTER} />
-            <div aria-hidden className="absolute inset-0 -z-[1] bg-[var(--hero-base)]/85" />
-          </>
-        ) : null}
+        <HeroCover cover={initialHeroCover} />
 
         <Link
           href="/"
           aria-label="SCC Event หน้าแรก"
-          className="motion-trigger absolute left-4 top-4 z-10 inline-flex items-center gap-2 rounded-full border border-[var(--hero-chip-border)] bg-[var(--hero-chip-bg)] px-3 py-2 text-xs font-black tracking-wide text-[var(--hero-ink)] backdrop-blur-md lg:hidden"
+          className="motion-trigger absolute left-4 top-4 z-10 inline-flex items-center gap-2 rounded-full border border-white/20 bg-slate-950/40 px-3 py-2 text-xs font-black tracking-wide text-white shadow-lg backdrop-blur-md lg:hidden"
         >
-          <BrandLogo size={18} />
+          <BrandLogo size={18} tone="light" />
           SCC EVENT
         </Link>
 
-        <div className="mx-auto grid min-h-[80svh] w-full max-w-6xl grid-cols-1 items-center gap-2 px-5 pb-24 pt-16 md:min-h-[86svh] md:grid-cols-[1fr_1.05fr] md:gap-8 md:pb-28 md:pt-10 lg:pt-24">
-          {/* ข้อความ — สั้น กระชับ */}
-          <div className="order-2 text-center md:order-1 md:text-left">
-            {!loading && counts.active > 0 && (
-              <p className="mb-5 inline-flex animate-fade-down items-center gap-2 rounded-full border border-[var(--hero-chip-border)] bg-[var(--hero-chip-bg)] px-3.5 py-1.5 text-[0.8rem] font-semibold text-[var(--hero-muted)] backdrop-blur-md">
-                <CalendarCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-300" />
-                เปิดรับ {counts.active} กิจกรรม
-              </p>
-            )}
+        <div className="relative mx-auto flex min-h-[340px] w-full max-w-4xl flex-col items-center justify-center px-5 pb-12 pt-20 text-center sm:min-h-[370px] sm:px-6 md:min-h-[400px] md:pb-14 md:pt-28 lg:min-h-[420px] lg:pt-32">
+          <p className="animate-fade-down font-display text-[0.72rem] font-bold uppercase tracking-[0.22em] text-emerald-300 sm:text-xs">
+            {!loading && counts.active > 0
+              ? `PSU SCC EVENTS · เปิดรับสมัคร ${counts.active} กิจกรรม`
+              : "PSU SCC EVENTS"}
+          </p>
 
-            <h1
-              className="animate-[hero-title-in_0.9s_var(--ease-out-expo)_backwards] font-extrabold leading-[1.1] tracking-tight"
-              style={{ fontSize: "clamp(2.5rem, 6.2vw, 4.6rem)" }}
-            >
-              ค้นพบกิจกรรม
-              <br />
-              <span className="text-gradient-brand animate-gradient-x">ที่คุณชอบ</span>
-            </h1>
+          <h1
+            className="mt-2.5 animate-[hero-title-in_0.8s_var(--ease-out-expo)_backwards] font-display font-bold leading-[1.18] tracking-[-0.015em] text-white [text-shadow:0_4px_24px_rgba(2,6,23,0.48)]"
+            style={{ fontSize: "clamp(1.85rem, 4.4vw, 3.15rem)" }}
+          >
+            ระบบจัดการกิจกรรม <span className="text-gradient-hero">SCC</span>
+          </h1>
 
-            <p className="mx-auto mt-4 max-w-md animate-fade-up text-base text-[var(--hero-muted)] [animation-delay:150ms] md:mx-0 md:text-lg">
-              ลงทะเบียนกิจกรรมชุมนุมคอมพิวเตอร์ ม.อ. ในไม่กี่คลิก
-            </p>
+          <p className="mx-auto mt-2.5 max-w-xl animate-fade-up text-sm font-normal leading-relaxed text-slate-200/90 [animation-delay:110ms] [text-shadow:0_1px_12px_rgba(2,6,23,0.45)] sm:text-[0.98rem]">
+            ค้นพบและลงทะเบียนกิจกรรมชุมนุมคอมพิวเตอร์ คณะวิทยาศาสตร์ ม.อ. ในไม่กี่คลิก
+          </p>
 
-            <div className="mt-8 flex animate-fade-up justify-center [animation-delay:260ms] md:justify-start">
-              <Button
-                type="button"
-                onClick={scrollToActivities}
-                className="motion-trigger shine h-auto rounded-full bg-slate-900 px-8 py-3.5 text-base font-bold text-white shadow-[0_12px_28px_-10px_rgba(15,23,42,0.45)] hover:-translate-y-0.5 hover:bg-slate-800 hover:shadow-[0_18px_36px_-12px_rgba(10,107,207,0.45)] dark:bg-white dark:text-slate-900 dark:shadow-[0_12px_32px_rgba(255,255,255,0.14)] dark:hover:bg-white dark:hover:shadow-[0_18px_44px_rgba(34,211,238,0.3)]"
-              >
-                ดูกิจกรรม
-                <ArrowDown className="mi mi-bounce h-4 w-4" />
-              </Button>
+          {/* ช่องค้นหากลางปก */}
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              scrollToActivities();
+            }}
+            className="mx-auto mt-6 w-full max-w-[560px] animate-fade-up [animation-delay:180ms]"
+          >
+            <div className="group relative flex items-center">
+              <Search className="pointer-events-none absolute left-4 h-5 w-5 text-slate-400 transition-colors group-focus-within:text-[#0b63ce] dark:text-slate-400 dark:group-focus-within:text-sky-400" />
+              <input
+                type="search"
+                enterKeyHint="search"
+                placeholder="ค้นหากิจกรรมหรือสถานที่..."
+                value={qText}
+                onChange={(e) => setQText(e.target.value)}
+                aria-label="ค้นหากิจกรรมหรือสถานที่"
+                className="h-12 w-full rounded-xl border border-white/30 bg-[#ffffff] pl-11 pr-11 text-[0.95rem] font-medium text-slate-900 shadow-[0_18px_40px_-14px_rgba(2,6,23,0.58)] outline-none transition-all placeholder:text-slate-400 focus:ring-4 focus:ring-sky-400/35 dark:border-white/15 dark:bg-[#0f172a]/92 dark:text-slate-100 dark:placeholder:text-slate-400 sm:h-[52px]"
+              />
+              {qText && (
+                <button
+                  type="button"
+                  onClick={() => setQText("")}
+                  aria-label="ล้างคำค้นหา"
+                  className="absolute right-3 flex h-7 w-7 animate-pop-in items-center justify-center rounded-full bg-slate-100 text-slate-500 transition-colors hover:bg-sky-500/15 hover:text-[#0b63ce] dark:bg-slate-800 dark:text-slate-300"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              )}
             </div>
-          </div>
-
-          {/* กราฟิกอะตอมจำลองตามฟิสิกส์ */}
-          <div className="relative order-1 mx-auto aspect-square w-[min(80vw,360px)] animate-[scale-in_1.1s_var(--ease-out-expo)_backwards] md:order-2 md:w-full md:max-w-[580px]">
-            <div
-              aria-hidden
-              className="absolute inset-[14%] rounded-full"
-              style={{ background: "radial-gradient(closest-side, var(--hero-atom-glow), transparent)" }}
-            />
-            <PhysicsAtom className="absolute inset-0" />
-          </div>
+          </form>
         </div>
       </section>
       )}
@@ -576,60 +569,55 @@ const HomePage: React.FC<ActivitiesExplorerProps> = ({ initialActivities, initia
       {/* Main Content Area */}
       <div
         id="activities"
-        className={cn(
-          "relative z-[2] flex-grow scroll-mt-20 bg-[var(--page-bg)]",
-          !isActivitiesPage && "mt-0 rounded-t-[40px]"
-        )}
+        className="relative z-[2] flex-grow scroll-mt-20 bg-[var(--page-bg)]"
       >
         <div
           className={cn(
             "mx-auto mb-24 w-full max-w-[1400px] px-4",
-            isActivitiesPage ? "mt-6 md:mt-8" : "mt-[-2.5rem]"
+            isActivitiesPage ? "mt-6 md:mt-8" : "pt-6 md:pt-7"
           )}
         >
           <div>
             <div>
-              {/* ฟอร์มสมัครที่กำลังเปิดรับ (ทุกชั้นปี) */}
-              <OpenSignupBanner />
-
-              {/* Floating Search Bar + Quick Filter Pills */}
-              <Card
-                className={cn(
-                  glassCardLargeClass,
-                  "animate-fade-up p-3 shadow-[var(--page-shadow)] md:p-4"
-                )}
-              >
-                <div className="mb-3 flex flex-wrap items-center gap-1.5">
-                  {[
-                    { key: "all", label: `ทั้งหมด ${counts.all}` },
-                    { key: "active", label: `เปิดรับ ${counts.active}` },
-                    { key: "soon", label: `เร็ว ๆ นี้ ${counts.soon}` },
-                  ].map((pill) => {
-                    const isSelected =
-                      pill.key === "all"
-                        ? statuses.length === 0
-                        : statuses.length === 1 && statuses[0] === pill.key;
-                    return (
-                      <button
-                        key={pill.key}
-                        type="button"
-                        onClick={() =>
-                          setStatuses(pill.key === "all" ? [] : [pill.key])
-                        }
-                        aria-pressed={isSelected}
-                        className={cn(
-                          "rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-[background-color,border-color,color,scale] duration-300 active:scale-95",
-                          isSelected
-                            ? "border-primary/30 bg-primary/10 text-primary"
-                            : "border-[var(--page-border)] text-[var(--page-text-secondary)] hover:text-[var(--page-text)]"
-                        )}
-                      >
-                        {pill.label}
-                      </button>
-                    );
-                  })}
-                </div>
-                <div className="flex items-center gap-2">
+              {/* หน้าแรก: แถบกรองด่วนกระชับ (ช่องค้นหาอยู่กลางปกแล้ว) / หน้า /activities: การ์ดค้นหาเต็ม */}
+              {isActivitiesPage ? (
+                <Card
+                  className={cn(
+                    glassCardLargeClass,
+                    "animate-fade-up p-3 shadow-[var(--page-shadow)] md:p-4"
+                  )}
+                >
+                  <div className="mb-3 flex flex-wrap items-center gap-1.5">
+                    {[
+                      { key: "all", label: `ทั้งหมด ${counts.all}` },
+                      { key: "active", label: `เปิดรับ ${counts.active}` },
+                      { key: "soon", label: `เร็ว ๆ นี้ ${counts.soon}` },
+                    ].map((pill) => {
+                      const isSelected =
+                        pill.key === "all"
+                          ? statuses.length === 0
+                          : statuses.length === 1 && statuses[0] === pill.key;
+                      return (
+                        <button
+                          key={pill.key}
+                          type="button"
+                          onClick={() =>
+                            setStatuses(pill.key === "all" ? [] : [pill.key])
+                          }
+                          aria-pressed={isSelected}
+                          className={cn(
+                            "rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-[background-color,border-color,color,scale] duration-300 active:scale-95",
+                            isSelected
+                              ? "border-primary/30 bg-primary/10 text-primary"
+                              : "border-[var(--page-border)] text-[var(--page-text-secondary)] hover:text-[var(--page-text)]"
+                          )}
+                        >
+                          {pill.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="flex items-center gap-2">
                     <div className="group relative w-full flex-1">
                       <Search className="pointer-events-none absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-[var(--page-text-secondary)] transition-colors group-focus-within:text-primary" />
                       <Input
@@ -689,6 +677,77 @@ const HomePage: React.FC<ActivitiesExplorerProps> = ({ initialActivities, initia
                     </div>
                   </div>
                 </Card>
+              ) : (
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {[
+                      { key: "all", label: `ทั้งหมด ${counts.all}` },
+                      { key: "active", label: `เปิดรับ ${counts.active}` },
+                      { key: "soon", label: `เร็ว ๆ นี้ ${counts.soon}` },
+                    ].map((pill) => {
+                      const isSelected =
+                        pill.key === "all"
+                          ? statuses.length === 0
+                          : statuses.length === 1 && statuses[0] === pill.key;
+                      return (
+                        <button
+                          key={pill.key}
+                          type="button"
+                          onClick={() =>
+                            setStatuses(pill.key === "all" ? [] : [pill.key])
+                          }
+                          aria-pressed={isSelected}
+                          className={cn(
+                            "rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-[background-color,border-color,color,scale] duration-300 active:scale-95 sm:text-[0.8rem]",
+                            isSelected
+                              ? "border-primary/35 bg-primary/10 text-primary shadow-xs"
+                              : "border-[var(--page-border)] bg-[var(--page-card-solid)] text-[var(--page-text-secondary)] hover:text-[var(--page-text)]"
+                          )}
+                        >
+                          {pill.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setMobileFilterOpen(true)}
+                      aria-label="ตัวกรอง"
+                      className="relative flex h-9 rounded-xl border-[var(--page-border)] bg-[var(--page-card-solid)] px-3 text-xs font-semibold text-[var(--page-text)] sm:px-3.5"
+                    >
+                      <Filter className="h-3.5 w-3.5" />
+                      <span>ตัวกรอง</span>
+                      {activeFilterCount > 0 && (
+                        <Badge className="ml-0.5 h-4 min-w-4 animate-pop-in justify-center rounded-full px-1 text-[0.65rem]">
+                          {activeFilterCount}
+                        </Badge>
+                      )}
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="icon"
+                      onClick={handleRefresh}
+                      disabled={refreshing}
+                      aria-label="รีเฟรชรายการกิจกรรม"
+                      title={
+                        liveStatus === "offline"
+                          ? "ไม่ได้เชื่อมต่อการอัปเดตอัตโนมัติ — กดเพื่อดึงข้อมูลล่าสุด"
+                          : "รีเฟรชรายการกิจกรรม"
+                      }
+                      className="group h-9 w-9 rounded-xl border-[var(--page-border)] bg-[var(--page-card-solid)] text-[var(--page-text)] hover:bg-[var(--page-bg)] hover:text-primary"
+                    >
+                      <RefreshCw
+                        className={cn(
+                          "h-4 w-4 transition-transform duration-500 group-hover:rotate-180",
+                          refreshing && "animate-spin"
+                        )}
+                      />
+                    </Button>
+                  </div>
+                </div>
+              )}
 
               {/* Activity Cards List */}
               <div className="mt-8">
@@ -710,18 +769,39 @@ const HomePage: React.FC<ActivitiesExplorerProps> = ({ initialActivities, initia
                     ))}
                   </div>
                 ) : error ? (
-                  <Alert variant="destructive" className="mx-auto max-w-2xl rounded-2xl">
-                    <AlertDescription className="flex flex-col items-start justify-between gap-4 sm:flex-row sm:items-center">
-                      <span>{error}</span>
-                      <Button
-                        variant="outline"
-                        onClick={() => fetchActivities({ force: true })}
-                        className="shrink-0"
-                      >
-                        ลองใหม่อีกครั้ง
-                      </Button>
-                    </AlertDescription>
-                  </Alert>
+                  <div
+                    role="alert"
+                    className="relative mx-auto max-w-2xl animate-scale-in overflow-hidden rounded-3xl border border-rose-200/85 bg-gradient-to-br from-rose-50/95 via-[#ffffff] to-sky-50/60 p-6 shadow-[0_18px_48px_-22px_rgba(225,29,72,0.22)] dark:border-rose-500/25 dark:from-rose-950/35 dark:via-[var(--page-card-solid)] dark:to-sky-950/20 sm:p-7"
+                  >
+                    <div
+                      aria-hidden
+                      className="pointer-events-none absolute -right-12 -top-12 h-40 w-40 rounded-full bg-rose-400/10 blur-2xl"
+                    />
+                    <div className="relative flex flex-col items-center gap-4 text-center sm:flex-row sm:text-left">
+                      <SccMascot mood="error" className="h-28 w-28 shrink-0 sm:h-32 sm:w-32" />
+                      <div className="min-w-0 flex-1 space-y-1.5">
+                        <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-500/12 px-3 py-0.5 font-display text-[11px] font-bold tracking-wide text-rose-600 dark:text-rose-300">
+                          เชื่อมต่อไม่สำเร็จ
+                        </span>
+                        <h2 className="font-display text-lg font-bold text-[var(--page-text)] sm:text-xl">
+                          {error}
+                        </h2>
+                        <p className="text-sm leading-relaxed text-[var(--page-text-secondary)]">
+                          อาจเกิดจากสัญญาณอินเทอร์เน็ตหรือเซิร์ฟเวอร์ขัดข้องชั่วคราว ลองโหลดข้อมูลใหม่อีกครั้งได้เลย
+                        </p>
+                        <div className="pt-2">
+                          <Button
+                            type="button"
+                            onClick={() => fetchActivities({ force: true })}
+                            className="motion-trigger h-10 rounded-full bg-gradient-to-r from-rose-500 to-rose-600 px-6 font-display text-sm font-bold text-[#ffffff] shadow-[0_10px_24px_-8px_rgba(225,29,72,0.55)] hover:brightness-110"
+                          >
+                            <RefreshCw className="mi mi-spin h-4 w-4" />
+                            ลองใหม่อีกครั้ง
+                          </Button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
                 ) : filteredAndSorted.length === 0 ? (
                   <div className="animate-scale-in">
                     <div className="py-16 text-center md:py-24">
@@ -864,6 +944,8 @@ const HomePage: React.FC<ActivitiesExplorerProps> = ({ initialActivities, initia
 
 export default function ActivitiesExplorer({
   initialActivities,
+  initialSyncedAt,
+  initialHeroCover,
 }: ActivitiesExplorerProps) {
   return (
     <React.Suspense
@@ -873,7 +955,11 @@ export default function ActivitiesExplorer({
         </div>
       }
     >
-      <HomePage initialActivities={initialActivities} />
+      <HomePage
+        initialActivities={initialActivities}
+        initialSyncedAt={initialSyncedAt}
+        initialHeroCover={initialHeroCover}
+      />
     </React.Suspense>
   );
 }

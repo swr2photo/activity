@@ -1,6 +1,16 @@
 import { NextRequest } from 'next/server';
-import { getAdminAuth, getAdminDb } from './firebaseAdmin';
-import { ROLE_PERMISSIONS, type AdminPermission, type AdminRole } from '@/types/admin';
+import {
+  getAdminAuth,
+  getAdminDb,
+  getFirebaseProjectId,
+  isFirebaseAdminConfigured,
+} from './firebaseAdmin';
+import {
+  fetchFirestoreDocViaRest,
+  verifyFirebaseIdTokenPublic,
+  type VerifiedFirebaseToken,
+} from './firebaseJwtVerify';
+import { effectivePermissions, type AdminPermission, type AdminRole } from '@/types/admin';
 
 export class ApiAuthError extends Error {
   status: number;
@@ -22,6 +32,9 @@ const ADMIN_CACHE_TTL_MS = 30_000;
 
 /**
  * ตรวจสอบว่าผู้ใช้เข้าสู่ระบบ (Firebase Auth) โดยไม่ต้องเป็น Admin
+ * - ใช้ Firebase Admin SDK เมื่อตั้งค่า Service Account ไว้
+ * - หากไม่มี Service Account (เช่น local dev หรือ serverless ที่ใช้ Neon DB)
+ *   จะตรวจสอบลายเซ็น RS256 ด้วย Public X.509 Certificate ทางการของ Google โดยตรง
  */
 export async function verifyUserToken(req: NextRequest) {
   const authHeader = req.headers.get('authorization');
@@ -34,17 +47,39 @@ export async function verifyUserToken(req: NextRequest) {
     throw new ApiAuthError('Token is missing', 401);
   }
 
-  let decodedToken: Awaited<ReturnType<ReturnType<typeof getAdminAuth>['verifyIdToken']>>;
+  let decodedToken: VerifiedFirebaseToken;
   try {
-    decodedToken = await getAdminAuth().verifyIdToken(token);
-  } catch {
-    // ไม่ส่งรายละเอียดจาก Firebase กลับไป (บอกโครงสร้าง token/โปรเจกต์โดยไม่จำเป็น)
-    throw new ApiAuthError('Authentication failed: invalid or expired token', 401);
+    if (isFirebaseAdminConfigured()) {
+      decodedToken = (await getAdminAuth().verifyIdToken(token)) as unknown as VerifiedFirebaseToken;
+    } else {
+      decodedToken = await verifyFirebaseIdTokenPublic(token, getFirebaseProjectId());
+    }
+  } catch (primaryErr) {
+    // กรณี Admin SDK fail เพราะ clock skew เล็กน้อยหรือ config ตกหล่น ลองตรวจด้วย public certs ทางการอีกครั้ง
+    if (isFirebaseAdminConfigured()) {
+      try {
+        decodedToken = await verifyFirebaseIdTokenPublic(token, getFirebaseProjectId());
+      } catch {
+        console.warn(
+          '[apiAuth] verifyIdToken failed:',
+          primaryErr instanceof Error ? primaryErr.message : 'unknown'
+        );
+        throw new ApiAuthError('Authentication failed: invalid or expired token', 401);
+      }
+    } else {
+      console.warn(
+        '[apiAuth] verifyFirebaseIdTokenPublic failed:',
+        primaryErr instanceof Error ? primaryErr.message : 'unknown'
+      );
+      throw new ApiAuthError('Authentication failed: invalid or expired token', 401);
+    }
   }
+
   return {
     uid: decodedToken.uid,
     email: trustedEmail(decodedToken),
     decodedToken,
+    rawToken: token,
   };
 }
 
@@ -67,14 +102,15 @@ export async function verifyAdminToken(
   req: NextRequest,
   opts?: { requiredPermission?: AdminPermission; allowedRoles?: AdminRole[] }
 ) {
-  const { uid, email, decodedToken } = await verifyUserToken(req);
+  const { uid, email, decodedToken, rawToken } = await verifyUserToken(req);
+  const hasAdminSdk = isFirebaseAdminConfigured();
 
   const now = Date.now();
   let adminData: Record<string, any> | undefined;
   const cached = adminCache.get(uid);
   if (cached && cached.expiresAt > now) {
     adminData = cached.data;
-  } else {
+  } else if (hasAdminSdk) {
     const db = getAdminDb();
     const adminDoc = await db.collection('adminUsers').doc(uid).get();
     if (!adminDoc.exists) {
@@ -82,11 +118,34 @@ export async function verifyAdminToken(
     }
     adminData = adminDoc.data() || {};
     adminCache.set(uid, { data: adminData, expiresAt: now + ADMIN_CACHE_TTL_MS });
+  } else {
+    // ใช้ Firestore REST API ทางการด้วย verified Firebase ID Token ของผู้ใช้ (บังคับใช้ Firestore Rules จริง)
+    let restDoc: Record<string, unknown> | null = null;
+    try {
+      restDoc = await fetchFirestoreDocViaRest(getFirebaseProjectId(), 'adminUsers', uid, rawToken);
+    } catch (err) {
+      console.warn('[apiAuth] Firestore REST admin lookup failed:', err instanceof Error ? err.message : err);
+    }
+
+    if (restDoc) {
+      adminData = restDoc;
+    } else if (decodedToken.isActive === true && typeof decodedToken.role === 'string' && decodedToken.role) {
+      // Fallback: Custom Claims ที่ลงลายเซ็น RS256 โดย Firebase Auth
+      adminData = {
+        role: decodedToken.role,
+        department: decodedToken.department || 'science_faculty',
+        isActive: true,
+        email,
+      };
+    } else {
+      throw new ApiAuthError('Authentication failed: User is not an admin', 403);
+    }
+    adminCache.set(uid, { data: adminData, expiresAt: now + ADMIN_CACHE_TTL_MS });
   }
 
   if (adminData?.isActive !== true) {
     adminCache.delete(uid);
-    if (decodedToken.isActive === true) {
+    if (hasAdminSdk && decodedToken.isActive === true) {
       getAdminAuth()
         .setCustomUserClaims(uid, { role: null, department: null, isActive: false })
         .catch(() => {});
@@ -98,27 +157,23 @@ export async function verifyAdminToken(
   const role = (rawRole === 'admin' ? 'department_admin' : rawRole) as AdminRole;
   const department = String(adminData.department || 'science_faculty');
   if (
-    decodedToken.role !== role ||
-    decodedToken.department !== department ||
-    decodedToken.isActive !== true
+    hasAdminSdk &&
+    (decodedToken.role !== role ||
+      decodedToken.department !== department ||
+      decodedToken.isActive !== true)
   ) {
     getAdminAuth()
       .setCustomUserClaims(uid, { role, department, isActive: true })
       .catch(() => {});
   }
-  const permissions: AdminPermission[] = Array.isArray(adminData.permissions)
-    ? adminData.permissions
-    : (ROLE_PERMISSIONS[role] ?? []);
+  // รวมสิทธิ์ย่อยที่ถูกครอบด้วยสิทธิ์หลัก (เช่น manage_activities → checkin_scan) — super_admin ได้ทุกสิทธิ์
+  const permissions: AdminPermission[] = Array.from(effectivePermissions(role, adminData.permissions));
 
   if (opts?.allowedRoles && !opts.allowedRoles.includes(role)) {
     throw new ApiAuthError('Forbidden: insufficient role', 403);
   }
 
-  if (
-    opts?.requiredPermission &&
-    role !== 'super_admin' &&
-    !permissions.includes(opts.requiredPermission)
-  ) {
+  if (opts?.requiredPermission && !permissions.includes(opts.requiredPermission)) {
     throw new ApiAuthError(`Forbidden: missing permission ${opts.requiredPermission}`, 403);
   }
 

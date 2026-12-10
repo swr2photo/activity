@@ -2,10 +2,10 @@
 
 import React, { createContext, useCallback, useContext, useMemo, useRef, useState } from 'react';
 import * as DialogPrimitive from '@radix-ui/react-dialog';
-import { AlertTriangle, Ban, HelpCircle, Info, Trash2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { notify, type NoticeVariant } from '@/lib/notify';
+import SccMascot, { type MascotMood } from '@/components/graphics/SccMascot';
 
 export type ConfirmVariant = 'default' | 'destructive' | 'warning' | 'info';
 
@@ -25,27 +25,27 @@ const ConfirmContext = createContext<ConfirmFn | null>(null);
 
 const VARIANT_UI: Record<
   ConfirmVariant,
-  { icon: React.ElementType; iconWrap: string; confirmClass: string }
+  { mood: MascotMood; stageClass: string; confirmClass: string }
 > = {
   default: {
-    icon: HelpCircle,
-    iconWrap: 'bg-primary/10 text-primary',
+    mood: 'info',
+    stageClass: 'from-sky-500/12 via-blue-500/5 to-transparent',
     confirmClass: 'bg-primary hover:bg-primary/90 text-primary-foreground',
   },
   destructive: {
-    icon: Trash2,
-    iconWrap: 'bg-rose-500/10 text-rose-600 dark:text-rose-400',
-    confirmClass: 'bg-rose-600 hover:bg-rose-700 text-white',
+    mood: 'error',
+    stageClass: 'from-rose-500/14 via-rose-500/5 to-transparent',
+    confirmClass: 'bg-rose-600 hover:bg-rose-700 text-[#ffffff]',
   },
   warning: {
-    icon: Ban,
-    iconWrap: 'bg-amber-500/10 text-amber-600 dark:text-amber-400',
-    confirmClass: 'bg-amber-600 hover:bg-amber-700 text-white',
+    mood: 'warning',
+    stageClass: 'from-amber-500/15 via-amber-500/5 to-transparent',
+    confirmClass: 'bg-amber-600 hover:bg-amber-700 text-[#ffffff]',
   },
   info: {
-    icon: Info,
-    iconWrap: 'bg-sky-500/10 text-sky-600 dark:text-sky-400',
-    confirmClass: 'bg-sky-600 hover:bg-sky-700 text-white',
+    mood: 'info',
+    stageClass: 'from-sky-500/14 via-cyan-500/5 to-transparent',
+    confirmClass: 'bg-sky-600 hover:bg-sky-700 text-[#ffffff]',
   },
 };
 
@@ -77,7 +77,6 @@ export function ConfirmDialogProvider({ children }: { children: React.ReactNode 
 
   const variant = options?.variant ?? 'default';
   const ui = VARIANT_UI[variant];
-  const Icon = ui.icon;
 
   const value = useMemo(() => confirm, [confirm]);
 
@@ -92,11 +91,11 @@ export function ConfirmDialogProvider({ children }: { children: React.ReactNode 
         }}
       >
         <DialogPrimitive.Portal>
-          <DialogPrimitive.Overlay className="fixed inset-0 z-[100] bg-black/55 backdrop-blur-sm data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0" />
+          <DialogPrimitive.Overlay className="fixed inset-0 z-[100] bg-slate-950/55 backdrop-blur-sm data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0" />
           <DialogPrimitive.Content
             className={cn(
-              'fixed left-1/2 top-1/2 z-[101] w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2',
-              'rounded-2xl border border-border bg-background p-6 shadow-2xl outline-none',
+              'fixed left-1/2 top-1/2 z-[101] w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 overflow-hidden',
+              'rounded-3xl border border-border bg-background shadow-2xl outline-none',
               'data-[state=open]:animate-in data-[state=closed]:animate-out',
               'data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0',
               'data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95'
@@ -108,31 +107,31 @@ export function ConfirmDialogProvider({ children }: { children: React.ReactNode 
               el?.focus();
             }}
           >
-            <div className="flex flex-col items-center text-center sm:flex-row sm:items-start sm:text-left gap-4">
-              <div className={cn('shrink-0 inline-flex h-12 w-12 items-center justify-center rounded-2xl', ui.iconWrap)}>
-                {variant === 'warning' ? <AlertTriangle className="h-6 w-6" /> : <Icon className="h-6 w-6" />}
-              </div>
-              <div className="min-w-0 flex-1 space-y-1.5">
-                <DialogPrimitive.Title className="text-lg font-bold text-foreground leading-snug">
-                  {options?.title}
-                </DialogPrimitive.Title>
-                {options?.description && (
-                  <DialogPrimitive.Description className="text-sm text-muted-foreground leading-relaxed whitespace-pre-wrap">
-                    {options.description}
-                  </DialogPrimitive.Description>
-                )}
+            <div className={cn('bg-gradient-to-b px-6 pt-6 pb-2', ui.stageClass)}>
+              <div className="flex flex-col items-center gap-3 text-center sm:flex-row sm:items-center sm:text-left">
+                <SccMascot mood={ui.mood} className="h-20 w-20 shrink-0" />
+                <div className="min-w-0 flex-1 space-y-1.5">
+                  <DialogPrimitive.Title className="font-display text-lg font-bold leading-snug text-foreground">
+                    {options?.title}
+                  </DialogPrimitive.Title>
+                  {options?.description && (
+                    <DialogPrimitive.Description className="whitespace-pre-wrap text-sm leading-relaxed text-muted-foreground">
+                      {options.description}
+                    </DialogPrimitive.Description>
+                  )}
+                </div>
               </div>
             </div>
 
             <div className={cn(
-              'mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end',
+              'flex flex-col-reverse gap-2 px-6 pb-6 pt-4 sm:flex-row sm:justify-end',
               options?.alertOnly && 'sm:justify-center'
             )}>
               {!options?.alertOnly && (
                 <Button
                   type="button"
                   variant="outline"
-                  className="sm:min-w-[100px]"
+                  className="rounded-xl sm:min-w-[104px]"
                   onClick={() => settle(false)}
                 >
                   {options?.cancelText || 'ยกเลิก'}
@@ -141,7 +140,7 @@ export function ConfirmDialogProvider({ children }: { children: React.ReactNode 
               <Button
                 id="app-confirm-primary"
                 type="button"
-                className={cn('sm:min-w-[100px]', ui.confirmClass)}
+                className={cn('rounded-xl font-display font-bold sm:min-w-[104px]', ui.confirmClass)}
                 onClick={() => settle(true)}
               >
                 {options?.confirmText || 'ยืนยัน'}

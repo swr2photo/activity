@@ -4,7 +4,14 @@ import crypto from 'crypto';
 import { getAdminDb, FieldValue, Timestamp } from '../../../../lib/firebaseAdmin';
 import { sendMail } from '../../../../lib/email';
 import { verifyAdminToken } from '../../../../lib/apiAuth';
-import { DEPARTMENTS, ROLE_PERMISSIONS, type AdminRole } from '@/types/admin';
+import {
+  ALL_PERMISSIONS as PERMISSION_KEYS,
+  DEPARTMENTS,
+  PERMISSION_META,
+  ROLE_PERMISSIONS,
+  type AdminPermission,
+  type AdminRole,
+} from '@/types/admin';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -21,7 +28,7 @@ type Body = {
 
 const SKIP_EMAIL = process.env.SKIP_EMAIL === '1';
 
-const ALL_PERMISSIONS = new Set<string>(Object.values(ROLE_PERMISSIONS).flat());
+const ALL_PERMISSIONS = new Set<string>(PERMISSION_KEYS);
 
 const escapeHtml = (s: string) =>
   s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
@@ -67,7 +74,9 @@ export async function POST(req: NextRequest) {
     if (adminUser.role !== 'super_admin') {
       const mine = new Set<string>(adminUser.permissions);
       const effective = permissions.length ? permissions : ROLE_PERMISSIONS[role as AdminRole];
-      const excess = effective.filter((p) => p === 'system_settings' || !mine.has(p));
+      const excess = effective.filter(
+        (p) => PERMISSION_META[p as AdminPermission]?.superOnlyGrant || !mine.has(p)
+      );
       if (excess.length) {
         return NextResponse.json(
           { ok: false, error: `Cannot grant permissions you do not have: ${excess.join(', ')}` },

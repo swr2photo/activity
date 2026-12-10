@@ -7,12 +7,12 @@ import { Link2, MonitorPlay, QrCode, RefreshCw, Trash2, Plus, BarChart2, Setting
 import {
   subscribeActivities,
   toggleActivityLive,
+  notifyActivitiesChanged,
   type Activity,
 } from '../../lib/adminFirebase';
+import { adminFetchJson } from '@/lib/adminApiClient';
 import { DEPARTMENT_LABELS, type AdminProfile, type AdminDepartment } from '../../types/admin';
 import { PageHeader } from './shared/PageHeader';
-import { doc, updateDoc, serverTimestamp, collection, getDocs, query, where, onSnapshot, addDoc, deleteDoc, limit } from 'firebase/firestore';
-import { adminDb as db } from '../../lib/firebaseAdminClient';
 import { adminStorage as storage } from '../../lib/firebaseAdminStorage';
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
 import { compressImageFile } from '../../utils/cropImage';
@@ -204,10 +204,11 @@ export default function ShortLinkDynamicQRPanel({ currentAdmin }: Props) {
       url = dataUrl;
     }
 
-    await updateDoc(doc(db, 'activityQRCodes', bgTargetActivity.id), {
-      dynamicQrBgUrl: url,
-      updatedAt: serverTimestamp(),
+    await adminFetchJson(`/api/admin/activities/${encodeURIComponent(bgTargetActivity.id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ dynamicQrBgUrl: url }),
     });
+    notifyActivitiesChanged();
     setSnack({ message: `บันทึกพื้นหลังจอ Dynamic QR สำเร็จ: ${bgTargetActivity.activityName}`, type: 'success' });
     setBgTargetActivity(null);
   }, [bgTargetActivity, currentAdmin.department]);
@@ -215,10 +216,11 @@ export default function ShortLinkDynamicQRPanel({ currentAdmin }: Props) {
   const handleRemoveQrBackground = useCallback(async (a: Activity) => {
     setRemovingBgId(a.id);
     try {
-      await updateDoc(doc(db, 'activityQRCodes', a.id), {
-        dynamicQrBgUrl: null,
-        updatedAt: serverTimestamp(),
+      await adminFetchJson(`/api/admin/activities/${encodeURIComponent(a.id)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ dynamicQrBgUrl: null }),
       });
+      notifyActivitiesChanged();
       setSnack({ message: `ลบพื้นหลังจอ Dynamic QR แล้ว: ${a.activityName}`, type: 'success' });
     } catch (e: any) {
       setSnack({ message: `ลบพื้นหลังไม่สำเร็จ: ${e?.message || ''}`, type: 'error' });
@@ -310,11 +312,11 @@ export default function ShortLinkDynamicQRPanel({ currentAdmin }: Props) {
     const newVal = !a.dynamicQREnabled;
     setTogglingIds((prev) => new Set(prev).add(a.id));
     try {
-      const ref = doc(db, 'activityQRCodes', a.id);
-      await updateDoc(ref, {
-        dynamicQREnabled: newVal,
-        updatedAt: serverTimestamp(),
+      await adminFetchJson(`/api/admin/activities/${encodeURIComponent(a.id)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ dynamicQREnabled: newVal }),
       });
+      notifyActivitiesChanged();
       setSnack({
         message: newVal
           ? `เปิด Dynamic QR: ${a.activityName}`
@@ -332,52 +334,24 @@ export default function ShortLinkDynamicQRPanel({ currentAdmin }: Props) {
     }
   }, []);
 
-  // Save Custom Short Link Code for Activities
+  // Save Custom Short Link Code for Activities (Neon DB)
   const handleSaveCustomCode = async () => {
     if (!editingActivity) return;
     setSavingCustomCode(true);
     try {
       const code = customCodeInput.trim().toUpperCase();
-      
-      if (code) {
-        // Validation: English, Numbers, Dash, Underscore only
-        if (!/^[A-Z0-9_-]+$/.test(code)) {
-          setSnack({ message: 'รหัสลิงก์ย่อต้องเป็นภาษาอังกฤษ ตัวเลข หรือเครื่องหมาย - หรือ _ เท่านั้น', type: 'error' });
-          setSavingCustomCode(false);
-          return;
-        }
 
-        // Check uniqueness in activityQRCodes
-        const q1 = query(
-          collection(db, 'activityQRCodes'),
-          where('customCode', '==', code)
-        );
-        const snap1 = await getDocs(q1);
-        if (snap1.docs.some((d) => d.id !== editingActivity.id)) {
-          setSnack({ message: 'รหัสลิงก์ย่อนี้ถูกใช้งานในกิจกรรมอื่นแล้ว กรุณาป้อนรหัสอื่น', type: 'error' });
-          setSavingCustomCode(false);
-          return;
-        }
-
-        // Check uniqueness in customShortLinks
-        const q2 = query(
-          collection(db, 'customShortLinks'),
-          where('customCode', '==', code)
-        );
-        const snap2 = await getDocs(q2);
-        if (!snap2.empty) {
-          setSnack({ message: 'รหัสลิงก์ย่อนี้ถูกใช้งานในลิงก์ทั่วไปแล้ว กรุณาป้อนรหัสอื่น', type: 'error' });
-          setSavingCustomCode(false);
-          return;
-        }
+      if (code && !/^[A-Z0-9_-]+$/.test(code)) {
+        setSnack({ message: 'รหัสลิงก์ย่อต้องเป็นภาษาอังกฤษ ตัวเลข หรือเครื่องหมาย - หรือ _ เท่านั้น', type: 'error' });
+        setSavingCustomCode(false);
+        return;
       }
 
-      // Update Firestore
-      const ref = doc(db, 'activityQRCodes', editingActivity.id);
-      await updateDoc(ref, {
-        customCode: code || null, // remove if empty
-        updatedAt: serverTimestamp(),
+      await adminFetchJson(`/api/admin/activities/${encodeURIComponent(editingActivity.id)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ customCode: code || null }),
       });
+      notifyActivitiesChanged();
 
       // Clear old QR cache to allow recreation
       setQrCache((prev) => {
@@ -410,26 +384,24 @@ export default function ShortLinkDynamicQRPanel({ currentAdmin }: Props) {
     setCustomCodeInput(a.customCode || '');
   };
 
-  // Subscribe to general custom links (External links)
+  // โหลดลิงก์ย่อทั่วไปจาก Neon DB
+  const loadCustomLinks = useCallback(async () => {
+    try {
+      const res = await adminFetchJson<{ links: CustomShortLink[] }>('/api/admin/short-links');
+      setCustomLinks(res.links || []);
+    } catch (err) {
+      console.error('Failed to load custom short links:', err);
+    } finally {
+      setCustomLinksLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     setCustomLinksLoading(true);
-    const colRef = collection(db, 'customShortLinks');
-    const q = currentAdmin.department === 'all'
-      ? colRef
-      : query(colRef, where('department', '==', currentAdmin.department));
-      
-    const unsub = onSnapshot(q, (snap) => {
-      const data = snap.docs.map((d) => ({
-        id: d.id,
-        ...d.data()
-      })) as CustomShortLink[];
-      setCustomLinks(data);
-      setCustomLinksLoading(false);
-    });
-    return () => unsub();
-  }, [currentAdmin.department]);
+    void loadCustomLinks();
+  }, [currentAdmin.department, loadCustomLinks]);
 
-  // Save General Custom Short Link
+  // Save General Custom Short Link (Neon DB)
   const handleSaveGeneralLink = async () => {
     setSavingGeneralLink(true);
     try {
@@ -442,42 +414,16 @@ export default function ShortLinkDynamicQRPanel({ currentAdmin }: Props) {
         return;
       }
 
-      // Validation slug format
       if (!/^[A-Z0-9_-]+$/.test(code)) {
         setSnack({ message: 'รหัสลิงก์ย่อต้องเป็นภาษาอังกฤษ ตัวเลข หรือเครื่องหมาย - หรือ _ เท่านั้น', type: 'error' });
         setSavingGeneralLink(false);
         return;
       }
 
-      // Validation target URL format
       try {
         new URL(targetUrl);
       } catch {
         setSnack({ message: 'รูปแบบ URL ไม่ถูกต้อง กรุณากรอก URL เต็ม เช่น https://example.com', type: 'error' });
-        setSavingGeneralLink(false);
-        return;
-      }
-
-      // Check uniqueness in activityQRCodes
-      const q1 = query(
-        collection(db, 'activityQRCodes'),
-        where('customCode', '==', code)
-      );
-      const snap1 = await getDocs(q1);
-      if (!snap1.empty) {
-        setSnack({ message: 'รหัสลิงก์ย่อนี้ถูกใช้งานในกิจกรรมแล้ว กรุณาป้อนรหัสอื่น', type: 'error' });
-        setSavingGeneralLink(false);
-        return;
-      }
-
-      // Check uniqueness in customShortLinks
-      const q2 = query(
-        collection(db, 'customShortLinks'),
-        where('customCode', '==', code)
-      );
-      const snap2 = await getDocs(q2);
-      if (snap2.docs.some((d) => d.id !== editingGeneralLink?.id)) {
-        setSnack({ message: 'รหัสลิงก์ย่อนี้ถูกใช้งานแล้วในลิงก์ทั่วไปอื่น กรุณาป้อนรหัสอื่น', type: 'error' });
         setSavingGeneralLink(false);
         return;
       }
@@ -498,9 +444,7 @@ export default function ShortLinkDynamicQRPanel({ currentAdmin }: Props) {
 
       const payload = {
         customCode: code,
-        targetUrl: targetUrl,
-        updatedAt: serverTimestamp(),
-        createdBy: currentAdmin.uid,
+        targetUrl,
         department: currentAdmin.department,
         adEnabled: generalAdEnabled,
         adTitle: generalAdEnabled ? generalAdTitle.trim() : '',
@@ -513,11 +457,10 @@ export default function ShortLinkDynamicQRPanel({ currentAdmin }: Props) {
       };
 
       if (editingGeneralLink) {
-        // Edit mode
-        const ref = doc(db, 'customShortLinks', editingGeneralLink.id);
-        await updateDoc(ref, payload);
-        
-        // Clear QR cache for old & new codes
+        await adminFetchJson(`/api/admin/short-links/${encodeURIComponent(editingGeneralLink.id)}`, {
+          method: 'PATCH',
+          body: JSON.stringify(payload),
+        });
         setQrCache((prev) => {
           const next = { ...prev };
           delete next[editingGeneralLink.customCode];
@@ -525,13 +468,13 @@ export default function ShortLinkDynamicQRPanel({ currentAdmin }: Props) {
           return next;
         });
       } else {
-        // Create mode
-        const colRef = collection(db, 'customShortLinks');
-        await addDoc(colRef, {
-          ...payload,
-          createdAt: serverTimestamp(),
+        await adminFetchJson('/api/admin/short-links', {
+          method: 'POST',
+          body: JSON.stringify(payload),
         });
       }
+
+      await loadCustomLinks();
 
       setSnack({
         message: editingGeneralLink ? 'แก้ไขลิงก์ย่อทั่วไปสำเร็จ' : 'สร้างลิงก์ย่อทั่วไปสำเร็จ',
@@ -555,7 +498,7 @@ export default function ShortLinkDynamicQRPanel({ currentAdmin }: Props) {
     }
   };
 
-  // Delete General Custom Short Link
+  // Delete General Custom Short Link (Neon DB)
   const handleDeleteGeneralLink = async (link: CustomShortLink) => {
     const ok = await confirm({
       title: 'ยืนยันลบลิงก์ย่อ',
@@ -572,12 +515,15 @@ export default function ShortLinkDynamicQRPanel({ currentAdmin }: Props) {
     });
     if (!ok) return;
     try {
-      await deleteDoc(doc(db, 'customShortLinks', link.id));
+      await adminFetchJson(`/api/admin/short-links/${encodeURIComponent(link.id)}`, {
+        method: 'DELETE',
+      });
       setQrCache((prev) => {
         const next = { ...prev };
         delete next[link.customCode];
         return next;
       });
+      await loadCustomLinks();
       setSnack({ message: 'ลบลิงก์ย่อทั่วไปสำเร็จ', type: 'success' });
     } catch (e: any) {
       console.error(e);
@@ -688,13 +634,10 @@ export default function ShortLinkDynamicQRPanel({ currentAdmin }: Props) {
     setOpenSettingsDialog(true);
   };
 
-  // Save Settings (Timers & Status)
+  // Save Settings (Timers & Status) on Neon DB
   const handleSaveSettings = async () => {
     setSavingSettings(true);
     try {
-      const colName = settingsTargetType === 'general' ? 'customShortLinks' : 'activityQRCodes';
-      const ref = doc(db, colName, settingsDocId);
-      
       const startAtDate = settingsLinkStartAt ? new Date(settingsLinkStartAt) : null;
       const endAtDate = settingsLinkEndAt ? new Date(settingsLinkEndAt) : null;
 
@@ -704,12 +647,25 @@ export default function ShortLinkDynamicQRPanel({ currentAdmin }: Props) {
         return;
       }
 
-      await updateDoc(ref, {
+      const body = {
         linkEnabled: settingsLinkEnabled,
-        linkStartAt: startAtDate ? startAtDate : null,
-        linkEndAt: endAtDate ? endAtDate : null,
-        updatedAt: serverTimestamp(),
-      });
+        linkStartAt: startAtDate ? startAtDate.toISOString() : null,
+        linkEndAt: endAtDate ? endAtDate.toISOString() : null,
+      };
+
+      if (settingsTargetType === 'general') {
+        await adminFetchJson(`/api/admin/short-links/${encodeURIComponent(settingsDocId)}`, {
+          method: 'PATCH',
+          body: JSON.stringify(body),
+        });
+        await loadCustomLinks();
+      } else {
+        await adminFetchJson(`/api/admin/activities/${encodeURIComponent(settingsDocId)}`, {
+          method: 'PATCH',
+          body: JSON.stringify(body),
+        });
+        notifyActivitiesChanged();
+      }
 
       setSnack({ message: 'บันทึกการตั้งค่าเวลาและสถานะสำเร็จ', type: 'success' });
       setOpenSettingsDialog(false);
@@ -721,21 +677,17 @@ export default function ShortLinkDynamicQRPanel({ currentAdmin }: Props) {
     }
   };
 
-  // Open Analytics Dialog & Fetch logs
+  // Open Analytics Dialog & Fetch logs from Neon DB
   const openAnalytics = async (id: string, name: string) => {
     setSelectedLinkName(name);
     setOpenAnalyticsDialog(true);
     setAnalyticsLoading(true);
     setVisitsData([]);
     try {
-      const q = query(
-        collection(db, 'shortLinkVisits'),
-        where('linkId', '==', id),
-        limit(500)
+      const res = await adminFetchJson<{ visits: any[] }>(
+        `/api/admin/short-links/visits?linkId=${encodeURIComponent(id)}&limit=500`
       );
-      const snap = await getDocs(q);
-      const list = snap.docs.map((d) => d.data());
-      setVisitsData(list);
+      setVisitsData(res.visits || []);
     } catch (err: any) {
       console.error('Failed to load analytics logs', err);
       setSnack({ message: 'ไม่สามารถโหลดข้อมูลสถิติได้', type: 'error' });

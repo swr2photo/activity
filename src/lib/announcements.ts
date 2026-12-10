@@ -59,12 +59,22 @@ export async function listAnnouncementsFor(viewer: {
             a.event_key = ${eventKey}::text
             or exists (
               select 1 from signup_applications x join signup_forms y on y.id = x.form_id
-              where y.event_key = a.event_key and x.firebase_uid = ${uid}::text and x.status <> 'cancelled')))
+              where y.event_key = a.event_key
+                and x.status <> 'cancelled'
+                and (
+                  (${uid}::text is not null and x.firebase_uid = ${uid}::text)
+                  or (${studentId}::text is not null and x.student_id = ${studentId}::text)
+                ))))
       or (a.audience = 'form' and (
             a.form_id = ${formId}::uuid
             or exists (
               select 1 from signup_applications x
-              where x.form_id = a.form_id and x.firebase_uid = ${uid}::text and x.status <> 'cancelled')))
+              where x.form_id = a.form_id
+                and x.status <> 'cancelled'
+                and (
+                  (${uid}::text is not null and x.firebase_uid = ${uid}::text)
+                  or (${studentId}::text is not null and x.student_id = ${studentId}::text)
+                ))))
     )
     order by a.pinned desc, a.created_at desc
     limit 20
