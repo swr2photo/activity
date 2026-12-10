@@ -43,6 +43,47 @@ import {
   RefreshCacheTtl,
   writeRefreshCache,
 } from './refreshCache';
+import { saveLastLoginAccount } from './lastLoginAccount';
+
+export type SignInOptions = {
+  /** ส่งอีเมลไปเป็น login_hint เพื่อให้ Microsoft/Google เข้าสู่ระบบบัญชีเดิมได้เร็วขึ้น */
+  loginHint?: string;
+  /** true = ข้ามหน้าเลือกบัญชีหากเบราว์เซอร์จำเซสชันบัญชีเดิมไว้อยู่แล้ว */
+  fast?: boolean;
+};
+
+function rememberUserLogin(
+  user: User,
+  userData: UniversityUserProfile | null,
+  explicitProvider?: AuthProviderId
+) {
+  const email = (user.email || userData?.email || '').trim().toLowerCase();
+  if (!email) return;
+  const providerFromUser = user.providerData?.some((p) => p?.providerId === 'microsoft.com')
+    ? 'microsoft'
+    : user.providerData?.some((p) => p?.providerId === 'google.com')
+      ? 'google'
+      : undefined;
+  const provider: AuthProviderId =
+    explicitProvider || userData?.authProvider || providerFromUser || 'microsoft';
+  const fullName =
+    userData?.username?.trim() ||
+    [userData?.nameTitle, userData?.firstName, userData?.lastName].filter(Boolean).join(' ').trim() ||
+    userData?.displayName?.trim() ||
+    user.displayName?.trim() ||
+    email.split('@')[0];
+
+  saveLastLoginAccount(
+    {
+      provider,
+      email,
+      displayName: fullName,
+      photoURL: user.photoURL || userData?.photoURL || undefined,
+      studentId: userData?.studentId || undefined,
+    },
+    'user'
+  );
+}
 
 /** ถูกโยนเมื่อกำลังพาไป OAuth แบบ redirect (ไม่ใช่ error จริง) */
 export class AuthRedirectPendingError extends Error {
@@ -180,6 +221,8 @@ type RosterMatch = {
   firstName: string;
   lastName: string;
   cohort: number | null;
+  faculty?: string | null;
+  department?: string | null;
 };
 
 /**
@@ -363,7 +406,9 @@ export const parseStudentInfo = (emailOrStudentId: string) => {
 
     const degreeDigit = isTenDigitPsu ? studentId.substring(2, 3) : '';
     const facultyCode = isTenDigitPsu ? studentId.substring(3, 5) : studentId.substring(2, 4);
-    const deptCode = isTenDigitPsu ? studentId.substring(5, 7) : studentId.substring(4, 6);
+    // รหัสนักศึกษา ม.อ. 10 หลัก (เช่น 6910210156 = ปี 69 + วิทยาเขต 1 + คณะ 02 + ป.ตรี 1 + ลำดับ 0156)
+    // ไม่ได้เก็บรหัสสาขาไว้ในหลักที่ 6-7 — ใช้เฉพาะรหัสแบบเก่า (< 10 หลัก) หรือดึงจาก student_roster แทน
+    const deptCode = isTenDigitPsu ? '' : studentId.substring(4, 6);
 
     if (/^[Mm]/.test(studentId) || degreeDigit === '2') {
       degreeLevel = 'ปริญญาโท';
@@ -374,7 +419,7 @@ export const parseStudentInfo = (emailOrStudentId: string) => {
     }
 
     faculty = facultyMap[facultyCode] || 'ไม่ระบุ';
-    department = departmentMap[facultyCode]?.[deptCode] || 'ไม่ระบุ';
+    department = deptCode ? departmentMap[facultyCode]?.[deptCode] || 'ไม่ระบุ' : 'ไม่ระบุ';
   }
 
   return { studentId, degreeLevel, faculty, department };
@@ -515,6 +560,8 @@ async function upsertUserAfterSignIn(
     userType === 'university' ? matchRoster(firebaseUser) : Promise.resolve(null),
   ]);
   const rosterTitle = roster?.title && validateNameTitle(roster.title) ? roster.title : undefined;
+  const rosterFaculty = roster?.faculty?.trim() || '';
+  const rosterDept = roster?.department?.trim() || '';
   const rosterFields = roster
     ? { rosterCohort: roster.cohort }
     : {};
@@ -529,11 +576,22 @@ async function upsertUserAfterSignIn(
     }
 
     const healedFaculty =
-      prev.faculty && prev.faculty !== 'ไม่ระบุ' ? prev.faculty : faculty;
+      prev.faculty && prev.faculty !== 'ไม่ระบุ' ? prev.faculty : rosterFaculty || faculty;
     const healedDegree =
       prev.degreeLevel && prev.degreeLevel !== 'ไม่ระบุ' ? prev.degreeLevel : degreeLevel;
-    const healedDept =
-      prev.department && prev.department !== 'ไม่ระบุ' ? prev.department : department;
+    const prevDept = String(prev.department || '').trim();
+    const shouldHealDeptFromRoster =
+      Boolean(rosterDept) &&
+      !(prev as UniversityUserProfile & { departmentUserEdited?: boolean }).departmentUserEdited &&
+      (!prevDept ||
+        prevDept === 'ไม่ระบุ' ||
+        prevDept === 'เทคโนโลยีชีวภาพ' ||
+        prevDept === 'วัสดุศาสตร์');
+    const healedDept = shouldHealDeptFromRoster
+      ? rosterDept
+      : prevDept && prevDept !== 'ไม่ระบุ'
+        ? prevDept
+        : rosterDept || department;
 
     userData = {
       ...prev,
@@ -570,8 +628,8 @@ async function upsertUserAfterSignIn(
       ...rosterFields,
       studentId,
       degreeLevel,
-      department,
-      faculty,
+      department: rosterDept || department,
+      faculty: rosterFaculty || faculty,
       userType,
       authProvider,
       ...(userType === 'external' ? { institutionName: '', educationLevel: '' } : {}),
@@ -590,7 +648,9 @@ async function upsertUserAfterSignIn(
 }
 
 /** ล็อกอินด้วย Microsoft + บันทึก/อัปเดตโปรไฟล์ (เฉพาะ @psu.ac.th) */
-export const signInWithMicrosoft = async (): Promise<{
+export const signInWithMicrosoft = async (
+  opts?: SignInOptions
+): Promise<{
   user: User;
   userData: UniversityUserProfile;
 }> => {
@@ -604,11 +664,17 @@ export const signInWithMicrosoft = async (): Promise<{
   provider.addScope('openid');
   provider.addScope('email');
   provider.addScope('profile');
-  provider.setCustomParameters({
+  const params: Record<string, string> = {
     tenant: 'psu.ac.th',
     domain_hint: 'psu.ac.th',
-    prompt: 'select_account',
-  });
+  };
+  if (opts?.loginHint) {
+    params.login_hint = opts.loginHint.trim();
+  }
+  if (!opts?.fast) {
+    params.prompt = 'select_account';
+  }
+  provider.setCustomParameters(params);
 
   const result = await signInRememberingConflicts(provider, 'microsoft');
   try {
@@ -621,6 +687,7 @@ export const signInWithMicrosoft = async (): Promise<{
   const userData = await upsertUserAfterSignIn(result.user, 'microsoft', {
     requireUniversityEmail: true,
   });
+  rememberUserLogin(result.user, userData, 'microsoft');
   await SessionManager.ensureSession(result.user.uid, result.user.email || '');
   return { user: result.user, userData };
 };
@@ -631,7 +698,9 @@ export const signInWithMicrosoft = async (): Promise<{
  * - อื่นๆ → บุคคลภายนอก ต้องกรอกสถานศึกษา/ระดับการศึกษา
  * - ถ้า popup ใช้ไม่ได้ → เปลี่ยนเป็น redirect อัตโนมัติ
  */
-export const signInWithGoogle = async (): Promise<{
+export const signInWithGoogle = async (
+  opts?: SignInOptions
+): Promise<{
   user: User;
   userData: UniversityUserProfile;
 }> => {
@@ -644,7 +713,16 @@ export const signInWithGoogle = async (): Promise<{
   const provider = new GoogleAuthProvider();
   provider.addScope('email');
   provider.addScope('profile');
-  provider.setCustomParameters({ prompt: 'select_account' });
+  const params: Record<string, string> = {};
+  if (opts?.loginHint) {
+    params.login_hint = opts.loginHint.trim();
+  }
+  if (!opts?.fast) {
+    params.prompt = 'select_account';
+  }
+  if (Object.keys(params).length > 0) {
+    provider.setCustomParameters(params);
+  }
 
   const result = await signInRememberingConflicts(provider, 'google');
   try {
@@ -657,6 +735,7 @@ export const signInWithGoogle = async (): Promise<{
   const userData = await upsertUserAfterSignIn(result.user, 'google', {
     requireUniversityEmail: false,
   });
+  rememberUserLogin(result.user, userData, 'google');
   await SessionManager.ensureSession(result.user.uid, result.user.email || '');
   return { user: result.user, userData };
 };
@@ -711,6 +790,7 @@ export const consumeAuthRedirectResult = async (): Promise<{
       const userData = await upsertUserAfterSignIn(result.user, provider, {
         requireUniversityEmail: provider === 'microsoft',
       });
+      rememberUserLogin(result.user, userData, provider);
       await SessionManager.ensureSession(result.user.uid, result.user.email || '');
       return { user: result.user, userData, provider };
     })();
@@ -779,10 +859,15 @@ export const updateUserProfile = async (
   updates: Partial<UniversityUserProfile>
 ): Promise<void> => {
   const ref = doc(db, 'universityUsers', uid);
+  const deptTouched =
+    typeof updates.department === 'string' &&
+    updates.department.trim().length > 0 &&
+    updates.department.trim() !== 'ไม่ระบุ';
   await setDoc(
     ref,
     {
       ...updates,
+      ...(deptTouched ? { departmentUserEdited: true } : {}),
       updatedAt: serverTimestamp(),
     },
     { merge: true }
@@ -922,14 +1007,37 @@ function ensureAuthStoreStarted() {
           void SessionManager.ensureSession(firebaseUser.uid, firebaseUser.email || '');
         }
 
+        const maybeHealFromRoster = (u: User, profile: UniversityUserProfile | null) => {
+          if (!profile || profile.userType === 'external' || !u.email || !isUniversityEmail(u.email)) return;
+          const dept = String(profile.department || '').trim();
+          const edited = Boolean((profile as UniversityUserProfile & { departmentUserEdited?: boolean }).departmentUserEdited);
+          if (edited) return;
+          if (dept && dept !== 'ไม่ระบุ' && dept !== 'เทคโนโลยีชีวภาพ' && dept !== 'วัสดุศาสตร์') return;
+          void matchRoster(u).then((roster) => {
+            if (!roster?.department && !roster?.faculty) return;
+            const patch: Partial<UniversityUserProfile> = {};
+            if (roster.department && roster.department !== dept) patch.department = roster.department;
+            if (roster.faculty && (!profile.faculty || profile.faculty === 'ไม่ระบุ')) patch.faculty = roster.faculty;
+            if (Object.keys(patch).length === 0) return;
+            const nextProfile: UniversityUserProfile = { ...profile, ...patch };
+            void setDoc(doc(db, 'universityUsers', u.uid), { ...patch, updatedAt: serverTimestamp() }, { merge: true }).catch(() => {});
+            writeAuthShell(u, nextProfile);
+            patchAuthState((prev) =>
+              prev.user?.uid === u.uid ? { ...prev, userData: nextProfile } : prev
+            );
+          });
+        };
+
         if (cacheFresh && cached.userData) {
           writeAuthShell(firebaseUser, cached.userData);
+          rememberUserLogin(firebaseUser, cached.userData);
           emitAuthState({
             user: firebaseUser,
             userData: cached.userData,
             loading: false,
             error: null,
           });
+          maybeHealFromRoster(firebaseUser, cached.userData);
           return;
         }
 
@@ -939,7 +1047,9 @@ function ensureAuthStoreStarted() {
           userData = await getUserProfile(firebaseUser.uid);
         }
         writeAuthShell(firebaseUser, userData);
+        rememberUserLogin(firebaseUser, userData);
         emitAuthState({ user: firebaseUser, userData, loading: false, error: null });
+        maybeHealFromRoster(firebaseUser, userData);
       } else {
         authStore.ensuredSessionUid = null;
         clearRefreshCache(RefreshCacheKey.auth);
@@ -1008,9 +1118,9 @@ export const useAuth = () => {
     };
   }, []);
 
-  const login = React.useCallback(async () => {
+  const login = React.useCallback(async (opts?: SignInOptions) => {
     try {
-      const { user, userData } = await signInWithMicrosoft();
+      const { user, userData } = await signInWithMicrosoft(opts);
       authStore.ensuredSessionUid = user.uid;
       writeAuthShell(user, userData);
       emitAuthState({ user, userData, loading: false, error: null });
@@ -1023,9 +1133,9 @@ export const useAuth = () => {
     }
   }, []);
 
-  const loginWithGoogle = React.useCallback(async () => {
+  const loginWithGoogle = React.useCallback(async (opts?: SignInOptions) => {
     try {
-      const { user, userData } = await signInWithGoogle();
+      const { user, userData } = await signInWithGoogle(opts);
       authStore.ensuredSessionUid = user.uid;
       writeAuthShell(user, userData);
       emitAuthState({ user, userData, loading: false, error: null });

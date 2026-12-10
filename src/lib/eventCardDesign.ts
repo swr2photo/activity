@@ -1,4 +1,5 @@
 /** ดีไซน์บัตรเข้างาน — ใช้ร่วมกันทั้งหน้าออกแบบ (แอดมิน) และหน้าผู้เข้าร่วม */
+import type { ContactPlatform } from './contactLinks.ts';
 
 export const CARD_THEMES = {
   aurora: { label: 'ออโรรา', from: '#0a6bcf', via: '#06b6d4', to: '#10b981', ink: '#ffffff', glow: '#22d3ee' },
@@ -23,9 +24,17 @@ export type CardDesign = {
   showRole: boolean;
   showPair: boolean;
   nicknameQuestionId: string | null;
+  /** รูปแบบชื่อบนบัตร: full = มีคำนำหน้า / noTitle = ชื่อ-นามสกุล / first = ชื่ออย่างเดียว / none = ไม่แสดง */
+  nameStyle: NameStyle;
+  /** คำถามช่องทางติดต่อที่แสดงบนบัตร (สูงสุด 2) */
+  contactQuestionIds: string[];
   footerNote: string;
   requireApproved: boolean;
 };
+
+export type NameStyle = 'full' | 'noTitle' | 'first' | 'none';
+export const NAME_STYLES: NameStyle[] = ['full', 'noTitle', 'first', 'none'];
+export const MAX_CARD_CONTACTS = 2;
 
 export const DEFAULT_CARD_DESIGN: CardDesign = {
   theme: 'aurora',
@@ -39,6 +48,8 @@ export const DEFAULT_CARD_DESIGN: CardDesign = {
   showRole: true,
   showPair: false,
   nicknameQuestionId: null,
+  nameStyle: 'full',
+  contactQuestionIds: [],
   footerNote: 'แสดงบัตรนี้ที่จุดลงทะเบียนหน้างาน',
   requireApproved: false,
 };
@@ -62,19 +73,36 @@ export function normalizeCardDesign(raw: unknown): CardDesign {
     showRole: d.showRole !== false,
     showPair: d.showPair === true,
     nicknameQuestionId: typeof d.nicknameQuestionId === 'string' ? d.nicknameQuestionId.slice(0, 80) : null,
+    nameStyle: NAME_STYLES.includes(d.nameStyle as NameStyle) ? (d.nameStyle as NameStyle) : 'full',
+    contactQuestionIds: Array.isArray(d.contactQuestionIds)
+      ? Array.from(new Set(d.contactQuestionIds.filter((x): x is string => typeof x === 'string' && !!x).map((x) => x.slice(0, 80)))).slice(0, MAX_CARD_CONTACTS)
+      : [],
     footerNote: str(d.footerNote, 80, DEFAULT_CARD_DESIGN.footerNote),
     requireApproved: d.requireApproved === true,
   };
 }
 
+export type CardContact = {
+  label: string;
+  value: string;
+  platform?: ContactPlatform;
+  href?: string | null;
+  copyValue?: string;
+};
+
 export type CardHolder = {
   name: string;
   nickname: string | null;
+  contacts?: CardContact[];
   studentId: string | null;
   role: 'participant' | 'junior' | 'senior';
+  /** ป้ายบทบาทที่กำหนดเอง (เช่น พี่ฉลาก / น้องฉลาก) */
+  roleLabel?: string;
   pairLabel: string | null;
   verifyUrl: string;
   serial: string;
+  /** ลำดับป้ายชื่อน้องในลิสต์ของพี่ (แสดงเป็น CS<เลข> มุมขวาบนบัตร เฉพาะน้องที่จับคู่เผยแพร่แล้ว) */
+  csIndex?: number | null;
 };
 
 export const ROLE_LABEL: Record<CardHolder['role'], string> = {
@@ -82,3 +110,39 @@ export const ROLE_LABEL: Record<CardHolder['role'], string> = {
   junior: 'น้องรหัส',
   senior: 'พี่รหัส',
 };
+
+/** ประกอบชื่อตามรูปแบบที่เลือก */
+export function formatCardName(style: NameStyle, title: string | null, first: string | null, last: string | null) {
+  const f = (first ?? '').trim();
+  const l = (last ?? '').trim();
+  if (style === 'none') return '';
+  if (style === 'first') return f;
+  if (style === 'noTitle') return `${f} ${l}`.trim();
+  return `${(title ?? '').trim()}${f} ${l}`.trim();
+}
+
+/** ป้ายสั้น ๆ ของช่องทางติดต่อ — ดูจากคำตอบก่อน แล้วค่อยดูข้อความคำถาม (ถ้าคำถามรวมหลายช่องทาง → "ติดต่อ") */
+const CONTACT_KINDS: Array<[string, RegExp]> = [
+  ['IG', /instagram|\big\b|ไอจี/i],
+  ['LINE', /\bline\b|ไลน์/i],
+  ['FB', /facebook|\bfb\b|เฟซ|เฟส/i],
+  ['TikTok', /tiktok|ติ๊กต็อก/i],
+  ['โทร', /โทร|\bphone\b|\btel\b/i],
+];
+export function contactLabelOf(question: string, value = '') {
+  const hit = (t: string) => CONTACT_KINDS.filter(([, re]) => re.test(t)).map(([k]) => k);
+  const fromValue = hit(value);
+  if (fromValue.length === 1) return fromValue[0];
+  const fromQuestion = hit(question);
+  return fromQuestion.length === 1 ? fromQuestion[0] : 'ติดต่อ';
+}
+
+/** หาคำถามชื่อเล่นของฟอร์ม (ใช้เมื่อดีไซน์ชี้ไปคำถามที่ไม่มีในฟอร์มนี้) */
+export function guessNicknameQuestionId(questions: { id: string; type: string; question: string }[]) {
+  const text = questions.filter((q) => q.type === 'text');
+  return (
+    text.find((q) => q.id === 'nickname')?.id ??
+    text.find((q) => /ชื่อเล่น|nickname/i.test(q.question))?.id ??
+    null
+  );
+}

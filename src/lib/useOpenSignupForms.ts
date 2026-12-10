@@ -1,13 +1,14 @@
 'use client';
 
 /**
- * ฟอร์มสมัครที่เปิดรับอยู่ (ใช้ร่วมกันระหว่างการ์ดหน้าแรกและหน้า /signup)
+ * ฟอร์มสมัครที่แสดงบนหน้า /signup (ฟอร์มเปิดรับ + ปิดรับแล้วแต่กิจกรรมยังไม่จบ)
  * - อัปเดตสดผ่านสัญญาณเรียลไทม์ 'signup-forms' (ต่อ version ท้าย URL เพื่อข้าม CDN cache 30 วิ)
- * - ดึงใหม่ตรงเวลาที่ฟอร์มถัดไปเปิดรับ และซ่อนฟอร์มที่ถึงเวลาปิดทันที
+ * - ดึงใหม่ตรงเวลาที่ฟอร์มถัดไปเปิดรับ และเมื่อถึงเวลาปิดรับ (การ์ดปิดรับจะเปลี่ยนเป็นสีเทา ไม่ถูกซ่อน)
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRealtimeSignal } from '@/lib/useRealtimeSignal';
 import { describeEligibility, type PublicEligibilityRules } from '@/lib/signupEligibility';
+import type { PairKind } from '@/lib/signupBuddy';
 
 export type OpenSignupForm = {
   slug: string;
@@ -18,6 +19,7 @@ export type OpenSignupForm = {
   /** null = ฟอร์มตั้งค่าไม่แสดงจำนวนผู้สมัคร */
   active: number | null;
   role: 'participant' | 'junior' | 'senior';
+  pairKind?: PairKind;
   accent: string;
   eligibility: 'roster' | 'prefix' | 'psu' | 'anyone';
   cohort: number | null;
@@ -31,6 +33,11 @@ export type OpenSignupForm = {
   eventLocation: string | null;
 };
 export type UpcomingSignupForm = { slug: string; title: string; opensAt: string | null; role: OpenSignupForm['role'] };
+
+/** ปิดรับสมัครแล้วหรือยัง (ตามเวลาเครื่องผู้ใช้) */
+export function closedNow(f: Pick<OpenSignupForm, 'closesAt'>, now = Date.now()): boolean {
+  return Boolean(f.closesAt && Date.parse(f.closesAt) <= now);
+}
 
 export const SIGNUP_ROLE_LABEL: Record<OpenSignupForm['role'], string> = {
   participant: 'ทั่วไป',
@@ -92,20 +99,6 @@ export function useOpenSignupForms({ delayMs = 0 }: { delayMs?: number } = {}) {
     const id = window.setTimeout(() => load(`o${Date.parse(nextOpensAt)}`), Math.max(0, wait) + 500);
     return () => window.clearTimeout(id);
   }, [nextOpensAt, load]);
-
-  // ตรงเวลา: ซ่อนฟอร์มที่ถึงเวลาปิดรับทันที ไม่ต้องรอข้อมูลรอบถัดไป
-  useEffect(() => {
-    const now = Date.now();
-    const next = forms
-      .map((f) => (f.closesAt ? Date.parse(f.closesAt) : NaN))
-      .filter((t) => Number.isFinite(t) && t > now)
-      .sort((a, b) => a - b)[0];
-    if (next === undefined || next - now > 2_000_000_000) return;
-    const id = window.setTimeout(() => {
-      setForms((list) => list.filter((f) => !f.closesAt || Date.parse(f.closesAt) > Date.now()));
-    }, next - now + 50);
-    return () => window.clearTimeout(id);
-  }, [forms]);
 
   return { forms, upcoming, loaded, reload: load };
 }
