@@ -42,6 +42,92 @@ export type CardDesign = {
   special?: SpecialRender;
 };
 
+/** ปรับละเอียดบัตรพิเศษ: ลาย (ความเข้ม ขนาด มุม จุดศูนย์กลาง สี) + ตำแหน่ง/ขนาดองค์ประกอบ */
+export type SpecialFine = {
+  /** ความเข้มลาย % (100 = ปกติ, 0 = ไม่มีลาย) */
+  patternOpacity: number;
+  /** ขนาดลาย % */
+  patternScale: number;
+  /** มุมหมุนลาย (องศา) */
+  patternAngle: number;
+  /** จุดศูนย์กลางลาย (% ของกว้าง/สูงบัตร) */
+  patternX: number;
+  patternY: number;
+  patternColor: 'white' | 'foil' | 'band';
+  /** ขอบมืดรอบบัตร % */
+  vignette: number;
+  stripSide: 'left' | 'right' | 'none';
+  stripWidth: number;
+  /** ขนาดป้ายใหญ่ % */
+  labelScale: number;
+  /** ขนาดรูป % */
+  photoScale: number;
+  qrSide: 'right' | 'left';
+  /** ขนาด QR % */
+  qrScale: number;
+  showEmblem: boolean;
+  showSubtitle: boolean;
+  showDate: boolean;
+  showLocation: boolean;
+  showSerial: boolean;
+  showSeal: boolean;
+};
+
+export const DEFAULT_SPECIAL_FINE: SpecialFine = {
+  patternOpacity: 100,
+  patternScale: 100,
+  patternAngle: 0,
+  patternX: 64,
+  patternY: 25,
+  patternColor: 'white',
+  vignette: 100,
+  stripSide: 'left',
+  stripWidth: 64,
+  labelScale: 100,
+  photoScale: 100,
+  qrSide: 'right',
+  qrScale: 100,
+  showEmblem: true,
+  showSubtitle: true,
+  showDate: true,
+  showLocation: true,
+  showSerial: true,
+  showSeal: true,
+};
+
+const clampNum = (v: unknown, min: number, max: number, fallback: number) => {
+  const n = Number(v);
+  return Number.isFinite(n) ? Math.min(max, Math.max(min, Math.round(n))) : fallback;
+};
+
+/** ตรวจ/เติมค่าปรับละเอียด (ช่วงค่าที่ยังวาดได้สวย ไม่ล้นบัตร) */
+export function normalizeSpecialFine(raw: unknown): SpecialFine {
+  const d = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const D = DEFAULT_SPECIAL_FINE;
+  const bool = (v: unknown, fb: boolean) => (typeof v === 'boolean' ? v : fb);
+  return {
+    patternOpacity: clampNum(d.patternOpacity, 0, 250, D.patternOpacity),
+    patternScale: clampNum(d.patternScale, 40, 250, D.patternScale),
+    patternAngle: clampNum(d.patternAngle, -180, 180, D.patternAngle),
+    patternX: clampNum(d.patternX, 0, 100, D.patternX),
+    patternY: clampNum(d.patternY, 0, 100, D.patternY),
+    patternColor: d.patternColor === 'foil' || d.patternColor === 'band' ? d.patternColor : 'white',
+    vignette: clampNum(d.vignette, 0, 200, D.vignette),
+    stripSide: d.stripSide === 'right' || d.stripSide === 'none' ? d.stripSide : 'left',
+    stripWidth: clampNum(d.stripWidth, 36, 110, D.stripWidth),
+    labelScale: clampNum(d.labelScale, 55, 115, D.labelScale),
+    photoScale: clampNum(d.photoScale, 70, 125, D.photoScale),
+    qrSide: d.qrSide === 'left' ? 'left' : 'right',
+    qrScale: clampNum(d.qrScale, 85, 115, D.qrScale),
+    showEmblem: bool(d.showEmblem, D.showEmblem),
+    showSubtitle: bool(d.showSubtitle, D.showSubtitle),
+    showDate: bool(d.showDate, D.showDate),
+    showLocation: bool(d.showLocation, D.showLocation),
+    showSerial: bool(d.showSerial, D.showSerial),
+    showSeal: bool(d.showSeal, D.showSeal),
+  };
+}
+
 /** ค่าที่ใช้วาดบัตรพิเศษ (สร้างจาก specialCardDesign) */
 export type SpecialRender = {
   layout: 'premium' | 'classic';
@@ -52,6 +138,7 @@ export type SpecialRender = {
   photoShape: 'circle' | 'rounded';
   imageVersion: number | null;
   imageOpacity: number;
+  fine: SpecialFine;
   label: string;
   title: string;
   /** รูปลายกำหนดเอง (โดเมนเดียวกัน หรือ data: URL) */

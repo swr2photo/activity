@@ -152,8 +152,12 @@ function buildCard(design: CardDesign, holder: CardHolder, assets: BadgeAssets, 
     return o;
   };
   const { shape, slot } = cardShape();
-  const fin = FINISH[design.finish];
+  // บัตรพิเศษพื้นเข้ม: ลดเงาสะท้อนเคลือบ (ไม่ให้ดูเทาซีด) — รุ้งเฉพาะตราประทับ (ดู drawHoloMask)
+  const fin = design.special ? { ...FINISH[design.finish], clearcoat: 0.45, clearcoatRoughness: 0.14, roughness: 0.5 } : FINISH[design.finish];
   const theme = CARD_THEMES[design.theme];
+  const strapColors = design.special
+    ? [holder.band?.color ?? design.special.colorFrom ?? theme.from, design.special.colorTo ?? theme.via]
+    : [theme.from, theme.via];
   const frontTex = track(canvasTexture((ctx) => drawBadgeFront(ctx, design, holder, assets, { scale: TEX_SCALE, forTexture: true }), THREE.SRGBColorSpace, maxAniso));
   const backTex = track(canvasTexture((ctx) => drawBadgeBack(ctx, design, holder, assets, { scale: TEX_SCALE }), THREE.SRGBColorSpace, maxAniso));
   const holoTex = fin.iridescence ? track(canvasTexture((ctx) => drawHoloMask(ctx, design, { scale: 0.5 * TEX_SCALE }), THREE.NoColorSpace, 1)) : null;
@@ -170,7 +174,8 @@ function buildCard(design: CardDesign, holder: CardHolder, assets: BadgeAssets, 
         iridescenceIOR: 1.5,
         iridescenceThicknessRange: [180, 620],
         iridescenceMap: holo ? holoTex : null,
-        specularIntensity: 0.35,
+        specularIntensity: design.special ? 0.25 : 0.35,
+        envMapIntensity: design.special ? 0.55 : 1,
       })
     );
 
@@ -214,7 +219,7 @@ function buildCard(design: CardDesign, holder: CardHolder, assets: BadgeAssets, 
 
     // สายคล้องคอสองเส้นจากตัวหนีบขึ้นไปพ้นขอบภาพ
     const strapMat = track(
-      new THREE.MeshStandardMaterial({ map: track(strapTexture(theme.from, theme.via, maxAniso)), roughness: 0.92, metalness: 0, side: THREE.DoubleSide })
+      new THREE.MeshStandardMaterial({ map: track(strapTexture(strapColors[0], strapColors[1], maxAniso)), roughness: 0.92, metalness: 0, side: THREE.DoubleSide })
     );
     const strapGeo = track(new THREE.PlaneGeometry(0.2, 4.2, 1, 1));
     for (const side of [-1, 1]) {
@@ -360,7 +365,7 @@ const Badge3D = forwardRef<Badge3DHandle, Props>(function Badge3D({ design, hold
       raycaster.setFromCamera(ndc, camera);
       const hit = raycaster.intersectObjects([current.front, current.back], false)[0];
       if (!hit || hit.object !== current.front || !hit.uv) return false;
-      return isBadgeQrHit(hit.uv.x * BADGE_W, (1 - hit.uv.y) * BADGE_H);
+      return isBadgeQrHit(hit.uv.x * BADGE_W, (1 - hit.uv.y) * BADGE_H, latest.current.design);
     };
     const onDown = (e: PointerEvent) => {
       dragging = true;
@@ -424,8 +429,11 @@ const Badge3D = forwardRef<Badge3DHandle, Props>(function Badge3D({ design, hold
       renderer.setSize(w, h, false);
       camera.aspect = w / h;
       // ให้บัตรพอดีกรอบเสมอ (จอแคบถอยกล้องออก)
+      // เผื่อขอบให้บัตรที่แกว่ง/เอียง (หมุนได้ราว ±12°) ไม่ล้นออกนอกกรอบ
       const tan = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
-      camera.position.z = Math.max((CARD_H + 0.75) / 2 / tan, (CARD_W + 0.5) / 2 / tan / camera.aspect);
+      const fitH = CARD_H * 1.06 + 0.85;
+      const fitW = CARD_W + CARD_H * 0.22 + 0.55;
+      camera.position.z = Math.max(fitH / 2 / tan, fitW / 2 / tan / camera.aspect);
       camera.lookAt(0, 0.12, 0);
       camera.updateProjectionMatrix();
       start();
@@ -466,7 +474,7 @@ const Badge3D = forwardRef<Badge3DHandle, Props>(function Badge3D({ design, hold
       const targetZ = idle * Math.sin(t * 1.1) * 0.02 - st.vy * 0.01;
       st.vz += (targetZ - st.rz) * 22 * dt;
       st.vz *= Math.exp(-3.5 * dt);
-      st.rz += st.vz * dt;
+      st.rz = THREE.MathUtils.clamp(st.rz + st.vz * dt, -0.12, 0.12);
 
       swing.rotation.set(st.rx, st.ry, st.rz);
       renderer.render(scene, camera);

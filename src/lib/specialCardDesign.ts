@@ -3,7 +3,9 @@
  * - "ประเภทบัตร" ตั้งได้เองต่องาน: ป้ายบนบัตร, ชื่อเต็ม, ธีมสี, แถบมุมบัตร, ตัวเลือกแสดงผล
  * - บัตรแต่ละใบ: ชื่อ ชื่อเล่น ตำแหน่ง/ฝ่าย (รหัสนักศึกษา/อีเมลใช้หารูปโปรไฟล์)
  */
-import { CARD_THEMES, type CardDesign, type CardHolder, type CardTheme } from './eventCardDesign.ts';
+import { CARD_THEMES, DEFAULT_SPECIAL_FINE, normalizeSpecialFine, type CardDesign, type CardHolder, type CardTheme, type SpecialFine } from './eventCardDesign.ts';
+
+export { DEFAULT_SPECIAL_FINE, normalizeSpecialFine, type SpecialFine };
 
 export const SPECIAL_BAND_COLORS = [
   '#dc2626',
@@ -57,6 +59,8 @@ export type SpecialStyle = {
   imageVersion: number | null;
   /** ความเข้มของรูปลายบนบัตร 0.1–1 */
   imageOpacity: number;
+  /** ปรับละเอียด: ลาย + ตำแหน่ง/ขนาดองค์ประกอบ */
+  fine: SpecialFine;
 };
 
 export const DEFAULT_SPECIAL_STYLE: SpecialStyle = {
@@ -68,6 +72,7 @@ export const DEFAULT_SPECIAL_STYLE: SpecialStyle = {
   photoShape: 'circle',
   imageVersion: null,
   imageOpacity: 0.45,
+  fine: DEFAULT_SPECIAL_FINE,
 };
 
 const HEX_COLOR = /^#[0-9a-f]{6}$/i;
@@ -88,6 +93,7 @@ export function normalizeSpecialStyle(raw: unknown): SpecialStyle {
     photoShape: d.photoShape === 'rounded' ? 'rounded' : 'circle',
     imageVersion: Number.isSafeInteger(ver) && ver > 0 ? ver : null,
     imageOpacity: Number.isFinite(op) ? Math.min(1, Math.max(0.1, Math.round(op * 100) / 100)) : DEFAULT_SPECIAL_STYLE.imageOpacity,
+    fine: normalizeSpecialFine(d.fine),
   };
 }
 

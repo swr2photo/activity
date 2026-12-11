@@ -6,7 +6,7 @@
  * - QR บนบัตรลงลายเซ็น — สแกนที่เครื่องสแกน/ตู้เช็กอินได้ และเปิดดู/ดาวน์โหลดบัตรจากลิงก์ได้
  */
 import React, { useEffect, useMemo, useState } from 'react';
-import { BadgeCheck, Ban, Camera, Copy, Eye, IdCard, ImageUp, Link2, Pencil, Plus, RotateCcw, Save, Search, Trash2, UserPlus, X } from 'lucide-react';
+import { BadgeCheck, Ban, Camera, ChevronDown, Copy, Eye, IdCard, ImageUp, Link2, Pencil, Plus, RotateCcw, Save, Search, SlidersHorizontal, Trash2, UserPlus, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { enqueueSnackbar } from '@/lib/toast';
 import { formatThai } from '@/lib/datetime';
@@ -20,6 +20,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import EventCard from '@/components/event/EventCard';
 import { CARD_THEMES, type CardDesign, type CardTheme } from '@/lib/eventCardDesign';
 import {
+  DEFAULT_SPECIAL_FINE,
   DEFAULT_SPECIAL_STYLE,
   FOIL_STOPS,
   SPECIAL_BAND_COLORS,
@@ -55,6 +56,150 @@ const EMPTY_TYPE: TypeDraft = {
   sort: 0,
   style: DEFAULT_SPECIAL_STYLE,
 };
+
+type Fine = SpecialCardType['style']['fine'];
+
+/** แถบเลื่อนค่าตัวเลข + ค่าปัจจุบัน */
+function RangeRow({ label, value, min, max, step = 1, unit = '%', onChange }: { label: string; value: number; min: number; max: number; step?: number; unit?: string; onChange: (v: number) => void }) {
+  return (
+    <label className="grid grid-cols-[7.5rem_minmax(0,1fr)_3.2rem] items-center gap-2 text-xs font-semibold">
+      <span className="truncate">{label}</span>
+      <input type="range" min={min} max={max} step={step} value={value} onChange={(e) => onChange(Number(e.target.value))} className="w-full" />
+      <span className="text-right tabular-nums text-muted-foreground">
+        {value}
+        {unit}
+      </span>
+    </label>
+  );
+}
+
+/** ปุ่มเลือกแบบชิปเล็ก */
+function ChipChoice<T extends string>({ value, options, onChange }: { value: T; options: Array<[T, string]>; onChange: (v: T) => void }) {
+  return (
+    <div className="flex flex-wrap gap-1.5">
+      {options.map(([v, label]) => (
+        <button
+          key={v}
+          type="button"
+          onClick={() => onChange(v)}
+          className={cn(
+            'rounded-lg border px-2.5 py-1 text-xs font-semibold transition-colors',
+            value === v ? 'border-primary bg-primary/10 text-primary' : 'border-border hover:bg-muted/60'
+          )}
+        >
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** ปรับละเอียด: ลาย + ตำแหน่ง/ขนาดองค์ประกอบ (ตัวอย่างด้านขวาเปลี่ยนตามทันที) */
+function FineTune({ fine, premium, onChange }: { fine: Fine; premium: boolean; onChange: (f: Fine) => void }) {
+  const [open, setOpen] = useState(false);
+  const set = <K extends keyof Fine>(k: K, v: Fine[K]) => onChange({ ...fine, [k]: v });
+  const changed = JSON.stringify(fine) !== JSON.stringify(DEFAULT_SPECIAL_FINE);
+  return (
+    <div className="rounded-xl border border-border">
+      <button type="button" onClick={() => setOpen((o) => !o)} className="flex w-full items-center gap-2 px-3 py-2.5 text-left text-sm font-bold" aria-expanded={open}>
+        <SlidersHorizontal className="h-4 w-4 text-primary" />
+        ปรับละเอียด (ลาย ตำแหน่ง ขนาด)
+        {changed && <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-bold text-primary">ปรับแล้ว</span>}
+        <ChevronDown className={cn('ml-auto h-4 w-4 transition-transform', open && 'rotate-180')} />
+      </button>
+      {open && (
+        <div className="space-y-4 border-t border-border px-3 py-3">
+          <div className="space-y-2">
+            <p className="text-xs font-bold text-muted-foreground">ลวดลาย</p>
+            <RangeRow label="ความเข้มลาย" value={fine.patternOpacity} min={0} max={250} step={5} onChange={(v) => set('patternOpacity', v)} />
+            <RangeRow label="ขนาดลาย" value={fine.patternScale} min={40} max={250} step={5} onChange={(v) => set('patternScale', v)} />
+            <RangeRow label="หมุนลาย" value={fine.patternAngle} min={-180} max={180} step={5} unit="°" onChange={(v) => set('patternAngle', v)} />
+            <RangeRow label="จุดกลางลาย ซ้าย–ขวา" value={fine.patternX} min={0} max={100} onChange={(v) => set('patternX', v)} />
+            <RangeRow label="จุดกลางลาย บน–ล่าง" value={fine.patternY} min={0} max={100} onChange={(v) => set('patternY', v)} />
+            <div className="grid grid-cols-[7.5rem_minmax(0,1fr)] items-center gap-2 text-xs font-semibold">
+              <span>สีลาย</span>
+              <ChipChoice
+                value={fine.patternColor}
+                options={[
+                  ['white', 'ขาว'],
+                  ['foil', 'สีเคลือบ'],
+                  ['band', 'สีแถบ'],
+                ]}
+                onChange={(v) => set('patternColor', v)}
+              />
+            </div>
+            {premium && <RangeRow label="ขอบมืดรอบบัตร" value={fine.vignette} min={0} max={200} step={5} onChange={(v) => set('vignette', v)} />}
+          </div>
+
+          {premium ? (
+            <>
+              <div className="space-y-2">
+                <p className="text-xs font-bold text-muted-foreground">ตำแหน่งและขนาด</p>
+                <div className="grid grid-cols-[7.5rem_minmax(0,1fr)] items-center gap-2 text-xs font-semibold">
+                  <span>แถบข้าง</span>
+                  <ChipChoice
+                    value={fine.stripSide}
+                    options={[
+                      ['left', 'ซ้าย'],
+                      ['right', 'ขวา'],
+                      ['none', 'ไม่มี'],
+                    ]}
+                    onChange={(v) => set('stripSide', v)}
+                  />
+                </div>
+                {fine.stripSide !== 'none' && (
+                  <RangeRow label="ความกว้างแถบ" value={fine.stripWidth} min={36} max={110} unit="px" onChange={(v) => set('stripWidth', v)} />
+                )}
+                <RangeRow label="ขนาดป้ายใหญ่" value={fine.labelScale} min={55} max={115} onChange={(v) => set('labelScale', v)} />
+                <RangeRow label="ขนาดรูป" value={fine.photoScale} min={70} max={125} onChange={(v) => set('photoScale', v)} />
+                <div className="grid grid-cols-[7.5rem_minmax(0,1fr)] items-center gap-2 text-xs font-semibold">
+                  <span>ตำแหน่ง QR</span>
+                  <ChipChoice
+                    value={fine.qrSide}
+                    options={[
+                      ['right', 'ขวาล่าง'],
+                      ['left', 'ซ้ายล่าง'],
+                    ]}
+                    onChange={(v) => set('qrSide', v)}
+                  />
+                </div>
+                <RangeRow label="ขนาด QR" value={fine.qrScale} min={85} max={115} onChange={(v) => set('qrScale', v)} />
+              </div>
+              <div className="space-y-1">
+                <p className="text-xs font-bold text-muted-foreground">แสดงบนบัตร</p>
+                <div className="grid grid-cols-2 gap-x-3">
+                  {(
+                    [
+                      ['showEmblem', 'ตราสัญลักษณ์'],
+                      ['showSubtitle', 'คำอธิบายใต้ชื่องาน'],
+                      ['showDate', 'วันที่'],
+                      ['showLocation', 'สถานที่'],
+                      ['showSerial', 'เลขบัตร'],
+                      ['showSeal', 'ตราประทับโฮโลแกรม'],
+                    ] as const
+                  ).map(([k, label]) => (
+                    <label key={k} className="flex cursor-pointer items-center gap-2 py-1 text-xs font-semibold">
+                      <input type="checkbox" checked={fine[k]} onChange={(e) => set(k, e.target.checked)} />
+                      {label}
+                    </label>
+                  ))}
+                </div>
+              </div>
+            </>
+          ) : (
+            <p className="text-[11px] text-muted-foreground">ตำแหน่งและขนาดองค์ประกอบปรับได้เมื่อเลือกรูปแบบ “พรีเมียม”</p>
+          )}
+
+          {changed && (
+            <Button size="sm" variant="ghost" className="h-8" onClick={() => onChange(DEFAULT_SPECIAL_FINE)}>
+              <RotateCcw className="h-3.5 w-3.5" /> คืนค่าเริ่มต้น
+            </Button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
 
 type ArtChange = { kind: 'upload'; dataUrl: string } | { kind: 'remove' } | null;
 const foilCss = (f: keyof typeof FOIL_STOPS) => `linear-gradient(135deg, ${FOIL_STOPS[f].join(', ')})`;
@@ -766,6 +911,7 @@ function TypeEditor({
             <Field label="ข้อความท้ายบัตร" hint="ว่างไว้ = ใช้ข้อความเดียวกับบัตรผู้สมัคร">
               <Input value={d.footerNote} maxLength={80} onChange={(e) => set('footerNote', e.target.value)} placeholder="เข้าได้ทุกพื้นที่ของงาน" />
             </Field>
+            <FineTune fine={d.style.fine} premium={d.style.layout === 'premium'} onChange={(fine) => setStyle('fine', fine)} />
             {d.style.layout === 'premium' && d.showPhoto && (
               <Field label="กรอบรูป">
                 <div className="flex gap-2">

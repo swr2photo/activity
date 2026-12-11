@@ -77,3 +77,42 @@ test('specialCardDesign exposes the render style and artwork url', async () => {
   assert.equal(specialCardDesign(DEFAULT_CARD_DESIGN, { ...t, style: DEFAULT_SPECIAL_STYLE }).special?.imageUrl, null);
   assert.equal(specialCardDesign(DEFAULT_CARD_DESIGN, t, 'data:image/png;base64,AA').special?.imageUrl, 'data:image/png;base64,AA');
 });
+
+test('normalizeSpecialFine clamps values and keeps defaults for bad input', async () => {
+  const { normalizeSpecialFine, DEFAULT_SPECIAL_FINE } = await import('./specialCardDesign.ts');
+  assert.deepEqual(normalizeSpecialFine(null), DEFAULT_SPECIAL_FINE);
+  const f = normalizeSpecialFine({
+    patternOpacity: 999,
+    patternScale: 1,
+    patternAngle: 45.6,
+    patternX: -5,
+    patternColor: 'band',
+    stripSide: 'right',
+    stripWidth: 500,
+    labelScale: 10,
+    qrSide: 'left',
+    qrScale: 200,
+    showSeal: false,
+    showDate: 'no',
+  });
+  assert.equal(f.patternOpacity, 250);
+  assert.equal(f.patternScale, 40);
+  assert.equal(f.patternAngle, 46);
+  assert.equal(f.patternX, 0);
+  assert.equal(f.patternColor, 'band');
+  assert.equal(f.stripSide, 'right');
+  assert.equal(f.stripWidth, 110);
+  assert.equal(f.labelScale, 55);
+  assert.equal(f.qrSide, 'left');
+  assert.equal(f.qrScale, 115);
+  assert.equal(f.showSeal, false);
+  assert.equal(f.showDate, true, 'non-boolean keeps the default');
+});
+
+test('special style carries fine-tune settings into the render design', async () => {
+  const { specialCardDesign, normalizeSpecialStyle } = await import('./specialCardDesign.ts');
+  const style = normalizeSpecialStyle({ fine: { stripSide: 'none', qrScale: 90 } });
+  const d = specialCardDesign(DEFAULT_CARD_DESIGN, { label: 'STAFF', title: '', theme: 'midnight', footerNote: '', showPhoto: true, showStudentId: false, style });
+  assert.equal(d.special?.fine.stripSide, 'none');
+  assert.equal(d.special?.fine.qrScale, 90);
+});

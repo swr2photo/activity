@@ -47,9 +47,9 @@ async function downloadPng(design: CardDesign, holder: CardHolder, assets: Badge
 
 /** บัตรแบบเรียบ (canvas) — เอียงตามนิ้ว/เมาส์ + แสงสะท้อนเคลือบเงา */
 /** แปลงตำแหน่งที่แตะบน canvas → พิกัดบัตร แล้วดูว่าโดน QR ไหม */
-function qrHitOnCanvas(e: React.PointerEvent | React.MouseEvent, el: HTMLElement) {
+function qrHitOnCanvas(e: React.PointerEvent | React.MouseEvent, el: HTMLElement, design: CardDesign) {
   const r = el.getBoundingClientRect();
-  return isBadgeQrHit(((e.clientX - r.left) / r.width) * BADGE_W, ((e.clientY - r.top) / r.height) * BADGE_H);
+  return isBadgeQrHit(((e.clientX - r.left) / r.width) * BADGE_W, ((e.clientY - r.top) / r.height) * BADGE_H, design);
 }
 
 /** QR เต็มจอ พื้นขาว — ให้ทีมงานสแกนง่ายแม้จอมือถือเล็ก/สว่างน้อย (แตะที่ใดก็ได้หรือกด Esc เพื่อปิด) */
@@ -116,7 +116,7 @@ function FlatBadge({ design, holder, assets, onQrTap }: { design: CardDesign; ho
 
   const onMove = (e: React.PointerEvent) => {
     const el = wrapRef.current;
-    if (el && onQrTap && e.pointerType === 'mouse') el.style.cursor = qrHitOnCanvas(e, el) ? 'zoom-in' : '';
+    if (el && onQrTap && e.pointerType === 'mouse') el.style.cursor = qrHitOnCanvas(e, el, design) ? 'zoom-in' : '';
     if (!el || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     const r = el.getBoundingClientRect();
     const px = (e.clientX - r.left) / r.width - 0.5;
@@ -138,7 +138,7 @@ function FlatBadge({ design, holder, assets, onQrTap }: { design: CardDesign; ho
         onPointerMove={onMove}
         onPointerLeave={onLeave}
         onClick={(e) => {
-          if (onQrTap && wrapRef.current && qrHitOnCanvas(e, wrapRef.current)) onQrTap();
+          if (onQrTap && wrapRef.current && qrHitOnCanvas(e, wrapRef.current, design)) onQrTap();
         }}
         className="group relative rounded-[23px] shadow-[0_30px_60px_-20px_rgba(2,6,23,0.55),0_0_0_1px_rgba(255,255,255,0.6)_inset] transition-transform duration-300 ease-out will-change-transform [transform:rotateX(var(--rx,0deg))_rotateY(var(--ry,0deg))]"
       >
