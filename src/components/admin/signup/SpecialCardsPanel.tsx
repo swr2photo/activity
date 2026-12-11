@@ -6,7 +6,7 @@
  * - QR บนบัตรลงลายเซ็น — สแกนที่เครื่องสแกน/ตู้เช็กอินได้ และเปิดดู/ดาวน์โหลดบัตรจากลิงก์ได้
  */
 import React, { useEffect, useMemo, useState } from 'react';
-import { BadgeCheck, Ban, Copy, Eye, IdCard, Pencil, Plus, RotateCcw, Save, Search, Trash2, UserPlus } from 'lucide-react';
+import { BadgeCheck, Ban, Copy, Eye, IdCard, Link2, Pencil, Plus, RotateCcw, Save, Search, Trash2, UserPlus, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { enqueueSnackbar } from '@/lib/toast';
 import { formatThai } from '@/lib/datetime';
@@ -30,6 +30,9 @@ import {
 import { api, Field, Group, ToggleRow, selectCls } from './shared';
 
 type CardRow = SpecialCard & { verifyUrl: string; photoUrl: string | null };
+type Candidate = { source: 'applicant' | 'roster'; appId: number | null; name: string; nickname: string; studentId: string; email: string; detail: string };
+type Picked = Candidate & { key: string; position: string };
+const candKey = (c: Pick<Candidate, 'appId' | 'studentId' | 'name'>) => (c.appId ? `a${c.appId}` : c.studentId ? `s${c.studentId}` : `n${c.name}`);
 type Snapshot = { types: SpecialCardType[]; baseDesign: CardDesign; cards: CardRow[] };
 type TypeDraft = Omit<SpecialCardType, 'id' | 'eventKey'> & { id?: string };
 
@@ -76,6 +79,25 @@ export default function SpecialCardsPanel({ eventKey }: { eventKey: string }) {
   const [q, setQ] = useState('');
   const [viewing, setViewing] = useState<CardRow | null>(null);
   const [editing, setEditing] = useState<CardRow | null>(null);
+  const [findQ, setFindQ] = useState('');
+  const [found, setFound] = useState<{ q: string; people: Candidate[] } | null>(null);
+  const [picked, setPicked] = useState<Picked[]>([]);
+
+  // ค้นหาคนในระบบ (ผู้สมัครของงานนี้ + รายชื่อนักศึกษา) — หน่วงเวลาระหว่างพิมพ์
+  useEffect(() => {
+    let alive = true;
+    const q = findQ.trim();
+    const id = window.setTimeout(() => {
+      api<{ people: Candidate[] }>(`${base}/people?q=${encodeURIComponent(q)}`).then(
+        (r) => alive && setFound({ q, people: r.people }),
+        () => undefined
+      );
+    }, 300);
+    return () => {
+      alive = false;
+      window.clearTimeout(id);
+    };
+  }, [base, findQ]);
 
   useEffect(() => {
     let alive = true;
@@ -106,6 +128,13 @@ export default function SpecialCardsPanel({ eventKey }: { eventKey: string }) {
   const typeMap = useMemo(() => new Map(types.map((t) => [t.id, t])), [types]);
   const effectiveIssueType = issueType && typeMap.has(issueType) ? issueType : (types[0]?.id ?? '');
   const parsed = useMemo(() => parseSpecialPeople(issueText), [issueText]);
+  const pickedKeys = useMemo(() => new Set(picked.map((p) => p.key)), [picked]);
+  const hasCardOfType = (c: Candidate) =>
+    (data?.cards ?? []).some(
+      (x) => x.typeId === effectiveIssueType && !x.revoked && ((c.appId && x.appId === c.appId) || (c.studentId && x.studentId === c.studentId))
+    );
+  const addPick = (c: Candidate) => setPicked((p) => (p.some((x) => x.key === candKey(c)) ? p : [...p, { ...c, key: candKey(c), position: '' }]));
+  const issueCount = picked.length + parsed.length;
   const cards = useMemo(() => {
     const s = q.trim().toLowerCase();
     return (data?.cards ?? []).filter(
@@ -174,27 +203,118 @@ export default function SpecialCardsPanel({ eventKey }: { eventKey: string }) {
               </select>
             </Field>
             <Field
-              label="รายชื่อ"
-              hint="ลำดับ: ชื่อ-นามสกุล, ชื่อเล่น, ตำแหน่ง/ฝ่าย, รหัสนักศึกษา, อีเมล — คั่นด้วยจุลภาค (,) หรือคัดลอกจาก Google Sheets มาวางได้เลย ช่องที่ไม่มีเว้นว่างได้"
+              label="เลือกจากรายชื่อในระบบ"
+              hint="ผู้สมัครของงานนี้ขึ้นก่อน (บัตรจะผูกกับใบสมัคร สแกนบัตรใดก็ได้ ระบบเช็กอินให้ทั้งคู่) — พิมพ์ชื่อหรือรหัสเพื่อค้นรายชื่อนักศึกษาทั้งหมด"
+            >
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                <Input value={findQ} onChange={(e) => setFindQ(e.target.value)} placeholder="ค้นหาชื่อ / รหัสนักศึกษา / อีเมล" className="pl-9" />
+              </div>
+              <ul className="mt-2 max-h-60 space-y-1 overflow-y-auto rounded-xl border border-border p-1">
+                {found === null ? (
+                  <li className="px-3 py-3 text-center text-xs text-muted-foreground">กำลังโหลดรายชื่อ…</li>
+                ) : found.people.length === 0 ? (
+                  <li className="px-3 py-3 text-center text-xs text-muted-foreground">
+                    {found.q ? 'ไม่พบรายชื่อ' : 'งานนี้ยังไม่มีผู้สมัคร — พิมพ์ชื่อหรือรหัสเพื่อค้นรายชื่อนักศึกษา'}
+                  </li>
+                ) : (
+                  found.people.map((c) => {
+                    const k = candKey(c);
+                    const already = hasCardOfType(c);
+                    return (
+                      <li key={k} className="flex items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-muted/50">
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-sm font-semibold">
+                            {c.name}
+                            {c.nickname && <span className="font-medium text-muted-foreground"> ({c.nickname})</span>}
+                          </p>
+                          <p className="truncate text-[11px] text-muted-foreground">
+                            {c.studentId ? `${c.studentId} · ` : ''}
+                            {c.detail}
+                          </p>
+                        </div>
+                        {c.source === 'applicant' && (
+                          <span className="hidden shrink-0 rounded-full bg-emerald-500/12 px-2 py-0.5 text-[10px] font-bold text-emerald-700 sm:inline dark:text-emerald-300">
+                            สมัครงานนี้แล้ว
+                          </span>
+                        )}
+                        <Button
+                          size="sm"
+                          variant={pickedKeys.has(k) ? 'secondary' : 'outline'}
+                          className="h-7 shrink-0 px-2 text-xs"
+                          disabled={pickedKeys.has(k) || already}
+                          onClick={() => addPick(c)}
+                        >
+                          {already ? 'มีบัตรแล้ว' : pickedKeys.has(k) ? 'เลือกแล้ว' : 'เพิ่ม'}
+                        </Button>
+                      </li>
+                    );
+                  })
+                )}
+              </ul>
+            </Field>
+
+            {picked.length > 0 && (
+              <div className="space-y-1.5 rounded-xl border border-primary/30 bg-primary/5 p-2">
+                <p className="px-1 text-xs font-bold">ที่เลือกไว้ ({picked.length}) — ใส่ตำแหน่ง/ฝ่ายได้</p>
+                {picked.map((p) => (
+                  <div key={p.key} className="flex flex-wrap items-center gap-2 rounded-lg bg-background px-2 py-1.5">
+                    <div className="min-w-[140px] flex-1">
+                      <p className="flex items-center gap-1 truncate text-sm font-semibold">
+                        {p.appId && <Link2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" aria-label="ผูกกับใบสมัคร" />}
+                        {p.name}
+                      </p>
+                      <p className="truncate text-[11px] text-muted-foreground">{p.studentId || p.email || p.detail}</p>
+                    </div>
+                    <Input
+                      value={p.nickname}
+                      onChange={(e) => setPicked((all) => all.map((x) => (x.key === p.key ? { ...x, nickname: e.target.value.slice(0, 30) } : x)))}
+                      placeholder="ชื่อเล่น"
+                      className="h-8 w-24"
+                    />
+                    <Input
+                      value={p.position}
+                      onChange={(e) => setPicked((all) => all.map((x) => (x.key === p.key ? { ...x, position: e.target.value.slice(0, 60) } : x)))}
+                      placeholder="ตำแหน่ง/ฝ่าย"
+                      className="h-8 w-36"
+                    />
+                    <Button size="icon" variant="ghost" className="h-8 w-8" aria-label="เอาออก" onClick={() => setPicked((all) => all.filter((x) => x.key !== p.key))}>
+                      <X className="h-3.5 w-3.5" />
+                    </Button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <Field
+              label="หรือพิมพ์/วางรายชื่อเอง (คนนอกระบบ)"
+              hint="ลำดับ: ชื่อ-นามสกุล, ชื่อเล่น, ตำแหน่ง/ฝ่าย, รหัสนักศึกษา, อีเมล — คั่นด้วยจุลภาค (,) หรือคัดลอกจาก Google Sheets มาวางได้เลย ช่องที่ไม่มีเว้นว่างได้ (ใส่รหัสนักศึกษาของผู้สมัคร ระบบผูกบัตรให้เอง)"
             >
               <Textarea
                 value={issueText}
                 onChange={(e) => setIssueText(e.target.value)}
-                rows={5}
+                rows={3}
                 placeholder={'สมชาย ใจดี, ชาย, ฝ่ายลงทะเบียน, 6610210123\nสมหญิง รักเรียน, หญิง, ฝ่ายพยาบาล, , somying@psu.ac.th'}
                 className="font-mono text-xs"
               />
             </Field>
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-xs text-muted-foreground">{parsed.length ? `จะออกบัตร ${parsed.length} ใบ` : 'ยังไม่มีรายชื่อ'}</p>
+              <p className="text-xs text-muted-foreground">{issueCount ? `จะออกบัตร ${issueCount} ใบ` : 'ยังไม่มีรายชื่อ — เลือกจากรายชื่อด้านบน หรือพิมพ์เอง'}</p>
               <Button
-                disabled={busy || !parsed.length || !effectiveIssueType}
+                disabled={busy || !issueCount || !effectiveIssueType}
                 onClick={async () => {
-                  const ok = await act({ action: 'add_cards', typeId: effectiveIssueType, people: parsed }, `ออกบัตรแล้ว ${parsed.length} ใบ`);
-                  if (ok) setIssueText('');
+                  const people = [
+                    ...picked.map((p) => ({ name: p.name, nickname: p.nickname, position: p.position, studentId: p.studentId, email: p.email, appId: p.appId })),
+                    ...parsed,
+                  ];
+                  const ok = await act({ action: 'add_cards', typeId: effectiveIssueType, people }, `ออกบัตรแล้ว ${people.length} ใบ`);
+                  if (ok) {
+                    setIssueText('');
+                    setPicked([]);
+                  }
                 }}
               >
-                <IdCard className="h-4 w-4" /> ออกบัตร {parsed.length || ''} ใบ
+                <IdCard className="h-4 w-4" /> ออกบัตร{issueCount ? ` ${issueCount} ใบ` : ''}
               </Button>
             </div>
           </div>
@@ -227,7 +347,12 @@ export default function SpecialCardsPanel({ eventKey }: { eventKey: string }) {
                 <li key={c.id} className={cn('flex flex-wrap items-center gap-3 px-3 py-2.5', c.revoked && 'opacity-60')}>
                   <span className="h-8 w-1.5 shrink-0 rounded-full" style={{ background: t?.bandColor ?? '#94a3b8' }} />
                   <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-bold">
+                    <p className="flex items-center gap-1 truncate text-sm font-bold">
+                      {c.appId && (
+                        <span title="ผูกกับใบสมัคร — สแกนบัตรใดก็ได้ เช็กอินทั้งคู่">
+                          <Link2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" aria-label="ผูกกับใบสมัคร" />
+                        </span>
+                      )}
                       {c.name}
                       {c.nickname && <span className="font-medium text-muted-foreground"> ({c.nickname})</span>}
                     </p>

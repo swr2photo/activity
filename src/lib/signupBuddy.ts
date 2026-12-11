@@ -52,6 +52,29 @@ export function assignCsNumbers(juniors: Array<{ appId: number; studentId: strin
   return new Map(sorted.map((j, i) => [j.appId, i + 1]));
 }
 
+/**
+ * เลข CS เมื่อแอดมินล็อกไว้แล้ว (เขียนลงป้ายชื่อไปแล้ว ห้ามเลื่อน)
+ * - น้องที่ล็อกไว้ใช้เลขเดิมเสมอ
+ * - น้องที่จับคู่เพิ่มทีหลังได้เลขต่อท้ายเลขสูงสุดที่ล็อกไว้ (เรียงตามรหัสนักศึกษา)
+ * - น้องที่หลุดจากการจับคู่ไม่ถูกแทนที่ (เว้นเลขไว้ ป้ายของคนอื่นยังถูกต้อง)
+ */
+export function mergeCsLocks(
+  juniors: Array<{ appId: number; studentId: string | null }>,
+  locks: ReadonlyMap<number, number>
+): Map<number, number> {
+  if (!locks.size) return assignCsNumbers(juniors);
+  const out = new Map<number, number>();
+  const fresh: Array<{ appId: number; studentId: string | null }> = [];
+  for (const j of juniors) {
+    const n = locks.get(j.appId);
+    if (n) out.set(j.appId, n);
+    else fresh.push(j);
+  }
+  let next = Math.max(0, ...locks.values()) + 1;
+  for (const [appId] of [...assignCsNumbers(fresh)].sort((a, b) => a[1] - b[1])) out.set(appId, next++);
+  return out;
+}
+
 export type ClueWindow = {
   /** true = แยกช่วงเวลากรอกคำใบ้ออกจากการลงทะเบียน (กรอกได้แม้ฟอร์มรับสมัครปิดไปแล้ว) */
   separate: boolean;

@@ -49,6 +49,8 @@ export type SpecialCard = {
   revoked: boolean;
   checkedInAt: string | null;
   createdAt: string;
+  /** ใบสมัครของคนเดียวกันในงานนี้ (ถ้ามี) — สแกนบัตรใดก็ได้ เช็กอินทั้งคู่ */
+  appId: number | null;
 };
 
 export const SPECIAL_TYPE_PRESETS: Array<Pick<SpecialCardType, 'label' | 'title' | 'theme' | 'bandColor' | 'footerNote'>> = [
@@ -81,7 +83,16 @@ export function normalizeSpecialType(raw: unknown): Omit<SpecialCardType, 'id' |
   };
 }
 
-export type SpecialPersonInput = { name: string; nickname: string; position: string; studentId: string; email: string; note: string };
+export type SpecialPersonInput = {
+  name: string;
+  nickname: string;
+  position: string;
+  studentId: string;
+  email: string;
+  note: string;
+  /** เลือกจากผู้สมัครในระบบ (เซิร์ฟเวอร์ตรวจว่าอยู่ในงานนี้จริง) */
+  appId?: number | null;
+};
 
 export function normalizeSpecialPerson(raw: unknown): SpecialPersonInput | null {
   const d = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
@@ -89,6 +100,7 @@ export function normalizeSpecialPerson(raw: unknown): SpecialPersonInput | null 
   if (!name) return null;
   const sid = str(d.studentId, 12).replace(/\D/g, '');
   const email = str(d.email, 120).toLowerCase();
+  const appId = Number(d.appId);
   return {
     name,
     nickname: str(d.nickname, 30),
@@ -96,6 +108,7 @@ export function normalizeSpecialPerson(raw: unknown): SpecialPersonInput | null 
     studentId: /^\d{8,12}$/.test(sid) ? sid : '',
     email: /^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(email) ? email : '',
     note: str(d.note, 200),
+    appId: Number.isSafeInteger(appId) && appId > 0 ? appId : null,
   };
 }
 

@@ -19,7 +19,7 @@ test('normalizeSpecialType cleans input and needs a label', () => {
 test('parseSpecialPeople reads comma and tab separated rows', () => {
   const rows = parseSpecialPeople('สมชาย ใจดี, ชาย, ฝ่ายลงทะเบียน, 6610210123\n\nสมหญิง\tหญิง\t\t12\tSomying@PSU.ac.th\n , ไม่มีชื่อ');
   assert.equal(rows.length, 2);
-  assert.deepEqual(rows[0], { name: 'สมชาย ใจดี', nickname: 'ชาย', position: 'ฝ่ายลงทะเบียน', studentId: '6610210123', email: '', note: '' });
+  assert.deepEqual(rows[0], { name: 'สมชาย ใจดี', nickname: 'ชาย', position: 'ฝ่ายลงทะเบียน', studentId: '6610210123', email: '', note: '', appId: null });
   assert.equal(rows[1].studentId, '', 'too-short student id is dropped');
   assert.equal(rows[1].email, 'somying@psu.ac.th');
 });

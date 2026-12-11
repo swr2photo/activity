@@ -69,7 +69,8 @@ export async function POST(req: NextRequest) {
     const result = await scanCheckIn(code, readScope(body?.formId, body?.eventKey), admin, {
       force: body?.force === true && body?.mask !== true,
     });
-    const checkedAppId = result.person?.appId ?? 0;
+    // บัตรพิเศษ (appId ติดลบ) ที่ผูกใบสมัครไว้ → ซิงก์ใบสมัครที่ถูกเช็กอินไปพร้อมกัน
+    const checkedAppId = (result.person?.appId ?? 0) > 0 ? result.person!.appId : (result.linkedAppId ?? 0);
     if (result.kind === 'ok' && checkedAppId > 0) {
       after(async () => {
         await Promise.all([

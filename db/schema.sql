@@ -522,7 +522,19 @@ create table if not exists event_special_cards (
   note          text not null default '',
   revoked       boolean not null default false,
   checked_in_at timestamptz,
+  app_id        bigint,
   created_at    timestamptz not null default now(),
   updated_at    timestamptz not null default now()
 );
+alter table event_special_cards add column if not exists app_id bigint;
 create index if not exists event_special_cards_event_idx on event_special_cards (event_key, type_id);
+create index if not exists event_special_cards_app_idx on event_special_cards (app_id) where app_id is not null;
+
+-- เลขคิว CS ที่ล็อกไว้ (เขียนลงป้ายชื่อน้องแล้ว ไม่ให้เลขเลื่อน) — src/lib/eventMatch.ts
+create table if not exists event_cs_locks (
+  event_key     text not null,
+  junior_app_id bigint not null,
+  cs_no         integer not null,
+  locked_at     timestamptz not null default now(),
+  primary key (event_key, junior_app_id)
+);

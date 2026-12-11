@@ -16,6 +16,7 @@ import { formatCsNo, pairLabels, type PairKind } from '@/lib/signupBuddy';
 import type { CardContact } from '@/lib/eventCardDesign';
 import ContactLinksBar from '@/components/event/ContactLinksBar';
 import BuddyScanSettings from './BuddyScanSettings';
+import CsNameTagList from './CsNameTagList';
 import { api, downloadCsv, Field, firstYearCohort, fromLocalInput, Group, toLocalInput, ToggleRow, yearLabel } from './shared';
 
 type CohortBucket = { role: 'junior' | 'senior'; cohort: string; count: number };
@@ -724,6 +725,21 @@ export default function EventMatchPanel({ eventKey }: { eventKey: string }) {
       )}
 
       <BuddyScanSettings eventKey={eventKey} seniorLabel={labels.senior} juniorLabel={labels.junior} />
+
+      {summary.pairs > 0 && (
+        <CsNameTagList
+          eventKey={eventKey}
+          juniorLabel={labels.junior}
+          onChanged={() => void load()}
+          rows={pairs.map((p) => ({
+            csNo: p.junior_cs_no ?? null,
+            nickname: p.junior_nickname ?? null,
+            name: nm(p.junior_title, p.junior_first, p.junior_last),
+            studentId: p.junior_sid ?? null,
+            seniorName: nm(p.senior_title, p.senior_first, p.senior_last),
+          }))}
+        />
+      )}
 
       {summary.pairs > 0 && (
         <Group icon={<Users className="h-5 w-5" />} title={`ผลจับคู่ (${groups.length} พี่)`}>

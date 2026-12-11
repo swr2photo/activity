@@ -2,7 +2,8 @@ import { after, NextRequest, NextResponse } from 'next/server';
 import { ApiAuthError, verifyAdminToken } from '@/lib/apiAuth';
 import { DbNotConfiguredError, getSql } from '@/lib/db';
 import { verifyCardToken } from '@/lib/eventCard';
-import { loadSpecialCard, verifySpecialCardToken } from '@/lib/specialCards';
+import { verifySpecialCardToken } from '@/lib/specialCards';
+import { scanCheckIn } from '@/lib/checkin';
 import { publishRealtime, RealtimeChannel } from '@/lib/realtime';
 import { triggerEventSheetAutoSyncByAppId } from '@/lib/googleSheetsSync';
 import { syncSignupCheckinToLinkedActivity } from '@/lib/eventActivityLink';
@@ -22,19 +23,18 @@ const fail = (err: any) => {
 /** POST — ทีมงานสแกน QR บนบัตรแล้วกดเช็กอิน (ครั้งแรกเท่านั้น — สแกนซ้ำจะได้เวลาเดิมกลับไป) */
 export async function POST(req: NextRequest, { params }: Ctx) {
   try {
-    await verifyAdminToken(req, { requiredPermission: 'checkin_scan' });
+    const admin = await verifyAdminToken(req, { requiredPermission: 'checkin_scan' });
     const token = (await params).token;
-    const specialId = verifySpecialCardToken(token);
-    if (specialId) {
-      const sc = await loadSpecialCard(specialId);
-      if (!sc || sc.card.revoked || !sc.type.allowCheckin) {
-        return NextResponse.json({ error: 'บัตรนี้ใช้เช็กอินไม่ได้' }, { status: 409 });
+    if (verifySpecialCardToken(token)) {
+      const r = await scanCheckIn(token, {}, admin);
+      if (r.kind !== 'ok' && r.kind !== 'already') return NextResponse.json({ error: r.message }, { status: 409 });
+      if (r.linkedAppId) {
+        const linked = r.linkedAppId;
+        after(async () => {
+          await Promise.all([triggerEventSheetAutoSyncByAppId(linked), syncSignupCheckinToLinkedActivity(linked)]);
+        });
       }
-      const [r] = await getSql()`
-        update event_special_cards set checked_in_at = coalesce(checked_in_at, now()), updated_at = now()
-        where id = ${specialId} and not revoked returning checked_in_at
-      `;
-      return NextResponse.json({ checkedInAt: r?.checked_in_at ?? null });
+      return NextResponse.json({ checkedInAt: r.checkedInAt ?? null });
     }
     const appId = verifyCardToken(token);
     if (!appId) return NextResponse.json({ error: 'บัตรไม่ถูกต้อง' }, { status: 404 });

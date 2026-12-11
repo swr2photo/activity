@@ -141,3 +141,23 @@ test('CS queue numbers are event-wide, ordered by student ID, zero-padded', asyn
   assert.equal(formatCsNo(null), null);
   assert.equal(formatCsNo(0), null);
 });
+
+test('mergeCsLocks keeps locked numbers and appends new juniors', async () => {
+  const { mergeCsLocks } = await import('./signupBuddy.ts');
+  const juniors = [
+    { appId: 1, studentId: '6910210001' },
+    { appId: 2, studentId: '6910210005' },
+    { appId: 4, studentId: '6910210003' }, // จับคู่เพิ่มทีหลัง รหัสอยู่ตรงกลาง
+    { appId: 5, studentId: '6910210002' }, // จับคู่เพิ่มทีหลัง
+  ];
+  // ล็อกไว้: 1 → CS01, 2 → CS03, 3 → CS02 (คนที่ 3 หลุดจากการจับคู่ไปแล้ว)
+  const locks = new Map([[1, 1], [2, 3], [3, 2]]);
+  const m = mergeCsLocks(juniors, locks);
+  assert.equal(m.get(1), 1);
+  assert.equal(m.get(2), 3);
+  assert.equal(m.get(5), 4, 'new juniors continue after the highest locked number, by student id');
+  assert.equal(m.get(4), 5);
+  assert.equal(m.has(3), false);
+  // ไม่มีล็อก = เรียงตามรหัสตามเดิม
+  assert.equal(mergeCsLocks(juniors, new Map()).get(5), 2);
+});

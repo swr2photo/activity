@@ -3,7 +3,7 @@ import 'server-only';
 import { createHmac, timingSafeEqual } from 'crypto';
 import { getSql } from '@/lib/db';
 import { getDynamicQrSecret } from '@/lib/dynamicQrToken';
-import { DEFAULT_CARD_DESIGN, normalizeCardDesign, type CardDesign, type CardHolder } from '@/lib/eventCardDesign';
+import { DEFAULT_CARD_DESIGN, guessNicknameQuestionId, normalizeCardDesign, type CardDesign, type CardHolder } from '@/lib/eventCardDesign';
 import { resolveUserPhotoMap } from '@/lib/userAvatarServer';
 import {
   specialCardDesign,
@@ -20,10 +20,10 @@ export function ensureSpecialCardTables(): Promise<void> {
   ensured ??= (async () => {
     const sql = getSql();
     const [chk] = (await sql`
-      select count(*)::int as n from information_schema.tables
-      where table_name in ('event_card_types', 'event_special_cards')
-    `) as Array<{ n: number }>;
-    if (Number(chk?.n) === 2) return;
+      select (select count(*) from information_schema.tables where table_name in ('event_card_types', 'event_special_cards'))::int as n,
+             exists(select 1 from information_schema.columns where table_name = 'event_special_cards' and column_name = 'app_id') as has_app
+    `) as Array<{ n: number; has_app: boolean }>;
+    if (Number(chk?.n) === 2 && chk?.has_app) return;
     await sql`
       create table if not exists event_card_types (
         id              uuid primary key default gen_random_uuid(),
@@ -55,11 +55,15 @@ export function ensureSpecialCardTables(): Promise<void> {
         note          text not null default '',
         revoked       boolean not null default false,
         checked_in_at timestamptz,
+        app_id        bigint,
         created_at    timestamptz not null default now(),
         updated_at    timestamptz not null default now()
       )
     `;
+    // ตารางจากเวอร์ชันก่อนยังไม่มีคอลัมน์เชื่อมใบสมัคร (เพิ่มอย่างเดียว ตารางเล็ก ล็อกสั้นมาก)
+    if (!chk?.has_app) await sql`alter table event_special_cards add column if not exists app_id bigint`;
     await sql`create index if not exists event_special_cards_event_idx on event_special_cards (event_key, type_id)`;
+    await sql`create index if not exists event_special_cards_app_idx on event_special_cards (app_id) where app_id is not null`;
   })().catch((err) => {
     ensured = null;
     throw err;
@@ -113,6 +117,7 @@ export const mapSpecialCard = (r: CardRow): SpecialCard => ({
   revoked: Boolean(r.revoked),
   checkedInAt: r.checked_in_at ? new Date(r.checked_in_at as string).toISOString() : null,
   createdAt: new Date(r.created_at as string).toISOString(),
+  appId: r.app_id ? Number(r.app_id) : null,
 });
 
 /* ───────────── อ่าน/เขียน ───────────── */
@@ -159,12 +164,29 @@ export async function addSpecialCards(eventKey: string, typeId: string, people: 
   const sql = getSql();
   const [type] = await sql`select id from event_card_types where id = ${typeId} and event_key = ${eventKey}`;
   if (!type || !people.length) return [];
+  // เชื่อมกับใบสมัครในงานนี้: ใช้ที่เลือกมา (ต้องอยู่ในงานนี้จริง) ไม่งั้นหาจากรหัสนักศึกษา
   const rows = await sql`
-    insert into event_special_cards (type_id, event_key, name, nickname, position, student_id, email, note)
-    select ${typeId}::uuid, ${eventKey}, p.name, p.nickname, p.position, p.student_id, p.email, p.note
+    insert into event_special_cards (type_id, event_key, name, nickname, position, student_id, email, note, app_id)
+    select ${typeId}::uuid, ${eventKey}, p.name, p.nickname, p.position, p.student_id, p.email, p.note,
+           coalesce(
+             (select a.id from signup_applications a join signup_forms f on f.id = a.form_id
+               where f.event_key = ${eventKey} and a.id = p.app_id),
+             (select a.id from signup_applications a join signup_forms f on f.id = a.form_id
+               where f.event_key = ${eventKey} and p.student_id <> '' and a.student_id = p.student_id
+                 and a.status not in ('cancelled', 'rejected')
+               order by a.attending desc, a.created_at desc limit 1)
+           )
     from jsonb_to_recordset(${JSON.stringify(
-      people.map((p) => ({ name: p.name, nickname: p.nickname, position: p.position, student_id: p.studentId, email: p.email, note: p.note }))
-    )}::jsonb) as p(name text, nickname text, position text, student_id text, email text, note text)
+      people.map((p) => ({
+        name: p.name,
+        nickname: p.nickname,
+        position: p.position,
+        student_id: p.studentId,
+        email: p.email,
+        note: p.note,
+        app_id: p.appId ?? null,
+      }))
+    )}::jsonb) as p(name text, nickname text, position text, student_id text, email text, note text, app_id bigint)
     returning *
   `;
   return (rows as CardRow[]).map(mapSpecialCard);
@@ -190,7 +212,15 @@ export async function updateSpecialCard(
       type_id = ${typeId}::uuid,
       name = ${patch.name ?? c.name}, nickname = ${patch.nickname ?? c.nickname}, position = ${patch.position ?? c.position},
       student_id = ${patch.studentId ?? c.studentId}, email = ${patch.email ?? c.email}, note = ${patch.note ?? c.note},
-      revoked = ${patch.revoked ?? c.revoked}, updated_at = now()
+      revoked = ${patch.revoked ?? c.revoked},
+      app_id = case
+        when ${patch.studentId ?? null}::text is null or ${patch.studentId ?? ''} = ${c.studentId} then app_id
+        else (select a.id from signup_applications a join signup_forms f on f.id = a.form_id
+               where f.event_key = ${eventKey} and ${patch.studentId ?? ''} <> '' and a.student_id = ${patch.studentId ?? ''}
+                 and a.status not in ('cancelled', 'rejected')
+               order by a.attending desc, a.created_at desc limit 1)
+      end,
+      updated_at = now()
     where id = ${id} and event_key = ${eventKey}
     returning *
   `;
@@ -219,6 +249,107 @@ export async function loadSpecialCard(id: number): Promise<{ card: SpecialCard; 
     type: mapSpecialType({ ...r, id: r.t_id, event_key: r.t_event_key }),
     eventKey: String(r.event_key),
   };
+}
+
+/* ───────────── ดึงรายชื่อในระบบ / บัตรของผู้เข้าร่วม ───────────── */
+
+export type PersonCandidate = {
+  source: 'applicant' | 'roster';
+  appId: number | null;
+  name: string;
+  nickname: string;
+  studentId: string;
+  email: string;
+  /** ฟอร์ม/บทบาทในงานนี้ เช่น "รับน้อง 69 · พี่รหัส" */
+  detail: string;
+};
+
+/**
+ * ค้นหาคนที่อยู่ในระบบเพื่อออกบัตรพิเศษ: ผู้สมัครของงานนี้ก่อน แล้วจึงรายชื่อนักศึกษาทั้งหมด
+ * (ชื่อเล่นดึงจากคำตอบในฟอร์มให้อัตโนมัติ)
+ */
+export async function searchEventPeople(eventKey: string, q: string): Promise<PersonCandidate[]> {
+  const term = q.trim().slice(0, 60);
+  const like = `%${term.replace(/[%_\\]/g, (c) => `\\${c}`)}%`;
+  const sql = getSql();
+  const [apps, roster] = await Promise.all([
+    sql`
+      select a.id, a.student_id, a.email, a.first_name, a.last_name, a.answers, a.other_answers, a.status, a.attending,
+             f.title as form_title, f.role as form_role, f.form as form_def
+      from signup_applications a join signup_forms f on f.id = a.form_id
+      where f.event_key = ${eventKey} and a.status not in ('cancelled', 'rejected')
+        and (${term} = '' or a.first_name ilike ${like} or a.last_name ilike ${like}
+             or (a.first_name || ' ' || a.last_name) ilike ${like} or a.student_id ilike ${like} or a.email ilike ${like})
+      order by a.first_name, a.last_name
+      limit 40
+    `,
+    term.length >= 2
+      ? sql`
+          select r.student_id, r.first_name, r.last_name from student_roster r
+          where r.first_name ilike ${like} or r.last_name ilike ${like}
+             or (r.first_name || ' ' || r.last_name) ilike ${like} or r.student_id ilike ${like}
+          order by r.student_id
+          limit 20
+        `.catch(() => [])
+      : Promise.resolve([]),
+  ]);
+  const ROLE: Record<string, string> = { participant: 'ผู้เข้าร่วม', junior: 'น้อง', senior: 'พี่' };
+  const out: PersonCandidate[] = (apps as Array<Record<string, unknown>>).map((r) => {
+    const def = (r.form_def && typeof r.form_def === 'object' ? r.form_def : {}) as { questions?: Array<{ id: string; type: string; question: string }> };
+    const qid = guessNicknameQuestionId(def.questions ?? []);
+    const answers = (r.answers && typeof r.answers === 'object' ? r.answers : {}) as Record<string, unknown>;
+    const nick = qid && typeof answers[qid] === 'string' ? String(answers[qid]).trim().slice(0, 30) : '';
+    return {
+      source: 'applicant',
+      appId: Number(r.id),
+      name: `${r.first_name ?? ''} ${r.last_name ?? ''}`.trim(),
+      nickname: nick,
+      studentId: r.student_id ? String(r.student_id) : '',
+      email: r.email ? String(r.email) : '',
+      detail: `${String(r.form_title)} · ${ROLE[String(r.form_role)] ?? String(r.form_role)}${r.attending ? '' : ' · ไม่เข้าร่วม'}`,
+    };
+  });
+  const seen = new Set(out.map((p) => p.studentId).filter(Boolean));
+  for (const r of roster as Array<Record<string, unknown>>) {
+    const sid = String(r.student_id || '');
+    if (!sid || seen.has(sid)) continue;
+    out.push({
+      source: 'roster',
+      appId: null,
+      name: `${r.first_name ?? ''} ${r.last_name ?? ''}`.trim(),
+      nickname: '',
+      studentId: sid,
+      email: '',
+      detail: 'รายชื่อนักศึกษา (ยังไม่ได้สมัครงานนี้)',
+    });
+  }
+  return out;
+}
+
+/**
+ * บัตรพิเศษของผู้เข้าร่วมคนนี้ในงานนี้ (ผูกกับใบสมัคร หรือรหัสนักศึกษา/อีเมลตรงกัน)
+ * ใช้ในหน้าสมัครให้ผู้ใช้เลือกบัตรที่จะสแกน — ไม่สร้างตาราง (ยังไม่มีบัตรพิเศษ = ว่าง)
+ */
+export async function listMySpecialCards(
+  eventKey: string,
+  who: { appId: number | null; studentId: string | null; email: string | null }
+): Promise<Array<{ card: SpecialCard; type: SpecialCardType }>> {
+  try {
+    const rows = (await getSql()`
+      select c.*, t.id as t_id, t.event_key as t_event_key, t.label, t.title, t.theme, t.band_color, t.footer_note,
+             t.show_photo, t.show_student_id, t.allow_checkin, t.sort
+      from event_special_cards c join event_card_types t on t.id = c.type_id
+      where c.event_key = ${eventKey} and not c.revoked
+        and ((${who.appId ?? 0}::bigint > 0 and c.app_id = ${who.appId ?? 0}::bigint)
+             or (${who.studentId ?? ''} <> '' and c.student_id = ${who.studentId ?? ''})
+             or (${(who.email ?? '').toLowerCase()} <> '' and c.email = ${(who.email ?? '').toLowerCase()}))
+      order by t.sort, c.id
+      limit 5
+    `) as Array<Record<string, unknown>>;
+    return rows.map((r) => ({ card: mapSpecialCard(r), type: mapSpecialType({ ...r, id: r.t_id, event_key: r.t_event_key }) }));
+  } catch {
+    return [];
+  }
 }
 
 /* ───────────── ดีไซน์ + ข้อมูลบนบัตร ───────────── */

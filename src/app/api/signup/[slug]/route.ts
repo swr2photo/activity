@@ -19,6 +19,7 @@ import { buildDemoMatch } from '@/lib/signupBuddy';
 import { getMyMatch } from '@/lib/eventMatch';
 import { resolveUserPhotoMap, sanitizeAccountPhotoUrl } from '@/lib/userAvatarServer';
 import { buildCardHolder, getCardDesign, resolveCardPhotoUrl } from '@/lib/eventCard';
+import { buildSpecialHolder, getEventBaseDesign, listMySpecialCards, specialCardDesign, specialPhotoUrls } from '@/lib/specialCards';
 import { getLinkedActivitySummaryForUser } from '@/lib/eventActivityLink';
 import { publishEventForms, publishRealtime, RealtimeChannel } from '@/lib/realtime';
 import { triggerEventSheetAutoSync } from '@/lib/googleSheetsSync';
@@ -128,6 +129,29 @@ export async function GET(req: NextRequest, { params }: Ctx) {
           : [null, null];
       if (card) card.photoUrl = cardPhotoUrl;
 
+      // บัตรพิเศษของคนนี้ในงานเดียวกัน (STAFF ฯลฯ) — เลือกสแกนบัตรใดก็ได้
+      const specialCards =
+        active && form.eventKey
+          ? await (async () => {
+              const mine = await listMySpecialCards(form.eventKey!, { appId: active.id, studentId: effectiveSid ?? null, email: email ?? null });
+              if (!mine.length) return [];
+              const [baseDesign, photos] = await Promise.all([
+                getEventBaseDesign(form.eventKey!),
+                specialPhotoUrls(
+                  mine.map((m) => m.card),
+                  new Map(mine.map((m) => [m.type.id, m.type]))
+                ),
+              ]);
+              return mine.map(({ card: c, type }) => ({
+                label: type.label,
+                title: type.title,
+                design: specialCardDesign(baseDesign, type),
+                holder: buildSpecialHolder(c, type, req.nextUrl.origin, photos.get(c.id) ?? null),
+                checkedInAt: c.checkedInAt,
+              }));
+            })().catch(() => [])
+          : [];
+
       const clueEligible = canStudentSubmitClues(form.clueWindow, effectiveSid);
       const clueStatus = computeClueWindowStatus(form.clueWindow, form.clueQuestionIds, Date.now(), effectiveSid);
       me = {
@@ -141,6 +165,7 @@ export async function GET(req: NextRequest, { params }: Ctx) {
         clueStatus,
         match,
         card: card && cardCfg ? { design: cardCfg.design, holder: card } : null,
+        specialCards,
         cardPending: Boolean(active && active.attending && cardCfg?.enabled && !card),
         linkedActivity,
       };

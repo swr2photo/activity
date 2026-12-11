@@ -43,6 +43,8 @@ export type CheckinResult = {
   message: string;
   person?: CheckinPerson;
   checkedInAt?: string | null;
+  /** บัตรพิเศษที่ผูกกับใบสมัคร: ใบสมัครที่ถูกเช็กอินไปพร้อมกัน (ไว้ซิงก์ชีต/กิจกรรม) */
+  linkedAppId?: number;
 };
 
 export type ParsedCode =
@@ -230,6 +232,12 @@ export async function scanCheckIn(
   }
 
   publishRealtime(RealtimeChannel.signupForm(person.formId));
+  // บัตรพิเศษที่ผูกกับใบสมัครนี้ (เช่น STAFF) ถือว่าเข้างานแล้วด้วย — ไม่มีตาราง = ยังไม่เคยใช้บัตรพิเศษ
+  await getSql()`
+    update event_special_cards set checked_in_at = now(), updated_at = now()
+    where app_id = ${person.appId} and checked_in_at is null and not revoked
+      and type_id in (select id from event_card_types where allow_checkin)
+  `.catch(() => undefined);
   audit('CHECKIN_SCAN', actor, {
     appId: person.appId,
     formId: person.formId,
@@ -270,17 +278,36 @@ async function scanSpecialCard(id: number, scope: CheckinScope, actor: Actor): P
   if (!sc.type.allowCheckin) {
     return { kind: 'special', message: `บัตร ${label} — ผ่านได้`, person, checkedInAt: sc.card.checkedInAt };
   }
-  if (sc.card.checkedInAt) {
-    return { kind: 'already', message: `บัตร ${sc.type.label} — เช็กอินไปแล้ว`, person, checkedInAt: sc.card.checkedInAt };
-  }
-  const [updated] = (await getSql()`
+  const sql = getSql();
+  const [updated] = (await sql`
     update event_special_cards set checked_in_at = now(), updated_at = now()
     where id = ${sc.card.id} and checked_in_at is null and not revoked
     returning checked_in_at
   `) as Array<{ checked_in_at: string }>;
-  if (!updated) return { kind: 'already', message: `บัตร ${sc.type.label} — เช็กอินไปแล้ว`, person, checkedInAt: sc.card.checkedInAt };
-  audit('CHECKIN_SCAN_SPECIAL', actor, { cardId: sc.card.id, eventKey: sc.eventKey, type: sc.type.label });
-  return { kind: 'ok', message: `เช็กอินสำเร็จ (บัตร ${sc.type.label})`, person, checkedInAt: iso(updated.checked_in_at) };
+  // คนเดียวกันมีบัตรผู้สมัครในงานนี้ด้วย → เช็กอินใบสมัครไปพร้อมกัน (สแกนบัตรใดก็ได้)
+  let linkedAppId: number | undefined;
+  if (sc.card.appId) {
+    const [app] = (await sql`
+      update signup_applications set checked_in_at = now()
+      where id = ${sc.card.appId} and checked_in_at is null and attending and status not in ('cancelled', 'rejected')
+      returning form_id
+    `) as Array<{ form_id: string }>;
+    if (app) {
+      linkedAppId = sc.card.appId;
+      publishRealtime(RealtimeChannel.signupForm(app.form_id));
+    }
+  }
+  if (!updated && !linkedAppId) {
+    return { kind: 'already', message: `บัตร ${sc.type.label} — เช็กอินไปแล้ว`, person, checkedInAt: sc.card.checkedInAt };
+  }
+  audit('CHECKIN_SCAN_SPECIAL', actor, { cardId: sc.card.id, eventKey: sc.eventKey, type: sc.type.label, linkedAppId: linkedAppId ?? null });
+  return {
+    kind: 'ok',
+    message: `เช็กอินสำเร็จ (บัตร ${sc.type.label})`,
+    person,
+    checkedInAt: updated ? iso(updated.checked_in_at) : sc.card.checkedInAt,
+    linkedAppId,
+  };
 }
 
 /** ยกเลิกการเช็กอิน (กรณีสแกนผิดคน) — appId ติดลบ = บัตรพิเศษ */

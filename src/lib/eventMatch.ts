@@ -14,7 +14,7 @@ import {
   type MatchStrategy,
 } from '@/lib/eventMatchCore';
 import { mapForm, type SignupForm } from '@/lib/signup';
-import { assignCsNumbers, extractPersonExtras, normalizePairKind, type PairKind } from '@/lib/signupBuddy';
+import { extractPersonExtras, mergeCsLocks, normalizePairKind, type PairKind } from '@/lib/signupBuddy';
 import { resolveUserPhotoMap } from '@/lib/userAvatarServer';
 
 const ACTIVE = `status not in ('cancelled', 'rejected') and attending`;
@@ -289,11 +289,89 @@ function cluesOf(seniorForm: SignupForm, answers: Record<string, any>, other: Re
  * ใช้ตรงกันทั้งบัตรน้อง มุมมองพี่ และหน้าแอดมิน → วันงานเรียกขึ้นเฉลยตามคิวได้
  */
 export async function getEventCsNumbers(eventKey: string): Promise<Map<number, number>> {
-  const rows = (await getSql()`
-    select j.id, j.student_id from event_matches m join signup_applications j on j.id = m.junior_app_id
-    where m.event_key = ${eventKey}
-  `) as Array<{ id: number | string; student_id: string | null }>;
-  return assignCsNumbers(rows.map((r) => ({ appId: Number(r.id), studentId: r.student_id ? String(r.student_id) : null })));
+  const [raw, locks] = await Promise.all([
+    getSql()`
+      select j.id, j.student_id from event_matches m join signup_applications j on j.id = m.junior_app_id
+      where m.event_key = ${eventKey}
+    `,
+    readCsLocks(eventKey),
+  ]);
+  const rows = raw as Array<{ id: number | string; student_id: string | null }>;
+  return mergeCsLocks(
+    rows.map((r) => ({ appId: Number(r.id), studentId: r.student_id ? String(r.student_id) : null })),
+    locks
+  );
+}
+
+/* ───────────── ล็อกเลข CS (เขียนลงป้ายชื่อแล้ว ไม่ให้เลขเลื่อน) ───────────── */
+
+/** เลขที่ล็อกไว้ — ยังไม่เคยล็อก (ไม่มีตาราง) = ว่าง */
+async function readCsLocks(eventKey: string): Promise<Map<number, number>> {
+  try {
+    const rows = (await getSql()`select junior_app_id, cs_no from event_cs_locks where event_key = ${eventKey}`) as Array<{
+      junior_app_id: number | string;
+      cs_no: number;
+    }>;
+    return new Map(rows.map((r) => [Number(r.junior_app_id), Number(r.cs_no)]));
+  } catch {
+    return new Map();
+  }
+}
+
+let csLockTable: Promise<void> | null = null;
+function ensureCsLockTable(): Promise<void> {
+  csLockTable ??= (async () => {
+    const sql = getSql();
+    const [chk] = (await sql`select exists(select 1 from information_schema.tables where table_name = 'event_cs_locks') as ok`) as Array<{ ok: boolean }>;
+    if (chk?.ok) return;
+    await sql`
+      create table if not exists event_cs_locks (
+        event_key     text not null,
+        junior_app_id bigint not null,
+        cs_no         integer not null,
+        locked_at     timestamptz not null default now(),
+        primary key (event_key, junior_app_id)
+      )
+    `;
+  })().catch((err) => {
+    csLockTable = null;
+    throw err;
+  });
+  return csLockTable;
+}
+
+export async function getCsLockStatus(eventKey: string): Promise<{ locked: number; lockedAt: string | null }> {
+  try {
+    const [r] = (await getSql()`
+      select count(*)::int as n, min(locked_at) as at from event_cs_locks where event_key = ${eventKey}
+    `) as Array<{ n: number; at: string | null }>;
+    return { locked: Number(r?.n) || 0, lockedAt: r?.at ? new Date(r.at).toISOString() : null };
+  } catch {
+    return { locked: 0, lockedAt: null };
+  }
+}
+
+/** ล็อกเลขปัจจุบันของน้องทุกคนที่จับคู่แล้ว (คนที่ล็อกไว้ก่อนคงเลขเดิม) */
+export async function lockCsNumbers(eventKey: string) {
+  await ensureCsLockTable();
+  const current = await getEventCsNumbers(eventKey);
+  if (!current.size) return getCsLockStatus(eventKey);
+  await getSql()`
+    insert into event_cs_locks (event_key, junior_app_id, cs_no)
+    select ${eventKey}, x.app_id, x.cs_no
+    from jsonb_to_recordset(${JSON.stringify([...current].map(([app_id, cs_no]) => ({ app_id, cs_no })))}::jsonb) as x(app_id bigint, cs_no int)
+    on conflict (event_key, junior_app_id) do nothing
+  `;
+  return getCsLockStatus(eventKey);
+}
+
+export async function unlockCsNumbers(eventKey: string) {
+  try {
+    await getSql()`delete from event_cs_locks where event_key = ${eventKey}`;
+  } catch {
+    /* ไม่เคยล็อก */
+  }
+  return getCsLockStatus(eventKey);
 }
 
 export async function getMyMatch(appId: number, role: string, eventKey: string | null) {

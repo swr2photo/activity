@@ -151,6 +151,8 @@ type Me = {
   clueStatus?: ClueWindowStatus;
   match: Match | null;
   card: { design: CardDesign; holder: CardHolder } | null;
+  /** บัตรพิเศษของคนนี้ในงานเดียวกัน (STAFF ฯลฯ) — สแกนบัตรใดก็ได้เข้างาน */
+  specialCards?: Array<{ label: string; title: string; design: CardDesign; holder: CardHolder; checkedInAt: string | null }>;
   cardPending: boolean;
   linkedActivity?: LinkedActivitySummary | null;
 };
@@ -226,6 +228,8 @@ export default function SignupClient({ slug }: { slug: string }) {
   const [attending, setAttending] = useState<boolean | null>(null);
   const [missing, setMissing] = useState<string[]>([]);
   const [editing, setEditing] = useState(false);
+  /** บัตรที่เลือกแสดงในแท็บบัตร: -1 = บัตรผู้เข้าร่วม, 0.. = บัตรพิเศษ */
+  const [cardPick, setCardPick] = useState(-1);
   const [submitting, setSubmitting] = useState(false);
   const [draftSavedAt, setDraftSavedAt] = useState<number | null>(null);
   const [draftRestoredAt, setDraftRestoredAt] = useState<number | null>(null);
@@ -986,8 +990,31 @@ export default function SignupClient({ slug }: { slug: string }) {
                   {me?.card ? (
                     <Panel>
                       <div className="grid items-start gap-6 md:grid-cols-[340px_minmax(0,1fr)]">
-                        <div className="mx-auto w-full max-w-[340px]">
-                          <EventCard design={me.card.design} holder={me.card.holder} />
+                        <div className="mx-auto w-full max-w-[340px] space-y-3">
+                          {(me.specialCards?.length ?? 0) > 0 && (
+                            <div role="radiogroup" aria-label="เลือกบัตรที่จะใช้" className="flex flex-wrap gap-1 rounded-xl bg-muted/60 p-1">
+                              {[{ key: -1, label: 'บัตรผู้เข้าร่วม' }, ...me.specialCards!.map((c, i) => ({ key: i, label: c.title && c.title !== c.label ? `${c.label} · ${c.title}` : c.label }))].map((o) => (
+                                <button
+                                  key={o.key}
+                                  type="button"
+                                  role="radio"
+                                  aria-checked={cardPick === o.key}
+                                  onClick={() => setCardPick(o.key)}
+                                  className={cn(
+                                    'flex-1 rounded-lg px-3 py-1.5 text-xs font-bold transition-colors',
+                                    cardPick === o.key ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'
+                                  )}
+                                >
+                                  {o.label}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                          {cardPick >= 0 && me.specialCards?.[cardPick] ? (
+                            <EventCard key={`special-${cardPick}`} design={me.specialCards[cardPick].design} holder={me.specialCards[cardPick].holder} />
+                          ) : (
+                            <EventCard design={me.card.design} holder={me.card.holder} />
+                          )}
                         </div>
                         <div className="min-w-0 space-y-4">
                           <div>
@@ -995,6 +1022,11 @@ export default function SignupClient({ slug }: { slug: string }) {
                               <IdCard className="signup-accent-text h-5 w-5" />
                               บัตรเข้างานของคุณ
                             </h2>
+                            {(me.specialCards?.length ?? 0) > 0 && (
+                              <p className="mt-1 text-sm font-semibold text-violet-700 dark:text-violet-300">
+                                คุณมีบัตร {me.specialCards!.map((c) => c.label).join(', ')} ด้วย — สแกนบัตรใดก็ได้เข้างาน ระบบเช็กอินให้ทั้งหมด
+                              </p>
+                            )}
                             <p className="mt-1 text-sm text-muted-foreground">
                               {app?.checkedInAt
                                 ? `เช็กอินเข้างานเรียบร้อยแล้วเมื่อ ${dts(app.checkedInAt)}`
