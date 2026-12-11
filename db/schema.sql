@@ -539,6 +539,14 @@ alter table event_special_cards add column if not exists app_id bigint;
 create index if not exists event_special_cards_event_idx on event_special_cards (event_key, type_id);
 create index if not exists event_special_cards_app_idx on event_special_cards (app_id) where app_id is not null;
 
+-- รูปโปรไฟล์ที่แอดมินอัปโหลดให้บัตรพิเศษแต่ละใบ (ใช้ก่อนรูปจากบัญชีผู้ใช้)
+create table if not exists event_special_card_photos (
+  card_id    bigint primary key references event_special_cards (id) on delete cascade,
+  mime       text not null,
+  data_b64   text not null,
+  updated_at timestamptz not null default now()
+);
+
 -- เลขคิว CS ที่ล็อกไว้ (เขียนลงป้ายชื่อน้องแล้ว ไม่ให้เลขเลื่อน) — src/lib/eventMatch.ts
 create table if not exists event_cs_locks (
   event_key     text not null,

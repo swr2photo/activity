@@ -6,12 +6,14 @@ import {
   addSpecialCards,
   deleteSpecialArt,
   deleteSpecialCard,
+  deleteSpecialCardPhoto,
   deleteSpecialType,
   getEventBaseDesign,
   listSpecialCards,
   listSpecialTypes,
   makeSpecialCardToken,
   saveSpecialArt,
+  saveSpecialCardPhoto,
   saveSpecialType,
   specialPhotoUrls,
   updateSpecialCard,
@@ -38,11 +40,16 @@ async function snapshot(key: string, origin: string) {
   return {
     types,
     baseDesign,
-    cards: cards.map((c: SpecialCard) => ({
-      ...c,
-      verifyUrl: `${origin}/card/${makeSpecialCardToken(c.id)}`,
-      photoUrl: photos.get(c.id) ?? null,
-    })),
+    cards: cards.map((c: SpecialCard) => {
+      const photoUrl = photos.get(c.id) ?? null;
+      return {
+        ...c,
+        verifyUrl: `${origin}/card/${makeSpecialCardToken(c.id)}`,
+        photoUrl,
+        /** รูปนี้แอดมินอัปโหลดเอง (ลบได้) — ไม่ใช่รูปจากบัญชีผู้ใช้ */
+        photoUploaded: Boolean(photoUrl && /[?&]v=u\d+/.test(photoUrl)),
+      };
+    }),
   };
 }
 
@@ -67,6 +74,8 @@ export async function GET(req: NextRequest, { params }: Ctx) {
  *  delete_card { id }
  *  save_art    { typeId, dataUrl }      อัปโหลดรูปลายกำหนดเองของประเภท (WebP/JPEG/PNG ย่อแล้ว)
  *  delete_art  { typeId }
+ *  save_photo  { id, dataUrl }          อัปโหลดรูปโปรไฟล์ให้บัตรใบนี้ (ใช้ก่อนรูปจากบัญชี)
+ *  delete_photo { id }
  */
 export async function POST(req: NextRequest, { params }: Ctx) {
   try {
@@ -125,6 +134,20 @@ export async function POST(req: NextRequest, { params }: Ctx) {
         if (!typeId || !(await deleteSpecialArt(key, typeId))) return NextResponse.json({ error: 'ไม่พบประเภทบัตร' }, { status: 404 });
         break;
       }
+      case 'save_photo': {
+        if (!Number.isSafeInteger(cardId) || cardId <= 0) return NextResponse.json({ error: 'ข้อมูลไม่ถูกต้อง' }, { status: 400 });
+        try {
+          if (!(await saveSpecialCardPhoto(key, cardId, String(b.dataUrl || '')))) return NextResponse.json({ error: 'ไม่พบบัตร' }, { status: 404 });
+        } catch (e) {
+          return NextResponse.json({ error: e instanceof Error ? e.message : 'อัปโหลดรูปไม่สำเร็จ' }, { status: 422 });
+        }
+        break;
+      }
+      case 'delete_photo':
+        if (!Number.isSafeInteger(cardId) || !(await deleteSpecialCardPhoto(key, cardId))) {
+          return NextResponse.json({ error: 'บัตรนี้ไม่มีรูปที่อัปโหลดไว้' }, { status: 404 });
+        }
+        break;
       case 'delete_card':
         if (!Number.isSafeInteger(cardId) || !(await deleteSpecialCard(key, cardId))) {
           return NextResponse.json({ error: 'ไม่พบบัตร' }, { status: 404 });

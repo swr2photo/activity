@@ -22,11 +22,11 @@ export function ensureSpecialCardTables(): Promise<void> {
     const sql = getSql();
     const [chk] = (await sql`
       select (select count(*) from information_schema.tables
-               where table_name in ('event_card_types', 'event_special_cards', 'event_card_type_art'))::int as n,
+               where table_name in ('event_card_types', 'event_special_cards', 'event_card_type_art', 'event_special_card_photos'))::int as n,
              exists(select 1 from information_schema.columns where table_name = 'event_special_cards' and column_name = 'app_id') as has_app,
              exists(select 1 from information_schema.columns where table_name = 'event_card_types' and column_name = 'style') as has_style
     `) as Array<{ n: number; has_app: boolean; has_style: boolean }>;
-    if (Number(chk?.n) === 3 && chk?.has_app && chk?.has_style) return;
+    if (Number(chk?.n) === 4 && chk?.has_app && chk?.has_style) return;
     await sql`
       create table if not exists event_card_types (
         id              uuid primary key default gen_random_uuid(),
@@ -68,6 +68,15 @@ export function ensureSpecialCardTables(): Promise<void> {
     if (!chk?.has_app) await sql`alter table event_special_cards add column if not exists app_id bigint`;
     if (!chk?.has_style) await sql`alter table event_card_types add column if not exists style jsonb not null default '{}'::jsonb`;
     // รูปลายกำหนดเองของประเภทบัตร (เก็บใน DB แบบเดียวกับรูปหัวฟอร์ม — เสิร์ฟจากโดเมนเดียวกัน วาดลง canvas ได้)
+    // รูปโปรไฟล์ที่แอดมินอัปโหลดให้บัตรพิเศษแต่ละใบ (ใช้ก่อนรูปจากบัญชีผู้ใช้)
+    await sql`
+      create table if not exists event_special_card_photos (
+        card_id    bigint primary key references event_special_cards (id) on delete cascade,
+        mime       text not null,
+        data_b64   text not null,
+        updated_at timestamptz not null default now()
+      )
+    `;
     await sql`
       create table if not exists event_card_type_art (
         type_id    uuid primary key references event_card_types (id) on delete cascade,
@@ -444,17 +453,76 @@ export async function getEventBaseDesign(eventKey: string): Promise<CardDesign> 
 }
 
 /** รูปโปรไฟล์จากรหัสนักศึกษา/อีเมล (ทีละหลายใบ) → URL ผ่าน /api/card-photo/<token> */
+/**
+ * URL รูปบนบัตรพิเศษ (ผ่าน /api/card-photo/<token>):
+ * รูปที่แอดมินอัปโหลดให้ใช้ก่อน ไม่มี → รูปจากบัญชีผู้ใช้ (รหัสนักศึกษา/อีเมล)
+ */
 export async function specialPhotoUrls(cards: SpecialCard[], types: Map<string, SpecialCardType>) {
-  const targets = cards
-    .filter((c) => types.get(c.typeId)?.showPhoto && (c.studentId || c.email))
+  const withPhoto = cards.filter((c) => types.get(c.typeId)?.showPhoto);
+  const uploaded = await uploadedPhotoVersions(withPhoto.map((c) => c.id));
+  const targets = withPhoto
+    .filter((c) => !uploaded.has(c.id) && (c.studentId || c.email))
     .map((c) => ({ key: String(c.id), studentId: c.studentId || null, email: c.email || null, firebaseUid: null }));
   const map = targets.length ? await resolveUserPhotoMap(targets).catch(() => new Map<string, string | null>()) : new Map<string, string | null>();
   const out = new Map<number, string | null>();
   for (const c of cards) {
+    const up = uploaded.get(c.id);
     const src = map.get(String(c.id));
-    out.set(c.id, src ? `/api/card-photo/${makeSpecialCardToken(c.id)}?v=${createHmac('sha256', 'card-photo').update(src).digest('base64url').slice(0, 10)}` : null);
+    const v = up ? `u${up}` : src ? createHmac('sha256', 'card-photo').update(src).digest('base64url').slice(0, 10) : null;
+    out.set(c.id, v && types.get(c.typeId)?.showPhoto ? `/api/card-photo/${makeSpecialCardToken(c.id)}?v=${v}` : null);
   }
   return out;
+}
+
+/** รูปที่อัปโหลดไว้ (card id → เวลาแก้ล่าสุด) — ยังไม่มีตาราง = ยังไม่เคยอัปโหลด */
+async function uploadedPhotoVersions(ids: number[]): Promise<Map<number, number>> {
+  if (!ids.length) return new Map();
+  try {
+    const rows = (await getSql()`
+      select card_id, (extract(epoch from updated_at) * 1000)::bigint as v from event_special_card_photos where card_id = any(${ids}::bigint[])
+    `) as Array<{ card_id: number | string; v: number | string }>;
+    return new Map(rows.map((r) => [Number(r.card_id), Number(r.v)]));
+  } catch {
+    return new Map();
+  }
+}
+
+const PHOTO_MAX_BYTES = 600 * 1024;
+
+/** อัปโหลด/เปลี่ยนรูปโปรไฟล์ของบัตรพิเศษ (data:image/webp|jpeg|png;base64) */
+export async function saveSpecialCardPhoto(eventKey: string, cardId: number, dataUrl: string) {
+  await ensureSpecialCardTables();
+  const m = /^data:(image\/(?:webp|jpeg|png));base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl || '');
+  if (!m) throw new Error('รองรับเฉพาะรูป WebP / JPEG / PNG');
+  if (Buffer.from(m[2], 'base64').length > PHOTO_MAX_BYTES) throw new Error('รูปใหญ่เกินไป (สูงสุด ~600KB หลังย่อ)');
+  const sql = getSql();
+  const [c] = await sql`select id from event_special_cards where id = ${cardId} and event_key = ${eventKey}`;
+  if (!c) return false;
+  await sql`
+    insert into event_special_card_photos (card_id, mime, data_b64, updated_at) values (${cardId}, ${m[1]}, ${m[2]}, now())
+    on conflict (card_id) do update set mime = excluded.mime, data_b64 = excluded.data_b64, updated_at = now()
+  `;
+  return true;
+}
+
+export async function deleteSpecialCardPhoto(eventKey: string, cardId: number) {
+  await ensureSpecialCardTables();
+  const rows = await getSql()`
+    delete from event_special_card_photos p using event_special_cards c
+    where p.card_id = c.id and c.id = ${cardId} and c.event_key = ${eventKey}
+    returning p.card_id
+  `;
+  return rows.length > 0;
+}
+
+/** รูปที่อัปโหลดให้บัตรใบนี้ (null = ไม่มี) */
+export async function getSpecialCardPhoto(cardId: number): Promise<{ bytes: Uint8Array; type: string } | null> {
+  try {
+    const [r] = (await getSql()`select mime, data_b64 from event_special_card_photos where card_id = ${cardId}`) as Array<{ mime: string; data_b64: string }>;
+    return r ? { bytes: new Uint8Array(Buffer.from(r.data_b64, 'base64')), type: r.mime } : null;
+  } catch {
+    return null;
+  }
 }
 
 export function buildSpecialHolder(card: SpecialCard, type: SpecialCardType, origin: string, photoUrl: string | null): CardHolder {

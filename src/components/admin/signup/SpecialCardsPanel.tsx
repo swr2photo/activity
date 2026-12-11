@@ -6,7 +6,7 @@
  * - QR บนบัตรลงลายเซ็น — สแกนที่เครื่องสแกน/ตู้เช็กอินได้ และเปิดดู/ดาวน์โหลดบัตรจากลิงก์ได้
  */
 import React, { useEffect, useMemo, useState } from 'react';
-import { BadgeCheck, Ban, Copy, Eye, IdCard, ImageUp, Link2, Pencil, Plus, RotateCcw, Save, Search, Trash2, UserPlus, X } from 'lucide-react';
+import { BadgeCheck, Ban, Camera, Copy, Eye, IdCard, ImageUp, Link2, Pencil, Plus, RotateCcw, Save, Search, Trash2, UserPlus, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { enqueueSnackbar } from '@/lib/toast';
 import { formatThai } from '@/lib/datetime';
@@ -36,7 +36,7 @@ import {
 } from '@/lib/specialCardDesign';
 import { api, Field, Group, ToggleRow, selectCls } from './shared';
 
-type CardRow = SpecialCard & { verifyUrl: string; photoUrl: string | null };
+type CardRow = SpecialCard & { verifyUrl: string; photoUrl: string | null; photoUploaded?: boolean };
 type Candidate = { source: 'applicant' | 'roster'; appId: number | null; name: string; nickname: string; studentId: string; email: string; detail: string };
 type Picked = Candidate & { key: string; position: string };
 const candKey = (c: Pick<Candidate, 'appId' | 'studentId' | 'name'>) => (c.appId ? `a${c.appId}` : c.studentId ? `s${c.studentId}` : `n${c.name}`);
@@ -145,6 +145,18 @@ export default function SpecialCardsPanel({ eventKey }: { eventKey: string }) {
       setBusy(false);
     }
   };
+
+  // รูปโปรไฟล์บนบัตร: ย่อในเบราว์เซอร์แล้วอัปโหลด (ใช้ก่อนรูปจากบัญชีผู้ใช้)
+  const uploadPhoto = async (cardId: number, file: File | undefined) => {
+    if (!file) return;
+    try {
+      const dataUrl = await compressImageToDataUrl(file, { maxWidth: 800, targetBytes: 300 * 1024 });
+      await act({ action: 'save_photo', id: cardId, dataUrl }, 'บันทึกรูปโปรไฟล์แล้ว');
+    } catch {
+      enqueueSnackbar('อ่านรูปไม่สำเร็จ ลองรูปอื่น', { variant: 'error' });
+    }
+  };
+  const removePhoto = (cardId: number) => act({ action: 'delete_photo', id: cardId }, 'ลบรูปที่อัปโหลดแล้ว');
 
   const types = useMemo(() => data?.types ?? [], [data]);
   const typeMap = useMemo(() => new Map(types.map((t) => [t.id, t])), [types]);
@@ -368,6 +380,30 @@ export default function SpecialCardsPanel({ eventKey }: { eventKey: string }) {
               return (
                 <li key={c.id} className={cn('flex flex-wrap items-center gap-3 px-3 py-2.5', c.revoked && 'opacity-60')}>
                   <span className="h-8 w-1.5 shrink-0 rounded-full" style={{ background: t?.bandColor ?? '#94a3b8' }} />
+                  <label
+                    className="group relative h-10 w-10 shrink-0 cursor-pointer overflow-hidden rounded-full bg-muted ring-1 ring-border"
+                    title={c.photoUrl ? 'เปลี่ยนรูปโปรไฟล์บนบัตร' : 'เพิ่มรูปโปรไฟล์บนบัตร'}
+                  >
+                    {c.photoUrl ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={c.photoUrl} alt="" className="h-full w-full object-cover" />
+                    ) : (
+                      <span className="flex h-full w-full items-center justify-center text-sm font-bold text-muted-foreground">{Array.from(c.nickname || c.name)[0]}</span>
+                    )}
+                    <span className="absolute inset-0 flex items-center justify-center bg-black/45 text-white opacity-0 transition-opacity group-hover:opacity-100">
+                      <Camera className="h-4 w-4" />
+                    </span>
+                    <input
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp"
+                      className="sr-only"
+                      disabled={busy}
+                      onChange={(e) => {
+                        void uploadPhoto(c.id, e.target.files?.[0]);
+                        e.target.value = '';
+                      }}
+                    />
+                  </label>
                   <div className="min-w-0 flex-1">
                     <p className="flex items-center gap-1 truncate text-sm font-bold">
                       {c.appId && (
@@ -479,14 +515,21 @@ export default function SpecialCardsPanel({ eventKey }: { eventKey: string }) {
       )}
 
       {viewing && typeMap.get(viewing.typeId) && (
-        <ViewCardDialog card={viewing} type={typeMap.get(viewing.typeId)!} baseDesign={data.baseDesign} onClose={() => setViewing(null)} />
+        <ViewCardDialog
+          card={data.cards.find((c) => c.id === viewing.id) ?? viewing}
+          type={typeMap.get(viewing.typeId)!}
+          baseDesign={data.baseDesign}
+          onClose={() => setViewing(null)}
+        />
       )}
 
       {editing && (
         <EditCardDialog
-          card={editing}
+          card={data.cards.find((c) => c.id === editing.id) ?? editing}
           types={types}
           busy={busy}
+          onPhoto={(file) => void uploadPhoto(editing.id, file)}
+          onRemovePhoto={() => void removePhoto(editing.id)}
           onClose={() => setEditing(null)}
           onSave={async (card) => {
             if (await act({ action: 'update_card', id: editing.id, card }, 'บันทึกบัตรแล้ว')) setEditing(null);
@@ -816,15 +859,20 @@ function EditCardDialog({
   card,
   types,
   busy,
+  onPhoto,
+  onRemovePhoto,
   onClose,
   onSave,
 }: {
   card: CardRow;
   types: SpecialCardType[];
   busy: boolean;
+  onPhoto: (file: File | undefined) => void;
+  onRemovePhoto: () => void;
   onClose: () => void;
   onSave: (card: Record<string, unknown>) => void;
 }) {
+  const photoOff = types.find((t) => t.id === card.typeId)?.showPhoto === false;
   const [f, setF] = useState({
     name: card.name,
     nickname: card.nickname,
@@ -842,6 +890,48 @@ function EditCardDialog({
           <DialogTitle>แก้ไขบัตรของ {card.name}</DialogTitle>
           <DialogDescription>QR บนบัตรยังเป็นอันเดิม ไม่ต้องพิมพ์ใหม่ถ้าแก้แค่ข้อมูล</DialogDescription>
         </DialogHeader>
+        <div className="flex items-center gap-4 rounded-xl border border-border p-3">
+          <span className="h-20 w-20 shrink-0 overflow-hidden rounded-full bg-muted ring-2 ring-border">
+            {card.photoUrl ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={card.photoUrl} alt="รูปโปรไฟล์บนบัตร" className="h-full w-full object-cover" />
+            ) : (
+              <span className="flex h-full w-full items-center justify-center text-2xl font-bold text-muted-foreground">{Array.from(card.nickname || card.name)[0]}</span>
+            )}
+          </span>
+          <div className="min-w-0 flex-1 space-y-2">
+            <p className="text-sm font-bold">รูปโปรไฟล์บนบัตร</p>
+            <p className="text-[11px] text-muted-foreground">
+              {photoOff
+                ? 'ประเภทบัตรนี้ปิดการแสดงรูปอยู่ — เปิด “รูปโปรไฟล์” ในการตั้งค่าประเภทก่อน'
+                : card.photoUploaded
+                  ? 'ใช้รูปที่อัปโหลดไว้'
+                  : card.photoUrl
+                    ? 'ใช้รูปจากบัญชีผู้ใช้ (รหัสนักศึกษา/อีเมล) — อัปโหลดรูปใหม่เพื่อใช้แทนได้'
+                    : 'ยังไม่มีรูป — อัปโหลดหรือถ่ายรูปได้เลย'}
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <label className={cn('inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-xs font-semibold hover:bg-muted/60', busy && 'pointer-events-none opacity-60')}>
+                <Camera className="h-3.5 w-3.5" />
+                {card.photoUploaded ? 'เปลี่ยนรูป' : 'อัปโหลด / ถ่ายรูป'}
+                <input
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  className="sr-only"
+                  onChange={(e) => {
+                    onPhoto(e.target.files?.[0]);
+                    e.target.value = '';
+                  }}
+                />
+              </label>
+              {card.photoUploaded && (
+                <Button size="sm" variant="ghost" className="h-8 text-rose-600 hover:bg-rose-500/10 hover:text-rose-600" disabled={busy} onClick={onRemovePhoto}>
+                  <Trash2 className="h-3.5 w-3.5" /> ลบรูปที่อัปโหลด
+                </Button>
+              )}
+            </div>
+          </div>
+        </div>
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="ชื่อ-นามสกุล" className="sm:col-span-2">
             <Input value={f.name} maxLength={80} onChange={(e) => set('name', e.target.value)} />

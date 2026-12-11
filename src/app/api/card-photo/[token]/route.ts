@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSql, isDbConfigured } from '@/lib/db';
 import { fetchCardPhotoBytes, getCardDesign, resolveCardPhotoSource, verifyCardToken } from '@/lib/eventCard';
-import { loadSpecialCard, verifySpecialCardToken } from '@/lib/specialCards';
+import { getSpecialCardPhoto, loadSpecialCard, verifySpecialCardToken } from '@/lib/specialCards';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -24,9 +24,13 @@ export async function GET(_req: NextRequest, { params }: Ctx) {
     const specialId = verifySpecialCardToken(token);
     if (specialId) {
       const sc = await loadSpecialCard(specialId);
-      if (!sc || sc.card.revoked || !sc.type.showPhoto || !(sc.card.studentId || sc.card.email)) return notFound();
-      const src = await resolveCardPhotoSource({ studentId: sc.card.studentId || null, email: sc.card.email || null });
-      const img = src ? await fetchCardPhotoBytes(src) : null;
+      if (!sc || sc.card.revoked || !sc.type.showPhoto) return notFound();
+      // รูปที่แอดมินอัปโหลดให้ใช้ก่อน ไม่มี → รูปจากบัญชีผู้ใช้
+      const uploaded = await getSpecialCardPhoto(sc.card.id);
+      const src = uploaded || !(sc.card.studentId || sc.card.email)
+        ? null
+        : await resolveCardPhotoSource({ studentId: sc.card.studentId || null, email: sc.card.email || null });
+      const img = uploaded ?? (src ? await fetchCardPhotoBytes(src) : null);
       if (!img) return notFound();
       return new NextResponse(img.bytes as BodyInit, {
         headers: { 'Content-Type': img.type, 'Cache-Control': 'private, max-age=86400', 'X-Content-Type-Options': 'nosniff' },
