@@ -32,6 +32,26 @@ export function buddyRoleLabel(role: 'participant' | 'junior' | 'senior', pairKi
 }
 
 /** ช่วงเวลากรอกคำใบ้ของพี่ฉลาก/พี่รหัส (ตั้งแยกจากเวลารับสมัครได้ + จำกัดชั้นปีที่กรอกคำใบ้ได้) */
+/**
+ * เลขคิวเฉลยของน้อง (ทั้งงาน) เช่น CS01, CS02 … — วันงานเรียกน้องขึ้นเฉลยตามคิวนี้
+ * เรียงตามรหัสนักศึกษาของน้องทุกคนที่จับคู่แล้วในงาน (ดู getEventCsNumbers ฝั่งเซิร์ฟเวอร์)
+ */
+export function formatCsNo(n: number | null | undefined): string | null {
+  if (n == null || !Number.isFinite(n) || n < 1) return null;
+  return `CS${String(Math.floor(n)).padStart(2, '0')}`;
+}
+
+/** จัดลำดับคิว: เรียงตามรหัสนักศึกษา (ไม่มีรหัสไว้ท้าย) แล้วตามเลขใบสมัคร → Map<appId, เลขคิว> */
+export function assignCsNumbers(juniors: Array<{ appId: number; studentId: string | null }>): Map<number, number> {
+  const sorted = [...juniors].sort((a, b) => {
+    const sa = a.studentId ?? '';
+    const sb = b.studentId ?? '';
+    if (!sa !== !sb) return sa ? -1 : 1;
+    return sa.localeCompare(sb) || a.appId - b.appId;
+  });
+  return new Map(sorted.map((j, i) => [j.appId, i + 1]));
+}
+
 export type ClueWindow = {
   /** true = แยกช่วงเวลากรอกคำใบ้ออกจากการลงทะเบียน (กรอกได้แม้ฟอร์มรับสมัครปิดไปแล้ว) */
   separate: boolean;

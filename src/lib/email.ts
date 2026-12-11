@@ -87,6 +87,9 @@ function getJwtClient() {
   return jwtClient;
 }
 
+/** รูปแนบในเนื้อหา (อ้างใน HTML ด้วย src="cid:<cid>") — Gmail ไม่แสดงรูปแบบ data: จึงต้องแนบแบบนี้ */
+export type InlineImage = { cid: string; filename: string; contentType: string; content: Buffer };
+
 export type SendMailInput = {
   to: string;
   subject: string;
@@ -95,9 +98,13 @@ export type SendMailInput = {
   cc?: string;
   bcc?: string;
   replyTo?: string;
+  inlineImages?: InlineImage[];
 };
 
-export async function sendMail({ to, subject, html, text, cc, bcc, replyTo }: SendMailInput) {
+/** ตัดบรรทัด base64 ทุก 76 ตัวตามมาตรฐาน MIME */
+const wrap76 = (b64: string) => b64.replace(/.{1,76}/g, '$&\r\n').trimEnd();
+
+export async function sendMail({ to, subject, html, text, cc, bcc, replyTo, inlineImages }: SendMailInput) {
   const senderIssue = getWorkspaceSenderIssue();
   if (senderIssue) throw new Error(senderIssue);
   const auth = getJwtClient();
@@ -117,8 +124,8 @@ export async function sendMail({ to, subject, html, text, cc, bcc, replyTo }: Se
 
   const gmail = google.gmail({ version: 'v1', auth });
 
-  // สร้าง MIME (simple HTML; ถ้าต้อง multipart/alternative ก็ประกอบเพิ่มได้)
-  const lines: string[] = [
+  // สร้าง MIME: HTML ล้วน หรือ multipart/related เมื่อมีรูปแนบในเนื้อหา (เช่น QR บนบัตรเข้างาน)
+  const headers: string[] = [
     `From: "${MAIL_FROM_NAME.replace(/"/g, '\\"')}" <${MAIL_FROM_ADDRESS}>`,
     `To: ${to}`,
     ...(cc ? [`Cc: ${cc}`] : []),
@@ -126,10 +133,34 @@ export async function sendMail({ to, subject, html, text, cc, bcc, replyTo }: Se
     ...(replyTo ? [`Reply-To: ${replyTo}`] : []),
     `Subject: ${encodeSubjectRFC2047(subject)}`,
     'MIME-Version: 1.0',
-    'Content-Type: text/html; charset="UTF-8"',
-    '',
-    html,
   ];
+  const images = (inlineImages ?? []).filter((i) => /^[A-Za-z0-9._-]{1,64}$/.test(i.cid));
+  let lines: string[];
+  if (!images.length) {
+    lines = [...headers, 'Content-Type: text/html; charset="UTF-8"', '', html];
+  } else {
+    const boundary = `rel_${Date.now().toString(36)}_${Math.random().toString(36).slice(2)}`;
+    lines = [
+      ...headers,
+      `Content-Type: multipart/related; boundary="${boundary}"`,
+      '',
+      `--${boundary}`,
+      'Content-Type: text/html; charset="UTF-8"',
+      'Content-Transfer-Encoding: base64',
+      '',
+      wrap76(Buffer.from(html, 'utf8').toString('base64')),
+      ...images.flatMap((img) => [
+        `--${boundary}`,
+        `Content-Type: ${img.contentType}; name="${img.filename.replace(/"/g, '')}"`,
+        'Content-Transfer-Encoding: base64',
+        `Content-ID: <${img.cid}>`,
+        `Content-Disposition: inline; filename="${img.filename.replace(/"/g, '')}"`,
+        '',
+        wrap76(img.content.toString('base64')),
+      ]),
+      `--${boundary}--`,
+    ];
+  }
 
   // base64url ตามข้อกำหนดของ Gmail API
   const raw = Buffer.from(lines.join('\r\n'), 'utf8')

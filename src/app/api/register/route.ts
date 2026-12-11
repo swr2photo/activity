@@ -4,6 +4,7 @@ import { revalidateTag } from 'next/cache';
 import { getSql, isDbConfigured } from '@/lib/db';
 import { verifyUserToken } from '@/lib/apiAuth';
 import { syncActivityRegistrationToSignups } from '@/lib/eventActivityLink';
+import { notifyActivityRegistered } from '@/lib/userNotify';
 import { checkActivityEligibilityForUser } from '@/lib/activityAccessServer';
 import {
   getDynamicQrSecret,
@@ -367,6 +368,25 @@ export async function POST(req: NextRequest) {
     const expectedUserCode = String(act.user_code || '').trim();
     const locLat = geoAssessment?.fused?.lat ?? (loc && Number.isFinite(loc.latitude) ? loc.latitude : 0);
     const locLng = geoAssessment?.fused?.lng ?? (loc && Number.isFinite(loc.longitude) ? loc.longitude : 0);
+    // แจ้งเตือนบนเว็บ + อีเมล "ลงทะเบียนแล้ว" พร้อมเวลาเปิดแบบประเมิน (ทำหลังตอบกลับ)
+    const notifyRegistered = () =>
+      after(() =>
+        notifyActivityRegistered({
+          uid: authUser.uid,
+          email: userEmail,
+          name: `${nameTitle}${firstName} ${lastName}`.trim() || null,
+          act: {
+            activity_code: activityCode,
+            activity_name: String(act.activity_name || activityCode),
+            end_date_time: act.end_date_time,
+            sessions: act.sessions,
+            survey_config: act.survey_config,
+          },
+          sessionId: sessionId ?? null,
+          sessionName: sessionName ?? null,
+          origin: req.nextUrl.origin,
+        }).catch((e) => console.warn('[api/register] notify failed', e instanceof Error ? e.message : e))
+      );
     const persistRisk = () =>
       after(() =>
         saveCheckinRisk(recordId, { deviceId, fingerprint: deviceFp, risk: checkinRisk }).catch((err) =>
@@ -430,6 +450,7 @@ export async function POST(req: NextRequest) {
 
       revalidateTag('activities', 'max');
       persistRisk();
+      notifyRegistered();
       after(() =>
         syncActivityRegistrationToSignups(activityCode, {
           uid: authUser.uid,
@@ -479,6 +500,7 @@ export async function POST(req: NextRequest) {
       `;
 
       persistRisk();
+      notifyRegistered();
       after(() =>
         syncActivityRegistrationToSignups(activityCode, {
           uid: authUser.uid,

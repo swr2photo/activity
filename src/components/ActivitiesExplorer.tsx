@@ -14,7 +14,8 @@ import AuroraBackground from "@/components/graphics/AuroraBackground";
 import ScienceOrbit from "@/components/graphics/ScienceOrbit";
 import EmptyIllustration from "@/components/graphics/EmptyIllustration";
 import SccMascot from "@/components/graphics/SccMascot";
-import { subscribeActivityChanges, type LiveStatus } from "@/lib/liveActivities";
+import { pokeActivityChanges, subscribeActivityChanges, type LiveStatus } from "@/lib/liveActivities";
+import { useRealtimeSignal } from "@/lib/useRealtimeSignal";
 import { resolveHeroCover, type ResolvedHeroCover } from "@/lib/heroCover";
 import {
   RefreshCw,
@@ -284,6 +285,9 @@ const HomePage: React.FC<ActivitiesExplorerProps> = ({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // แอดมินสร้าง/แก้/ปิดกิจกรรม → สัญญาณเรียลไทม์ → ดึงการเปลี่ยนแปลงทันที (สำรองด้วย delta poll ทุก 25 วินาที)
+  useRealtimeSignal(["activities"], () => pokeActivityChanges(), { fallbackMs: 0, offlinePollMs: 0 });
 
   // ตรงเวลา: สถานะ (กำลังจะเปิด → เปิดรับ → สิ้นสุด) คำนวณจากเวลาปัจจุบัน
   // ตั้งเวลาให้คำนวณใหม่พอดีตอนกิจกรรมถัดไปเริ่ม/จบ ไม่ต้องรอข้อมูลใหม่หรือรีเฟรชหน้า

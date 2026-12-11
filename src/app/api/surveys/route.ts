@@ -3,7 +3,9 @@ import { randomUUID } from 'node:crypto';
 import { ApiAuthError, verifyUserToken } from '@/lib/apiAuth';
 import { getSql, isDbConfigured } from '@/lib/db';
 import { getSurveyWindowStatus } from '@/lib/surveyWindow';
-import { notifyLinkedSignupsOnSurveySubmit } from '@/lib/eventActivityLink';
+import { findCheckedInLinkedSignupForActivity, notifyLinkedSignupsOnSurveySubmit } from '@/lib/eventActivityLink';
+import { missingSessions, missingSessionsMessage, requiredSurveySessions } from '@/lib/surveyAccess';
+import { notifySurveyDone } from '@/lib/userNotify';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -77,6 +79,33 @@ export async function POST(req: NextRequest) {
     const studentId = psuId || String(body.studentId || '').trim();
     const id = randomUUID();
 
+    // ต้องเข้าร่วมกิจกรรมก่อน — กิจกรรมหลายรอบต้องเช็กอินรอบที่แอดมินกำหนด (surveyConfig.sessionEligibility)
+    const sessions = Array.isArray(act.sessions) ? (act.sessions as Array<{ id?: unknown; name?: unknown }>) : [];
+    const [rec] = (await sql`
+      select checked_in_sessions from activity_records
+      where upper(activity_code) = ${activityCode}
+        and (user_id = ${authUser.uid} or (${psuId} <> '' and student_id = ${psuId}))
+      order by registered_at desc
+      limit 1
+    `) as Array<{ checked_in_sessions: unknown }>;
+    if (!rec) {
+      // เช็กอินผ่านบัตรเข้างานของงานที่เชื่อมไว้ นับเป็นการเข้าร่วม (เฉพาะกิจกรรมที่ไม่มีหลายรอบ)
+      const linked = sessions.length
+        ? null
+        : await findCheckedInLinkedSignupForActivity(activityCode, { uid: authUser.uid, email, studentId: psuId });
+      if (!linked) {
+        return NextResponse.json({ error: 'ต้องลงทะเบียนเข้าร่วมกิจกรรมนี้ก่อนจึงจะทำแบบประเมินได้' }, { status: 403 });
+      }
+    } else if (sessions.length) {
+      const missing = missingSessions(
+        requiredSurveySessions(sessions, act.survey_config),
+        Array.isArray(rec.checked_in_sessions) ? rec.checked_in_sessions : []
+      );
+      if (missing.length) {
+        return NextResponse.json({ error: missingSessionsMessage(missing), code: 'SESSIONS_INCOMPLETE' }, { status: 403 });
+      }
+    }
+
     try {
       await sql`
         insert into survey_responses (
@@ -100,6 +129,16 @@ export async function POST(req: NextRequest) {
     }
 
     after(() => notifyLinkedSignupsOnSurveySubmit(activityCode));
+    after(() =>
+      notifySurveyDone({
+        uid: authUser.uid,
+        email,
+        name: String(body.userName || '').trim() || null,
+        code: activityCode,
+        activityName: String(act.activity_name || activityCode),
+        origin: req.nextUrl.origin,
+      }).catch((e) => console.warn('[api/surveys] notify failed', e instanceof Error ? e.message : e))
+    );
     return NextResponse.json({ ok: true, id });
   } catch (err) {
     if (err instanceof ApiAuthError) {

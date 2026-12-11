@@ -2,7 +2,8 @@ import { after, NextRequest, NextResponse } from 'next/server';
 import crypto from 'node:crypto';
 import { ApiAuthError, verifyAdminToken } from '@/lib/apiAuth';
 import { DbNotConfiguredError, getSql } from '@/lib/db';
-import { mapApplication } from '@/lib/signup';
+import { mapApplication, mapForm } from '@/lib/signup';
+import { notifySignupSubmitted } from '@/lib/userNotify';
 import { getEffectiveRosterCohorts, matchesFacultyCode, normalizeEligibilityRules } from '@/lib/signupEligibility';
 import { publishRealtime, RealtimeChannel } from '@/lib/realtime';
 import { triggerEventSheetAutoSyncByFormId } from '@/lib/googleSheetsSync';
@@ -96,6 +97,24 @@ export async function PATCH(req: NextRequest, { params }: Ctx) {
     if (rows.length) {
       publishRealtime(RealtimeChannel.signupForm(id), RealtimeChannel.signupForms);
       after(() => triggerEventSheetAutoSyncByFormId(id));
+      if (status === 'approved') {
+        // แจ้งผู้ที่ได้รับอนุมัติ (บนเว็บ + อีเมลพร้อมบัตรเข้างาน) — ทีละคน กันซ้ำด้วย dedupe
+        const origin = req.nextUrl.origin;
+        after(async () => {
+          const [formRow] = await getSql()`select * from signup_forms where id = ${id}`;
+          if (!formRow) return;
+          const form = mapForm(formRow);
+          // ฟอร์มอนุมัติอัตโนมัติ: ส่งบัตรไปแล้วตอนสมัคร ไม่ต้องส่งซ้ำ
+          if (form.autoApprove) return;
+          for (const r of rows.slice(0, 300)) {
+            const uid = String(r.firebase_uid || '');
+            if (!uid || uid.startsWith('manual:')) continue;
+            await notifySignupSubmitted({ uid, email: r.email ?? null, form, app: mapApplication(r), origin, variant: 'approved' }).catch(
+              (e) => console.warn('[admin/applications] notify failed', e instanceof Error ? e.message : e)
+            );
+          }
+        });
+      }
     }
     return NextResponse.json({ ok: true, applications: rows.map(mapApplication) });
   } catch (err) {

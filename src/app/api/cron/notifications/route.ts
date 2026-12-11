@@ -1,0 +1,27 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { isDbConfigured } from '@/lib/db';
+import { dispatchSurveyReminders } from '@/lib/userNotify';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
+
+/**
+ * GET /api/cron/notifications — Vercel Cron (วันละครั้ง ดู vercel.json) ส่งแจ้งเตือนแบบประเมินที่ถึงเวลา
+ * ตั้ง CRON_SECRET ใน Vercel แล้ว Vercel จะส่ง Authorization: Bearer <CRON_SECRET> มาเอง
+ * (ระหว่างวันยังมีการส่งตามจังหวะการใช้งานเว็บผ่าน /api/me/notifications ด้วย)
+ */
+export async function GET(req: NextRequest) {
+  const secret = process.env.CRON_SECRET;
+  if (secret && req.headers.get('authorization') !== `Bearer ${secret}`) {
+    return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
+  }
+  if (!isDbConfigured() || process.env.VERCEL_ENV !== 'production') return NextResponse.json({ sent: 0, skipped: true });
+  try {
+    const r = await dispatchSurveyReminders({ limit: 300 });
+    return NextResponse.json(r, { headers: { 'Cache-Control': 'no-store' } });
+  } catch (err) {
+    console.error('[api/cron/notifications]', err);
+    return NextResponse.json({ error: 'failed' }, { status: 500 });
+  }
+}

@@ -22,6 +22,7 @@ import { buildCardHolder, getCardDesign, resolveCardPhotoUrl } from '@/lib/event
 import { getLinkedActivitySummaryForUser } from '@/lib/eventActivityLink';
 import { publishEventForms, publishRealtime, RealtimeChannel } from '@/lib/realtime';
 import { triggerEventSheetAutoSync } from '@/lib/googleSheetsSync';
+import { notifySignupSubmitted } from '@/lib/userNotify';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -299,8 +300,17 @@ export async function POST(req: NextRequest, { params }: Ctx) {
     `;
     if (!rows[0]) return NextResponse.json({ error: 'ขออภัย จำนวนผู้สมัครเต็มแล้ว', status: 'full' }, { status: 409 });
     publishRealtime(RealtimeChannel.signupForm(form.id), RealtimeChannel.signupForms);
-    after(() => triggerEventSheetAutoSync(form.eventKey));
-    return NextResponse.json({ ok: true, created: true, application: mapApplication(rows[0]) });
+    const createdApp = mapApplication(rows[0]);
+    after(async () => {
+      await Promise.all([
+        triggerEventSheetAutoSync(form.eventKey),
+        // แจ้งเตือนบนเว็บ + อีเมล (พร้อมบัตรเข้างาน/QR ถ้าเปิดไว้) — ส่งครั้งเดียวต่อใบสมัคร
+        notifySignupSubmitted({ uid, email: email ?? null, form, app: createdApp, origin: req.nextUrl.origin }).catch((e) =>
+          console.warn('[api/signup] notify failed', e instanceof Error ? e.message : e)
+        ),
+      ]);
+    });
+    return NextResponse.json({ ok: true, created: true, application: createdApp });
   } catch (err) {
     return fail(err);
   }

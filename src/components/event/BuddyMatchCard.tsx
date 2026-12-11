@@ -1,10 +1,10 @@
 'use client';
 
 import React, { useState } from 'react';
-import { CheckCircle2, Clock3, HeartHandshake, Info, Lightbulb, Lock, ScanLine, Search, Sparkles } from 'lucide-react';
+import { CheckCircle2, Clock3, HeartHandshake, Info, Lightbulb, ListOrdered, Lock, ScanLine, Search, Sparkles } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { formatThai } from '@/lib/datetime';
-import { pairLabels, type PairKind } from '@/lib/signupBuddy';
+import { formatCsNo, pairLabels, type PairKind } from '@/lib/signupBuddy';
 import type { CardContact } from '@/lib/eventCardDesign';
 import { cn } from '@/lib/utils';
 import ContactLinksBar from '@/components/event/ContactLinksBar';
@@ -19,6 +19,8 @@ export type BuddyMatchData = {
   revealAt?: string | null;
   /** น้องสแกนบัตรพี่ถูกแล้วเมื่อ (มุมมองน้อง) */
   foundAt?: string | null;
+  /** เลขคิวเฉลยของน้องทั้งงาน (มุมมองน้อง) — แสดงเป็น CS01, CS02 … */
+  csNo?: number | null;
   /** ค่าตั้งระบบสแกนตามหาพี่ของงานนี้ */
   scan?: { enabled: boolean; revealOnScan: boolean; checkInOnScan: boolean };
   senior?: {
@@ -37,6 +39,8 @@ export type BuddyMatchData = {
     contacts?: CardContact[];
     /** น้องคนนี้สแกนบัตรเราแล้วเมื่อ */
     foundAt?: string | null;
+    /** เลขคิวเฉลยทั้งงาน (CS01 …) — วันงานเรียกน้องขึ้นเฉลยตามคิวนี้ */
+    csNo?: number | null;
   }[];
 };
 
@@ -147,6 +151,7 @@ export default function BuddyMatchCard({
   if (match.role === 'senior') {
     const list = match.juniors ?? [];
     const found = list.filter((j) => j.foundAt).length;
+    const queue = list.map((j) => formatCsNo(j.csNo)).filter((q): q is string => Boolean(q));
     return (
       <div className="animate-fade-up space-y-4">
         {demoBanner}
@@ -164,6 +169,17 @@ export default function BuddyMatchCard({
               <p className="mt-0.5 text-xs text-[var(--page-text-secondary)]">
                 {list.length} คน · {scan?.enabled ? 'น้องจะสแกน QR บนบัตรเข้างานของคุณเมื่อหาเจอ' : 'แตะช่องทางติดต่อเพื่อทักทายน้องได้เลย'}
               </p>
+              {queue.length > 0 && (
+                <p className="mt-1.5 flex flex-wrap items-center gap-1 text-[11px] font-semibold text-[var(--page-text-secondary)]">
+                  <ListOrdered className="h-3.5 w-3.5" />
+                  คิวเฉลยวันงาน:
+                  {queue.map((q) => (
+                    <span key={q} className="signup-accent-text rounded-md px-1.5 py-0.5 font-extrabold" style={{ background: tint(12) }}>
+                      {q}
+                    </span>
+                  ))}
+                </p>
+              )}
             </div>
             {scan?.enabled && list.length > 0 && <ProgressRing done={found} total={list.length} />}
           </header>
@@ -191,7 +207,7 @@ export default function BuddyMatchCard({
                         className="signup-accent-text absolute right-3 top-3 rounded-full px-2 py-0.5 text-[11px] font-extrabold tracking-wide"
                         style={{ background: tint(12) }}
                       >
-                        CS{i + 1}
+                        {formatCsNo(j.csNo) ?? `CS${i + 1}`}
                       </span>
                       <div className="flex items-center gap-3.5 pr-12">
                         <ContactAvatar photoUrl={j.photoUrl} contacts={j.contacts} nickname={j.nickname} name={j.name} size="md" />
@@ -260,7 +276,18 @@ export default function BuddyMatchCard({
             <Lightbulb className="h-5 w-5" />
           </span>
           <div className="min-w-0 flex-1">
-            <h2 className="text-lg font-extrabold leading-tight sm:text-xl">คำใบ้จาก{labels.senior}</h2>
+            <h2 className="flex flex-wrap items-center gap-2 text-lg font-extrabold leading-tight sm:text-xl">
+              คำใบ้จาก{labels.senior}
+              {formatCsNo(match.csNo) && (
+                <span
+                  className="signup-accent-text rounded-full px-2 py-0.5 text-[11px] font-extrabold tracking-wide"
+                  style={{ background: tint(12) }}
+                  title="เลขคิวเรียกขึ้นเฉลยวันงาน"
+                >
+                  คิว {formatCsNo(match.csNo)}
+                </span>
+              )}
+            </h2>
             <p className="mt-0.5 text-xs text-[var(--page-text-secondary)] sm:text-sm">
               {foundAt ? `คุณหา${labels.senior}เจอแล้ว` : `อ่านคำใบ้ให้ดี แล้วตามหา${labels.senior}ให้เจอในวันงาน`}
             </p>

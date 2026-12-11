@@ -7,6 +7,7 @@
  */
 import QRCode from 'qrcode';
 import { CARD_THEMES, ROLE_LABEL, type CardDesign, type CardHolder } from '@/lib/eventCardDesign';
+import { formatCsNo } from '@/lib/signupBuddy';
 
 export const BADGE_W = 640;
 export const BADGE_H = 1000;
@@ -426,7 +427,7 @@ export function drawBadgeFront(
   }
   ctx.textAlign = 'right';
   if (holder.csIndex != null) {
-    const cs = `CS${holder.csIndex}`;
+    const cs = formatCsNo(holder.csIndex) ?? `CS${holder.csIndex}`;
     ctx.font = `800 20px ${display}`;
     const w = Math.max(70, ctx.measureText(cs).width + 32);
     rr(ctx, 568 - w, 256, w, 40, 20);

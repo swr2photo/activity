@@ -14,7 +14,7 @@ import {
   type MatchStrategy,
 } from '@/lib/eventMatchCore';
 import { mapForm, type SignupForm } from '@/lib/signup';
-import { extractPersonExtras, normalizePairKind, type PairKind } from '@/lib/signupBuddy';
+import { assignCsNumbers, extractPersonExtras, normalizePairKind, type PairKind } from '@/lib/signupBuddy';
 import { resolveUserPhotoMap } from '@/lib/userAvatarServer';
 
 const ACTIVE = `status not in ('cancelled', 'rejected') and attending`;
@@ -235,6 +235,7 @@ export async function listPairs(eventKey: string) {
     where m.event_key = ${eventKey}
     order by s.student_id, j.student_id
   `) as Array<Record<string, any>>;
+  const csNumbers = await getEventCsNumbers(eventKey);
 
   const juniorFormIds = Array.from(new Set(rows.map((r) => String(r.junior_form_id || '')).filter(Boolean)));
   const formsById = new Map<string, SignupForm>();
@@ -258,6 +259,7 @@ export async function listPairs(eventKey: string) {
       junior_last: r.junior_last,
       junior_nickname: extras.nickname,
       junior_contacts: extras.contacts,
+      junior_cs_no: csNumbers.get(Number(r.junior_id)) ?? null,
       senior_id: r.senior_id,
       senior_sid: r.senior_sid,
       senior_title: r.senior_title,
@@ -282,6 +284,18 @@ function cluesOf(seniorForm: SignupForm, answers: Record<string, any>, other: Re
  * น้อง: เห็นคำใบ้ของพี่ (และชื่อ/ชื่อเล่น/ช่องทางติดต่อของพี่เมื่อถึงเวลาเฉลย)
  * พี่: เห็นรายชื่อน้องที่ได้ พร้อมชื่อเล่นและช่องทางการติดต่อ
  */
+/**
+ * เลขคิวเฉลยของน้องทั้งงาน (CS01, CS02 …) — น้องทุกคนที่จับคู่แล้วในงาน เรียงตามรหัสนักศึกษา
+ * ใช้ตรงกันทั้งบัตรน้อง มุมมองพี่ และหน้าแอดมิน → วันงานเรียกขึ้นเฉลยตามคิวได้
+ */
+export async function getEventCsNumbers(eventKey: string): Promise<Map<number, number>> {
+  const rows = (await getSql()`
+    select j.id, j.student_id from event_matches m join signup_applications j on j.id = m.junior_app_id
+    where m.event_key = ${eventKey}
+  `) as Array<{ id: number | string; student_id: string | null }>;
+  return assignCsNumbers(rows.map((r) => ({ appId: Number(r.id), studentId: r.student_id ? String(r.student_id) : null })));
+}
+
 export async function getMyMatch(appId: number, role: string, eventKey: string | null) {
   if (!eventKey || (role !== 'junior' && role !== 'senior')) return null;
   const sql = getSql();
@@ -328,6 +342,7 @@ export async function getMyMatch(appId: number, role: string, eventKey: string |
       revealAt: m.reveal_name_at ? new Date(m.reveal_name_at).toISOString() : null,
       foundAt,
       scan,
+      csNo: (await getEventCsNumbers(eventKey)).get(appId) ?? null,
       senior: {
         name: revealed ? fullName(m.title, m.first_name, m.last_name) : null,
         studentId: revealed ? m.student_id : null,
@@ -351,7 +366,7 @@ export async function getMyMatch(appId: number, role: string, eventKey: string |
 
   const juniorFormIds = Array.from(new Set(rows.map((r) => String(r.form_id || '')).filter(Boolean)));
   const formsById = new Map<string, SignupForm>();
-  const [formRows, photoMap] = await Promise.all([
+  const [formRows, photoMap, csNumbers] = await Promise.all([
     juniorFormIds.length > 0
       ? sql`select * from signup_forms where id = any(${juniorFormIds}::uuid[])`
       : Promise.resolve([]),
@@ -363,6 +378,7 @@ export async function getMyMatch(appId: number, role: string, eventKey: string |
         email: r.email ? String(r.email) : null,
       }))
     ),
+    getEventCsNumbers(eventKey),
   ]);
   for (const fr of formRows as Array<Record<string, any>>) formsById.set(String(fr.id), mapForm(fr));
 
@@ -383,7 +399,10 @@ export async function getMyMatch(appId: number, role: string, eventKey: string |
         photoUrl: photoMap.get(String(r.junior_app_id)) ?? null,
         contacts: extras.contacts,
         foundAt: r.found_at ? new Date(r.found_at).toISOString() : null,
+        csNo: csNumbers.get(Number(r.junior_app_id)) ?? null,
       };
-    }),
+    })
+      // เรียงตามคิวเฉลย (CS01 ก่อน) — พี่รู้ว่าน้องคนไหนจะถูกเรียกขึ้นก่อน
+      .sort((a, b) => (a.csNo ?? Infinity) - (b.csNo ?? Infinity)),
   } as const;
 }

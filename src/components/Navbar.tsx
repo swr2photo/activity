@@ -47,6 +47,7 @@ import { cn } from '@/lib/utils';
 import { optimizeAvatarUrl } from '@/utils/avatar';
 import type { IconMotion } from '@/components/icons/MotionIcon';
 import NotificationCenter from '@/components/notifications/NotificationCenter';
+import { useUserNotifications } from '@/lib/useUserNotifications';
 import { useLoginProviders } from '@/lib/useLoginProviders';
 import { getLoginProvidersHint } from '@/lib/loginProviders';
 import { openTwoFactorSetupDialog } from '@/components/auth/TwoFactorGuard';
@@ -134,6 +135,11 @@ const Navbar: React.FC = () => {
     defer: !pathname?.startsWith('/admin'),
   });
   const { user, userData, loading: authLoading, login: userLogin, loginWithGoogle, logout: userLogout, refreshUserData } = useAuth();
+  // การแจ้งเตือนของฉัน (สมัครแล้ว / ลงทะเบียนแล้ว / แบบประเมินเปิด ฯลฯ) — แสดงในกระดิ่ง แท็บ "จากระบบ"
+  const myNotifs = useUserNotifications(user?.uid ?? null);
+  const feedProps = user
+    ? { feed: myNotifs.items, feedUnread: myNotifs.unread, onClose: () => void myNotifs.markRead() }
+    : {};
   const { providers: loginProviders } = useLoginProviders();
   const lastLoginAccount = useLastLoginAccount('user');
   const eligibleLastLogin = isLastAccountEligible(lastLoginAccount, {
@@ -548,7 +554,7 @@ const Navbar: React.FC = () => {
                     )}
                   >
                     <ThemeToggle className={cn(overHero && 'text-white/85 hover:bg-white/15 hover:text-white')} />
-                    <NotificationCenter className={cn('h-9 w-9', overHero && 'text-white/85 hover:bg-white/15 hover:text-white')} />
+                    <NotificationCenter {...feedProps} className={cn('h-9 w-9', overHero && 'text-white/85 hover:bg-white/15 hover:text-white')} />
                   </div>
 
                   {authLoading ? (
@@ -643,7 +649,7 @@ const Navbar: React.FC = () => {
                   )}
 
                   <div className="flex flex-col items-center gap-0.5 px-1">
-                    <NotificationCenter className="h-8 w-8" side="top" align="center" />
+                    <NotificationCenter {...feedProps} className="h-8 w-8" side="top" align="center" />
                     <span className="text-[0.62rem] font-extrabold text-muted-foreground opacity-70">
                       แจ้งเตือน
                     </span>

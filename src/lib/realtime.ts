@@ -23,6 +23,8 @@ export const RealtimeChannel = {
   signupForm: (formId: string) => `signup-form-${formId}`,
   /** รายชื่อนักศึกษา (เพิ่ม/แก้/ลบ และการเข้าระบบครั้งแรก) */
   roster: 'roster',
+  /** กิจกรรม (แอดมินสร้าง/แก้/ลบ) — หน้ากิจกรรมและหน้าลงทะเบียนโหลดใหม่ทันที */
+  activities: 'activities',
 } as const;
 
 const MIN_GAP_MS = 500;

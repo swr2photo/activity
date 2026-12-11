@@ -10,6 +10,7 @@ import {
 } from '@/lib/checkin';
 import { triggerEventSheetAutoSyncByAppId } from '@/lib/googleSheetsSync';
 import { syncSignupCheckinToLinkedActivity } from '@/lib/eventActivityLink';
+import { maskIdsInText, maskName, maskStudentId } from '@/lib/pdpaMask';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -20,6 +21,12 @@ function readScope(formId: unknown, eventKey: unknown): CheckinScope {
   const f = typeof formId === 'string' && UUID_RE.test(formId) ? formId : null;
   const e = typeof eventKey === 'string' && eventKey.trim() ? eventKey.trim().slice(0, 100) : null;
   return { formId: f, eventKey: f ? null : e };
+}
+
+/** โหมดตู้เช็กอิน (จอสาธารณะ): ส่งเฉพาะชื่อ/รหัสที่ปิดบังแล้ว — เครื่องตู้ไม่ได้รับข้อมูลเต็มเลย (PDPA) */
+type MaskablePerson = { name: string; studentId: string | null; appId: number };
+function maskPerson<T extends MaskablePerson>(p: T): T {
+  return { ...p, name: maskName(p.name), studentId: maskStudentId(p.studentId) };
 }
 
 const fail = (err: unknown) => {
@@ -40,6 +47,12 @@ export async function GET(req: NextRequest) {
     const sp = req.nextUrl.searchParams;
     const scope = readScope(sp.get('formId'), sp.get('eventKey'));
     const [events, summary] = await Promise.all([listCheckinEvents(), checkinSummary(scope)]);
+    if (sp.get('mask') === '1') {
+      return NextResponse.json(
+        { events, ...summary, recent: summary.recent.map(maskPerson) },
+        { headers: { 'Cache-Control': 'no-store' } }
+      );
+    }
     return NextResponse.json({ events, ...summary });
   } catch (err) {
     return fail(err);
@@ -54,7 +67,7 @@ export async function POST(req: NextRequest) {
     const code = typeof body?.code === 'string' ? body.code : '';
     if (!code.trim()) return NextResponse.json({ error: 'ไม่มีข้อมูลที่สแกน' }, { status: 400 });
     const result = await scanCheckIn(code, readScope(body?.formId, body?.eventKey), admin, {
-      force: body?.force === true,
+      force: body?.force === true && body?.mask !== true,
     });
     const checkedAppId = result.person?.appId ?? 0;
     if (result.kind === 'ok' && checkedAppId > 0) {
@@ -63,6 +76,13 @@ export async function POST(req: NextRequest) {
           triggerEventSheetAutoSyncByAppId(checkedAppId),
           syncSignupCheckinToLinkedActivity(checkedAppId),
         ]);
+      });
+    }
+    if (body?.mask === true) {
+      return NextResponse.json({
+        ...result,
+        message: maskIdsInText(result.message),
+        person: result.person ? maskPerson(result.person) : undefined,
       });
     }
     return NextResponse.json(result);

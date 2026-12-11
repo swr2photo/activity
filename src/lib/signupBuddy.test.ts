@@ -125,3 +125,19 @@ test('extractPersonExtras extracts junior nickname and contact channels cleanly'
     },
   ]);
 });
+
+test('CS queue numbers are event-wide, ordered by student ID, zero-padded', async () => {
+  const { assignCsNumbers, formatCsNo } = await import('./signupBuddy.ts');
+  const map = assignCsNumbers([
+    { appId: 30, studentId: '6910210300' },
+    { appId: 10, studentId: '6910210100' },
+    { appId: 99, studentId: null },
+    { appId: 20, studentId: '6910210200' },
+  ]);
+  assert.deepEqual([...map.entries()], [[10, 1], [20, 2], [30, 3], [99, 4]]);
+  assert.equal(formatCsNo(1), 'CS01');
+  assert.equal(formatCsNo(12), 'CS12');
+  assert.equal(formatCsNo(120), 'CS120');
+  assert.equal(formatCsNo(null), null);
+  assert.equal(formatCsNo(0), null);
+});

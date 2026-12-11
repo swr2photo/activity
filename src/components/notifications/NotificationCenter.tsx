@@ -17,6 +17,8 @@ export type FeedItem = {
   message?: string;
   at: number;
   unread?: boolean;
+  /** กดแล้วไปหน้าที่เกี่ยวข้อง (เช่น บัตรเข้างาน / แบบประเมิน) */
+  href?: string | null;
 };
 
 const rtf = new Intl.RelativeTimeFormat("th", { numeric: "auto" });
@@ -72,8 +74,11 @@ export default function NotificationCenter({
   return (
     <DropdownMenu
       onOpenChange={(open) => {
-        if (open) onOpen?.();
-        else {
+        if (open) {
+          // มีแจ้งเตือนใหม่จากระบบ (หรือยังไม่มีประวัติในหน้านี้) → เปิดแท็บ "จากระบบ" ให้เลย
+          if (feed && (feedUnread > 0 || history.length === 0)) setTab("feed");
+          onOpen?.();
+        } else {
           markAllRead();
           onClose?.();
         }
@@ -175,10 +180,17 @@ export default function NotificationCenter({
                       <SccMascot mood="info" variant="bust" animate={false} className="h-8 w-8" />
                     </span>
                     <div className="min-w-0 flex-1">
-                      <p className="text-sm font-semibold leading-snug">{n.title}</p>
+                      {n.href ? (
+                        <a href={n.href} className="text-sm font-semibold leading-snug hover:text-primary hover:underline">
+                          {n.title}
+                        </a>
+                      ) : (
+                        <p className="text-sm font-semibold leading-snug">{n.title}</p>
+                      )}
                       {n.message && <p className="mt-0.5 text-xs text-muted-foreground">{n.message}</p>}
                       <p className="mt-1 text-[11px] text-muted-foreground/80">{ago(n.at)}</p>
                     </div>
+                    {n.unread && <span aria-label="ยังไม่อ่าน" className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-primary" />}
                   </li>
                 ))}
               </ul>

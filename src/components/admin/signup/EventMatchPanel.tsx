@@ -12,7 +12,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { CustomSelect } from '@/components/ui/custom-select';
 import CountUp from '@/components/graphics/CountUp';
-import { pairLabels, type PairKind } from '@/lib/signupBuddy';
+import { formatCsNo, pairLabels, type PairKind } from '@/lib/signupBuddy';
 import type { CardContact } from '@/lib/eventCardDesign';
 import ContactLinksBar from '@/components/event/ContactLinksBar';
 import BuddyScanSettings from './BuddyScanSettings';
@@ -41,6 +41,8 @@ type PairRow = {
   junior_last: string | null;
   junior_nickname?: string | null;
   junior_contacts?: CardContact[];
+  /** เลขคิวเฉลยทั้งงาน (CS01 …) */
+  junior_cs_no?: number | null;
   senior_id: string;
   senior_sid: string | null;
   senior_title: string | null;
@@ -54,6 +56,7 @@ type JuniorView = {
   pairId: string;
   name: string;
   sid: string | null;
+  csNo: number | null;
   nickname: string | null;
   contacts: CardContact[];
   seniorId: string;
@@ -381,6 +384,7 @@ export default function EventMatchPanel({ eventKey }: { eventKey: string }) {
         pairId: p.id,
         name: nm(p.junior_title, p.junior_first, p.junior_last),
         sid: p.junior_sid,
+        csNo: p.junior_cs_no ?? null,
         nickname: p.junior_nickname ?? null,
         contacts: p.junior_contacts ?? [],
         seniorId: p.senior_id,
@@ -736,8 +740,10 @@ export default function EventMatchPanel({ eventKey }: { eventKey: string }) {
               className="motion-trigger text-emerald-600"
               onClick={() =>
                 downloadCsv(`จับคู่_${eventKey}.csv`, [
-                  ['รหัสพี่', 'ชั้นปีพี่', 'ชื่อพี่', 'รหัสน้อง', 'ชั้นปีน้อง', 'ชื่อน้อง', 'ชื่อเล่นน้อง', 'ช่องทางติดต่อน้อง'],
-                  ...pairs.map((p) => [
+                  ['คิวเฉลย', 'รหัสพี่', 'ชั้นปีพี่', 'ชื่อพี่', 'รหัสน้อง', 'ชั้นปีน้อง', 'ชื่อน้อง', 'ชื่อเล่นน้อง', 'ช่องทางติดต่อน้อง'],
+                  // เรียงตามคิวเฉลย (CS01 ก่อน) — ใช้เป็นลำดับเรียกขึ้นเฉลยวันงานได้ทันที
+                  ...[...pairs].sort((a, b) => (a.junior_cs_no ?? Infinity) - (b.junior_cs_no ?? Infinity)).map((p) => [
+                    formatCsNo(p.junior_cs_no) ?? '',
                     p.senior_sid,
                     yearBadgeFromSid(p.senior_sid) ?? '',
                     nm(p.senior_title, p.senior_first, p.senior_last),
@@ -775,6 +781,11 @@ export default function EventMatchPanel({ eventKey }: { eventKey: string }) {
                         key={`${j.sid}-${j.name}`}
                         className="inline-flex flex-wrap items-center gap-1.5 rounded-lg bg-sky-500/10 px-2.5 py-1 text-xs text-sky-900 dark:text-sky-200"
                       >
+                        {formatCsNo(j.csNo) && (
+                          <span className="rounded bg-violet-500/15 px-1.5 py-0.5 text-[11px] font-extrabold text-violet-700 dark:text-violet-300" title="คิวเฉลยวันงาน">
+                            {formatCsNo(j.csNo)}
+                          </span>
+                        )}
                         <span className="font-semibold">{j.name}</span>
                         {j.nickname && (
                           <span className="rounded bg-sky-500/15 px-1.5 py-0.5 text-[11px] font-bold">

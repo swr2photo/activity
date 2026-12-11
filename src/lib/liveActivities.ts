@@ -54,11 +54,27 @@ export function subscribeActivityChanges(
     }
   };
 
+  // สัญญาณเรียลไทม์ (แอดมินแก้กิจกรรม) → ดึง delta ทันที ไม่ต้องรอรอบ 25 วินาที
+  const onPoke = () => {
+    if (timer !== null) window.clearTimeout(timer);
+    timer = null;
+    void poll();
+  };
+  window.addEventListener(POKE_EVENT, onPoke);
+
   void poll();
 
   return () => {
     cancelled = true;
     controller?.abort();
     if (timer !== null) window.clearTimeout(timer);
+    window.removeEventListener(POKE_EVENT, onPoke);
   };
+}
+
+const POKE_EVENT = 'scc:activities-changed';
+
+/** ให้ทุก subscription ดึงการเปลี่ยนแปลงทันที (เรียกเมื่อได้สัญญาณเรียลไทม์ 'activities') */
+export function pokeActivityChanges() {
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event(POKE_EVENT));
 }

@@ -15,7 +15,7 @@ import {
 import { parseContactsFromAnswer } from '@/lib/contactLinks';
 import type { SignupApplication, SignupForm } from '@/lib/signup';
 import { buddyRoleLabel, pairLabels } from '@/lib/signupBuddy';
-import { resolveEventPairKind } from '@/lib/eventMatch';
+import { getEventCsNumbers, resolveEventPairKind } from '@/lib/eventMatch';
 import { resolveUserPhotoMap, type AvatarLookupTarget } from '@/lib/userAvatarServer';
 
 const sign = (appId: number) => createHmac('sha256', getDynamicQrSecret()).update(`event-card:${appId}`).digest('base64url').slice(0, 22);
@@ -115,23 +115,13 @@ export async function buildCardHolder(
     }
   }
 
-  // เลขลำดับ CS บนบัตรน้อง: นับจากลิสต์น้องของพี่คนเดียวกัน เรียงตามรหัสนักศึกษา
-  // (สูตรเดียวกับมุมมองพี่ใน getMyMatch → เลขตรงกันเสมอ) ต้องเผยแพร่ผลจับคู่แล้วเท่านั้น
+  // เลขคิวเฉลย CS บนบัตรน้อง: ลำดับทั้งงาน (CS01, CS02 …) ตรงกับที่พี่และแอดมินเห็น — เฉพาะเมื่อเผยแพร่ผลจับคู่แล้ว
   if (form.role === 'junior' && form.eventKey) {
-    const sql = getSql();
-    const [r] = await sql`
-      select m.senior_app_id from event_matches m
+    const [r] = await getSql()`
+      select 1 from event_matches m
       where m.event_key = ${form.eventKey} and m.junior_app_id = ${app.id} and m.published
     `;
-    if (r?.senior_app_id != null) {
-      const siblings = (await sql`
-        select j.id from event_matches m join signup_applications j on j.id = m.junior_app_id
-        where m.event_key = ${form.eventKey} and m.senior_app_id = ${r.senior_app_id}
-        order by j.student_id
-      `) as Array<{ id: number }>;
-      const pos = siblings.findIndex((s) => Number(s.id) === app.id);
-      if (pos >= 0) csIndex = pos + 1;
-    }
+    if (r) csIndex = (await getEventCsNumbers(form.eventKey)).get(app.id) ?? null;
   }
 
   const token = makeCardToken(app.id);

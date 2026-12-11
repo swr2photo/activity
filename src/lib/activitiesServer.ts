@@ -86,6 +86,10 @@ export async function getInitialActivities(): Promise<ActivitySnapshot | null> {
 export type ServerActivityDetail = {
   id: string;
   activityCode: string;
+  /** รหัสลิงก์สั้น (/r/<customCode>) — ใช้เทียบ QR หน้าจอจุดลงทะเบียน */
+  customCode?: string;
+  /** ค่าระบบกันโกงตอนเช็กอิน (extra.geoGuard) */
+  geoGuard?: unknown;
   activityName: string;
   description: string;
   location: string;
@@ -171,6 +175,8 @@ export async function getPublicActivityByCode(
       closeReason: String(r.close_reason || ''),
       dynamicQREnabled: Boolean(r.dynamic_qr_enabled),
       onsiteRegistrationPoint: String(r.onsite_registration_point || ''),
+      customCode: r.custom_code ? String(r.custom_code) : undefined,
+      geoGuard: extraObj.geoGuard,
       sessions: Array.isArray(r.sessions) ? r.sessions : undefined,
       surveyConfig: r.survey_config ?? undefined,
       attachedFiles: Array.isArray(r.attached_files) ? r.attached_files : undefined,

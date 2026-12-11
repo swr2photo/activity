@@ -40,6 +40,8 @@ import { AuthProviderButtons } from '@/components/auth/AuthProviderButtons';
 import FullPageError from '@/components/common/FullPageError';
 import QrScanDialog from '@/components/common/QrScanDialog';
 import { parseVenueQr, venueQrMatches } from '@/lib/venueQr';
+import { useRealtimeSignal } from '@/lib/useRealtimeSignal';
+import { missingSessions, missingSessionsMessage, requiredSurveySessions } from '@/lib/surveyAccess';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -329,6 +331,8 @@ export default function RegisterClient({
       closeReason: data.closeReason || '',
       dynamicQREnabled: Boolean(data.dynamicQREnabled),
       onsiteRegistrationPoint: data.onsiteRegistrationPoint || '',
+      customCode: typeof data.customCode === 'string' ? data.customCode : undefined,
+      geoGuard: data.geoGuard,
       sessions: data.sessions,
       surveyConfig: data.surveyConfig,
       department: data.department,
@@ -367,50 +371,28 @@ export default function RegisterClient({
     };
   }, [activityCode, initialActivity, fetchActivityFromApi, normalizeApiActivity]);
 
-  // อัปเดตสถานะ/จำนวนผู้เข้าร่วมแบบเบา ๆ ทุก 20 วินาที (เมื่อแท็บเปิดอยู่) จาก Neon DB
+  // อัปเดตข้อมูลกิจกรรมทั้งหมด (ชื่อ เวลา สถานที่ รอบย่อย แบบประเมิน จำนวนผู้เข้าร่วม ฯลฯ)
+  // ทันทีเมื่อแอดมินแก้ไข (สัญญาณเรียลไทม์ 'activities') + สำรองทุก 20 วินาทีเมื่อแท็บเปิดอยู่
+  const refreshActivity = useCallback(async () => {
+    if (!activityCode) return;
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    try {
+      const res = await fetchActivityFromApi(false);
+      if (!res || res.notFound || !res.activity) return;
+      const next = normalizeApiActivity(res.activity);
+      setActivity((prev) => (prev && JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
+    } catch {
+      /* ignore transient network error */
+    }
+  }, [activityCode, fetchActivityFromApi, normalizeApiActivity]);
+
   useEffect(() => {
     if (!activity?.activityCode) return;
-    let cancelled = false;
-    const poll = async () => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-      try {
-        const res = await fetchActivityFromApi(false);
-        if (cancelled || !res || res.notFound || !res.activity) return;
-        const d = res.activity;
-        setActivity((prev) => {
-          if (!prev) return prev;
-          const nextCur = Number(d.currentParticipants || 0);
-          const nextActive = d.isActive !== false;
-          const nextClose = d.closeReason || '';
-          const nextMax = Number(d.maxParticipants || 0);
-          if (
-            prev.currentParticipants === nextCur &&
-            prev.isActive === nextActive &&
-            prev.closeReason === nextClose &&
-            prev.maxParticipants === nextMax
-          ) {
-            return prev;
-          }
-          return {
-            ...prev,
-            currentParticipants: nextCur,
-            isActive: nextActive,
-            closeReason: nextClose,
-            maxParticipants: nextMax,
-            sessions: d.sessions ?? prev.sessions,
-            surveyConfig: d.surveyConfig ?? prev.surveyConfig,
-          };
-        });
-      } catch {
-        /* ignore transient network error */
-      }
-    };
-    const timer = window.setInterval(poll, 20_000);
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-    };
-  }, [activity?.activityCode, fetchActivityFromApi]);
+    const timer = window.setInterval(() => void refreshActivity(), 20_000);
+    return () => window.clearInterval(timer);
+  }, [activity?.activityCode, refreshActivity]);
+
+  useRealtimeSignal(['activities'], () => void refreshActivity(), { enabled: Boolean(activity?.activityCode), fallbackMs: 0, offlinePollMs: 0 });
 
   // Dynamic QR validation (ทำงานครั้งเดียว + จำสิทธิ์ claim 15 นาทีไว้ข้ามช่วงล็อกอิน)
   useEffect(() => {
@@ -498,7 +480,7 @@ export default function RegisterClient({
       const qr = parseVenueQr(text);
       if (!qr) return 'นี่ไม่ใช่ QR จากจอจุดลงทะเบียน — เล็งไปที่ QR บนจอหน้างาน';
       if (!activity) return null;
-      if (!venueQrMatches(qr, { activityCode: activity.activityCode, customCode: (activity as { customCode?: string | null }).customCode })) {
+      if (!venueQrMatches(qr, { activityCode: activity.activityCode, customCode: activity.customCode })) {
         // QR ของกิจกรรมอื่น → ไปหน้ากิจกรรมนั้น (เส้นทางภายในเว็บนี้เท่านั้น)
         window.location.assign(new URL(`/r/${encodeURIComponent(qr.code)}?dt=${encodeURIComponent(qr.dt)}`, window.location.origin).href);
         return null;
@@ -618,7 +600,7 @@ export default function RegisterClient({
   const actRadius = activity?.checkInRadius ?? 0;
   const needsGps = actRadius > 0 && Number.isFinite(actLat) && Number.isFinite(actLng);
 
-  const geoCfg = useMemo(() => normalizeGeoGuard((activity as { geoGuard?: unknown } | null)?.geoGuard), [activity]);
+  const geoCfg = useMemo(() => normalizeGeoGuard(activity?.geoGuard), [activity?.geoGuard]);
   const activityCodeForGeo = activity?.activityCode ?? '';
 
   const triggerGeoCheck = useCallback(async () => {
@@ -684,7 +666,7 @@ export default function RegisterClient({
 
   /** ระบบสำรอง: GPS ใช้ไม่ได้ แต่สแกน QR เปลี่ยนรหัสที่หน้างานมาแล้ว (แอดมินเปิดให้ใช้) */
   const canQrFallback = Boolean(
-    needsGps && geoCfg.qrFallback && (activity as { dynamicQREnabled?: boolean } | null)?.dynamicQREnabled && dtToken && geoFailed && !geoLoading
+    needsGps && geoCfg.qrFallback && activity?.dynamicQREnabled && dtToken && geoFailed && !geoLoading
   );
   const gpsSatisfied = !needsGps || inRadius || (useQrFallback && canQrFallback);
 
@@ -901,9 +883,13 @@ export default function RegisterClient({
       ? Math.max(0, activity.maxParticipants - activity.currentParticipants)
       : null;
 
-  const canDoSurvey =
-    Boolean(user && hasRegistered && !surveyCompleted) &&
-    (surveyWindow.label === 'open' || surveyWindow.label === 'forced_open');
+  // กิจกรรมหลายรอบ: ต้องเช็กอินรอบที่แอดมินกำหนดก่อน (ตรงกับการตรวจฝั่งเซิร์ฟเวอร์ใน /api/surveys)
+  const sessionsMissing = activity.sessions?.length
+    ? missingSessions(requiredSurveySessions(activity.sessions, activity.surveyConfig), checkedInSessions)
+    : [];
+  const surveyWindowOpen = surveyWindow.label === 'open' || surveyWindow.label === 'forced_open';
+  const canDoSurvey = Boolean(user && hasRegistered && !surveyCompleted) && surveyWindowOpen && sessionsMissing.length === 0;
+  const surveyBlockedBySessions = Boolean(user && hasRegistered && !surveyCompleted) && surveyWindowOpen && sessionsMissing.length > 0;
 
   const displayName =
     [userData?.nameTitle, userData?.firstName, userData?.lastName].filter(Boolean).join(' ').trim() ||
@@ -1122,6 +1108,12 @@ export default function RegisterClient({
                   </div>
                 )}
 
+                {surveyBlockedBySessions && (
+                  <Alert variant="warning" className="rounded-xl">
+                    <AlertDescription>{missingSessionsMessage(sessionsMissing)}</AlertDescription>
+                  </Alert>
+                )}
+
                 {surveyCompleted && (
                   <Alert variant="success" className="rounded-xl">
                     <AlertDescription>คุณทำแบบประเมินของกิจกรรมนี้เรียบร้อยแล้ว ขอบคุณครับ</AlertDescription>
@@ -1235,6 +1227,11 @@ export default function RegisterClient({
                       : ''}
                   </AlertDescription>
                 </Alert>
+                {surveyBlockedBySessions && (
+                  <Alert variant="warning" className="rounded-xl">
+                    <AlertDescription>{missingSessionsMessage(sessionsMissing)}</AlertDescription>
+                  </Alert>
+                )}
                 {canDoSurvey && activity.surveyConfig && (
                   <SurveyForm
                     activityCode={activity.activityCode}

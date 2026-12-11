@@ -1,14 +1,19 @@
 /** ตัวอ่าน QR ฝั่งเบราว์เซอร์: BarcodeDetector (เร็ว) → สำรองด้วย jsQR (โหลดเมื่อจำเป็น) */
 
 type BarcodeDetectorLike = { detect: (src: CanvasImageSource) => Promise<Array<{ rawValue: string }>> };
-type BarcodeDetectorCtor = new (opts?: { formats?: string[] }) => BarcodeDetectorLike;
+type BarcodeDetectorCtor = (new (opts?: { formats?: string[] }) => BarcodeDetectorLike) & {
+  getSupportedFormats?: () => Promise<string[]>;
+};
 export type QrDecoder = (src: HTMLVideoElement | HTMLImageElement) => Promise<string | null>;
 
-export async function makeQrDecoder(): Promise<QrDecoder> {
+/** barcodes = อ่านบาร์โค้ดบัตรนักศึกษาด้วย (เฉพาะเบราว์เซอร์ที่มี BarcodeDetector) */
+export async function makeQrDecoder({ barcodes = false }: { barcodes?: boolean } = {}): Promise<QrDecoder> {
   const BD = (window as unknown as { BarcodeDetector?: BarcodeDetectorCtor }).BarcodeDetector;
   if (BD) {
     try {
-      const det = new BD({ formats: ['qr_code'] });
+      const supported = (await BD.getSupportedFormats?.().catch(() => null)) ?? ['qr_code'];
+      const wanted = (barcodes ? ['qr_code', 'code_128', 'code_39', 'ean_13', 'codabar'] : ['qr_code']).filter((f) => supported.includes(f));
+      const det = new BD({ formats: wanted.length ? wanted : ['qr_code'] });
       return async (src) => (await det.detect(src))[0]?.rawValue ?? null;
     } catch {
       /* ใช้ jsQR แทน */

@@ -1,6 +1,7 @@
 import 'server-only';
 import { revalidatePath, revalidateTag } from 'next/cache';
 import { getSql, isDbConfigured } from '@/lib/db';
+import { publishRealtime, RealtimeChannel } from '@/lib/realtime';
 import type { ActivityListItem } from '@/lib/activitiesList';
 import {
   DEFAULT_HERO_COVER_SETTINGS,
@@ -216,6 +217,8 @@ export function extractActivityExtra(
 }
 
 export function revalidateActivitiesCache() {
+  // แจ้งหน้าที่เปิดอยู่ (รายการกิจกรรม / หน้าลงทะเบียน) ให้โหลดข้อมูลใหม่ทันที
+  publishRealtime(RealtimeChannel.activities);
   try {
     revalidateTag('activities', 'max');
     revalidatePath('/');

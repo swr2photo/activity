@@ -10,6 +10,7 @@ import {
   History,
   Keyboard,
   Maximize2,
+  MonitorSmartphone,
   Minimize2,
   RefreshCw,
   ScanLine,
@@ -28,6 +29,10 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
+import dynamic from 'next/dynamic';
+
+// ตู้เช็กอินด้วยตนเอง (มีฉาก 3 มิติ) — โหลดเมื่อเปิดใช้เท่านั้น
+const CheckinKiosk = dynamic(() => import('./checkin/CheckinKiosk'), { ssr: false });
 
 // ───────── types (ตรงกับ /api/admin/checkin) ─────────
 type Kind = 'ok' | 'already' | 'pending' | 'void' | 'wrong_event' | 'multiple' | 'not_found';
@@ -400,6 +405,25 @@ export default function CheckinScannerPanel() {
     else void rootRef.current?.requestFullscreen?.().catch(() => {});
   };
 
+  // ── โหมดตู้เช็กอินด้วยตนเอง ──
+  const [kiosk, setKiosk] = useState(false);
+  const kioskTitle = formId
+    ? (summary?.events.find((e) => e.formId === formId)?.title ?? 'เช็กอินเข้างาน')
+    : eventKey
+      ? `งาน: ${eventKey}`
+      : 'เช็กอินเข้างาน';
+  const openKiosk = () => {
+    stopCamera();
+    setResult(null);
+    void document.documentElement.requestFullscreen?.().catch(() => undefined);
+    setKiosk(true);
+  };
+  const closeKiosk = () => {
+    setKiosk(false);
+    if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
+    void loadSummary();
+  };
+
   // ── พิมพ์/เครื่องสแกนแบบคีย์บอร์ด ──
   const [manual, setManual] = useState('');
   const onManualSubmit = (e: React.FormEvent) => {
@@ -414,6 +438,10 @@ export default function CheckinScannerPanel() {
   const checkedIn = summary?.checkedIn ?? 0;
   const pct = attending ? Math.min(100, Math.round((checkedIn / attending) * 100)) : 0;
   const tone = result ? TONE[result.kind] : null;
+
+  if (kiosk) {
+    return <CheckinKiosk title={kioskTitle} formId={formId} eventKey={eventKey} sound={sound} onExit={closeKiosk} />;
+  }
 
   return (
     <div ref={rootRef} className={cn('space-y-5 w-full min-w-0', fullscreen && 'overflow-y-auto bg-background p-4')}>
@@ -467,6 +495,17 @@ export default function CheckinScannerPanel() {
             <p className="text-xs text-muted-foreground">
               เลือกงานไว้จะช่วยกันสแกนบัตรผิดงาน และใช้รหัสนักศึกษาเช็กอินได้แม้ไม่มีบัตร
             </p>
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <Button onClick={openKiosk} disabled={!scope} className="motion-trigger">
+                <MonitorSmartphone className="mi mi-pop mr-2 h-4 w-4" />
+                เปิดตู้เช็กอินด้วยตนเอง
+              </Button>
+              <span className="text-[11px] text-muted-foreground">
+                {scope
+                  ? 'จอเต็ม + ฉาก 3 มิติ ให้ผู้เข้าร่วมสแกนบัตรเอง · ชื่อบนจอถูกปิดบัง (PDPA)'
+                  : 'เลือกงานหรือฟอร์มก่อน จึงจะเปิดตู้ได้'}
+              </span>
+            </div>
           </div>
           <div className="flex items-center gap-4 md:min-w-[220px]">
             <div className="flex-1">

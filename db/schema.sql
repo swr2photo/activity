@@ -475,3 +475,19 @@ create table if not exists checkin_security_events (
 create index if not exists checkin_security_events_act_idx on checkin_security_events (activity_code, created_at desc);
 
 insert into schema_migrations (version) values ('2026-12-11_buddy_scan_checkin_guard') on conflict do nothing;
+
+-- การแจ้งเตือนผู้ใช้ (กระดิ่งบนเว็บ + อีเมล) — ระบบสร้างเองครั้งแรกที่ใช้งานด้วย (src/lib/userNotify.ts)
+create table if not exists user_notifications (
+  id           bigserial primary key,
+  user_id      text not null,
+  kind         text not null,
+  title        text not null,
+  body         text not null default '',
+  href         text,
+  dedupe_key   text unique,
+  created_at   timestamptz not null default now(),
+  read_at      timestamptz,
+  emailed_at   timestamptz,
+  email_error  text
+);
+create index if not exists user_notifications_user_idx on user_notifications (user_id, created_at desc);
