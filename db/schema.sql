@@ -491,3 +491,38 @@ create table if not exists user_notifications (
   email_error  text
 );
 create index if not exists user_notifications_user_idx on user_notifications (user_id, created_at desc);
+
+-- บัตรพิเศษของงาน (STAFF, VIP …) — ระบบสร้างเองครั้งแรกที่ใช้งานด้วย (src/lib/specialCards.ts)
+create table if not exists event_card_types (
+  id              uuid primary key default gen_random_uuid(),
+  event_key       text not null,
+  label           text not null,
+  title           text not null default '',
+  theme           text not null default 'midnight',
+  band_color      text not null default '#dc2626',
+  footer_note     text not null default '',
+  show_photo      boolean not null default true,
+  show_student_id boolean not null default false,
+  allow_checkin   boolean not null default true,
+  sort            integer not null default 0,
+  created_at      timestamptz not null default now(),
+  updated_at      timestamptz not null default now()
+);
+create index if not exists event_card_types_event_idx on event_card_types (event_key, sort);
+
+create table if not exists event_special_cards (
+  id            bigserial primary key,
+  type_id       uuid not null references event_card_types (id) on delete cascade,
+  event_key     text not null,
+  name          text not null,
+  nickname      text not null default '',
+  position      text not null default '',
+  student_id    text not null default '',
+  email         text not null default '',
+  note          text not null default '',
+  revoked       boolean not null default false,
+  checked_in_at timestamptz,
+  created_at    timestamptz not null default now(),
+  updated_at    timestamptz not null default now()
+);
+create index if not exists event_special_cards_event_idx on event_special_cards (event_key, type_id);

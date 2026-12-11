@@ -20,7 +20,7 @@ import { cn } from '@/lib/utils';
 import ThemeBackdrop from '@/components/kiosk/ThemeBackdrop';
 import ThemePicker, { useKioskTheme } from '@/components/kiosk/ThemePicker';
 
-type Kind = 'ok' | 'already' | 'pending' | 'void' | 'wrong_event' | 'multiple' | 'not_found';
+type Kind = 'ok' | 'already' | 'pending' | 'void' | 'wrong_event' | 'multiple' | 'special' | 'not_found';
 type Person = { appId: number; name: string; studentId: string | null; role: string; formTitle: string };
 type ScanResult = { kind: Kind; message: string; person?: Person; checkedInAt?: string | null };
 type Summary = {
@@ -41,6 +41,7 @@ const RESULT_UI: Record<Kind, { title: string; good: boolean }> = {
   void: { title: 'เข้างานไม่ได้ — ติดต่อเจ้าหน้าที่', good: false },
   wrong_event: { title: 'บัตรนี้เป็นของงานอื่น', good: false },
   multiple: { title: 'ติดต่อเจ้าหน้าที่', good: false },
+  special: { title: 'บัตรพิเศษ — ผ่านได้', good: true },
   not_found: { title: 'ไม่พบข้อมูล', good: false },
 };
 

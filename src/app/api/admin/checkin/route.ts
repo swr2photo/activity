@@ -97,11 +97,12 @@ export async function DELETE(req: NextRequest) {
     const admin = await verifyAdminToken(req, { requiredPermission: 'checkin_scan' });
     const body = await req.json().catch(() => ({}));
     const appId = Number(body?.appId);
-    if (!Number.isSafeInteger(appId) || appId <= 0) {
+    if (!Number.isSafeInteger(appId) || appId === 0) {
       return NextResponse.json({ error: 'ข้อมูลไม่ถูกต้อง' }, { status: 400 });
     }
+    // appId ติดลบ = บัตรพิเศษ (STAFF ฯลฯ)
     const ok = await undoCheckIn(appId, admin);
-    if (ok) after(() => triggerEventSheetAutoSyncByAppId(appId));
+    if (ok && appId > 0) after(() => triggerEventSheetAutoSyncByAppId(appId));
     return NextResponse.json({ ok });
   } catch (err) {
     return fail(err);

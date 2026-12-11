@@ -35,7 +35,7 @@ import dynamic from 'next/dynamic';
 const CheckinKiosk = dynamic(() => import('./checkin/CheckinKiosk'), { ssr: false });
 
 // ───────── types (ตรงกับ /api/admin/checkin) ─────────
-type Kind = 'ok' | 'already' | 'pending' | 'void' | 'wrong_event' | 'multiple' | 'not_found';
+type Kind = 'ok' | 'already' | 'pending' | 'void' | 'wrong_event' | 'multiple' | 'special' | 'not_found';
 type Person = {
   appId: number;
   name: string;
@@ -95,6 +95,7 @@ const TONE: Record<Kind, { cls: string; icon: React.ElementType; title: string }
   void: { cls: 'border-rose-500 bg-rose-500/10 text-rose-700 dark:text-rose-300', icon: XCircle, title: 'เข้างานไม่ได้' },
   wrong_event: { cls: 'border-rose-500 bg-rose-500/10 text-rose-700 dark:text-rose-300', icon: AlertTriangle, title: 'ผิดงาน' },
   multiple: { cls: 'border-amber-500 bg-amber-500/10 text-amber-700 dark:text-amber-300', icon: AlertTriangle, title: 'สมัครหลายงาน' },
+  special: { cls: 'border-violet-500 bg-violet-500/10 text-violet-700 dark:text-violet-300', icon: CheckCircle2, title: 'บัตรพิเศษ — ผ่านได้' },
   not_found: { cls: 'border-rose-500 bg-rose-500/10 text-rose-700 dark:text-rose-300', icon: XCircle, title: 'ไม่พบข้อมูล' },
 };
 
@@ -263,7 +264,7 @@ export default function CheckinScannerPanel() {
         });
         setResult({ ...r, code });
         setLog((prev) => [{ ...r, code, id: now, at: now }, ...prev].slice(0, 30));
-        if (soundRef.current) beep(r.kind === 'ok');
+        if (soundRef.current) beep(r.kind === 'ok' || r.kind === 'special');
         if ('vibrate' in navigator) navigator.vibrate?.(r.kind === 'ok' ? 80 : [60, 60, 120]);
         window.clearTimeout(resultTimer.current);
         if (r.kind === 'ok') {

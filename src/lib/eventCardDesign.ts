@@ -125,6 +125,8 @@ export type CardHolder = {
   csIndex?: number | null;
   /** รูปโปรไฟล์ผ่าน /api/card-photo/<token> (โดเมนเดียวกัน วาดลง canvas ได้) — null = ไม่มีรูป */
   photoUrl?: string | null;
+  /** แถบเฉียงมุมบัตรของบัตรพิเศษ (เช่น STAFF สีแดง) — ไม่มี = บัตรผู้เข้าร่วมปกติ */
+  band?: { text: string; color: string } | null;
 };
 
 export const ROLE_LABEL: Record<CardHolder['role'], string> = {

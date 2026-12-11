@@ -9,6 +9,7 @@ import { mapApplication, mapForm } from '@/lib/signup';
 import { buddyRoleLabel } from '@/lib/signupBuddy';
 import { formatThai } from '@/lib/datetime';
 import EventCard from '@/components/event/EventCard';
+import { buildSpecialHolder, getEventBaseDesign, loadSpecialCard, specialCardDesign, specialPhotoUrls, verifySpecialCardToken } from '@/lib/specialCards';
 import ContactLinksBar from '@/components/event/ContactLinksBar';
 import CheckinPanel from './CheckinPanel';
 
@@ -24,7 +25,7 @@ type Props = { params: Promise<{ token: string }> };
 type Verdict =
   | { kind: 'invalid'; message: string }
   | {
-      kind: 'ok' | 'void' | 'pending';
+      kind: 'ok' | 'void' | 'pending' | 'special';
       message: string;
       token: string;
       eventTitle: string;
@@ -36,7 +37,38 @@ type Verdict =
       design: typeof DEFAULT_CARD_DESIGN;
     };
 
+async function resolveSpecial(token: string, id: number): Promise<Verdict> {
+  const sc = await loadSpecialCard(id);
+  if (!sc) return { kind: 'invalid', message: 'ไม่พบบัตรนี้ในระบบ (อาจถูกลบไปแล้ว)' };
+  const h = await headers();
+  const origin = `${h.get('x-forwarded-proto') ?? 'https'}://${h.get('x-forwarded-host') ?? h.get('host')}`;
+  const [base, photos] = await Promise.all([
+    getEventBaseDesign(sc.eventKey),
+    specialPhotoUrls([sc.card], new Map([[sc.type.id, sc.type]])),
+  ]);
+  const design = specialCardDesign(base, sc.type);
+  const card = buildSpecialHolder(sc.card, sc.type, origin, photos.get(sc.card.id) ?? null);
+  const label = sc.type.title && sc.type.title !== sc.type.label ? `${sc.type.label} · ${sc.type.title}` : sc.type.label;
+  const common = {
+    token,
+    eventTitle: design.title || sc.eventKey,
+    name: sc.card.name,
+    studentId: design.showStudentId ? sc.card.studentId || null : null,
+    role: sc.card.position ? `${label} · ${sc.card.position}` : label,
+    checkedInAt: sc.card.checkedInAt,
+    card,
+    design,
+  };
+  if (sc.card.revoked) return { ...common, kind: 'void', message: `บัตร ${sc.type.label} นี้ถูกยกเลิกแล้ว` };
+  return { ...common, kind: sc.type.allowCheckin ? 'ok' : 'special', message: `บัตร ${sc.type.label} ถูกต้อง` };
+}
+
 async function resolve(token: string): Promise<Verdict> {
+  const specialId = verifySpecialCardToken(token);
+  if (specialId) {
+    if (!isDbConfigured()) return { kind: 'invalid', message: 'ระบบยังไม่พร้อมใช้งาน' };
+    return resolveSpecial(token, specialId);
+  }
   const appId = verifyCardToken(token);
   if (!appId) return { kind: 'invalid', message: 'บัตรนี้ไม่ถูกต้อง หรือถูกแก้ไข' };
   if (!isDbConfigured()) return { kind: 'invalid', message: 'ระบบยังไม่พร้อมใช้งาน' };
@@ -78,6 +110,7 @@ async function resolve(token: string): Promise<Verdict> {
 
 const TONE = {
   ok: { icon: BadgeCheck, cls: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300' },
+  special: { icon: BadgeCheck, cls: 'border-violet-500/30 bg-violet-500/10 text-violet-700 dark:text-violet-300' },
   pending: { icon: Clock3, cls: 'border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300' },
   void: { icon: ShieldX, cls: 'border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300' },
   invalid: { icon: CircleAlert, cls: 'border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300' },
@@ -135,7 +168,7 @@ export default async function CardVerifyPage({ params }: Props) {
               </dl>
               {v.kind === 'ok' && <CheckinPanel token={v.token} initialCheckedInAt={v.checkedInAt} />}
             </div>
-            {v.card && <EventCard design={v.design} holder={v.card} downloadable={false} />}
+            {v.card && <EventCard design={v.design} holder={v.card} downloadable={Boolean(v.card.band) && v.kind !== 'void'} />}
           </>
         )}
 

@@ -373,11 +373,13 @@ export function drawBadgeFront(
   drawEmblem(ctx, design.emblem, 56, 90, 84);
   ctx.fillStyle = '#fff';
   ctx.textBaseline = 'alphabetic';
-  const title = fitText(ctx, design.title, BADGE_W - hx - 48, 800, 40, display, 26);
+  // บัตรพิเศษมีแถบเฉียงมุมขวาบน → เว้นที่ให้หัวบัตร
+  const bandPad = holder.band ? 96 : 0;
+  const title = fitText(ctx, design.title, BADGE_W - hx - 48 - bandPad, 800, 40, display, 26);
   ctx.font = `800 ${title.size}px ${display}`;
   ctx.fillText(title.text, hx, 134);
   ctx.globalAlpha = 0.86;
-  const sub = fitText(ctx, design.subtitle, BADGE_W - hx - 48, 600, 22, body, 16);
+  const sub = fitText(ctx, design.subtitle, BADGE_W - hx - 48 - bandPad, 600, 22, body, 16);
   ctx.font = `600 ${sub.size}px ${body}`;
   ctx.fillText(sub.text, hx, 170);
   ctx.globalAlpha = 1;
@@ -563,8 +565,42 @@ export function drawBadgeFront(
   // ตราโฮโลแกรม: ทับมุมรูป (แบบบัตรประจำตัวจริง) หรือมุมขวาล่างเมื่อไม่มีรูป
   if (withPhoto) holoSeal(ctx, PHOTO.x + PHOTO.w - 6, PHOTO.y + PHOTO.h - 6, 30, design);
   else holoSeal(ctx, 560, 918, 40, design);
+  if (holder.band) drawCornerBand(ctx, holder.band, display);
 
   ctx.restore();
+  ctx.restore();
+}
+
+/** แถบเฉียงมุมขวาบนของบัตรพิเศษ (STAFF / VIP …) — เห็นชัดจากระยะไกล */
+function drawCornerBand(ctx: Ctx, band: { text: string; color: string }, display: string) {
+  ctx.save();
+  ctx.translate(BADGE_W - 100, 100);
+  ctx.rotate(Math.PI / 4);
+  const w = 420;
+  const h = 64;
+  ctx.shadowColor = 'rgba(2,6,23,0.35)';
+  ctx.shadowBlur = 14;
+  ctx.shadowOffsetY = 4;
+  ctx.fillStyle = band.color;
+  ctx.fillRect(-w / 2, -h / 2, w, h);
+  ctx.shadowColor = 'transparent';
+  // เส้นขอบบาง ๆ แบบริบบิ้น
+  ctx.strokeStyle = 'rgba(255,255,255,0.55)';
+  ctx.lineWidth = 2;
+  ctx.setLineDash([6, 5]);
+  ctx.beginPath();
+  ctx.moveTo(-w / 2, -h / 2 + 7);
+  ctx.lineTo(w / 2, -h / 2 + 7);
+  ctx.moveTo(-w / 2, h / 2 - 7);
+  ctx.lineTo(w / 2, h / 2 - 7);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.fillStyle = '#ffffff';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const f = fitText(ctx, band.text, 190, 900, 32, display, 18);
+  ctx.font = `900 ${f.size}px ${display}`;
+  ctx.fillText(f.text, 0, 2);
   ctx.restore();
 }
 

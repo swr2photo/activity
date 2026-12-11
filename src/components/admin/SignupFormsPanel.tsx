@@ -28,6 +28,8 @@ import {
   Save,
   Search,
   ShieldCheck,
+  IdCard,
+  BadgeCheck,
   Trash2,
   UserPlus,
   Users,
@@ -90,6 +92,8 @@ const EventMatchPanel = dynamic(() => import('./signup/EventMatchPanel'), { ssr:
 const CoverUploader = dynamic(() => import('./signup/CoverUploader'), { ssr: false, loading: () => <Skeleton className="aspect-[16/6] w-full rounded-xl" /> });
 const AnnouncementsPanel = dynamic(() => import('./signup/AnnouncementsPanel'), { ssr: false, loading: () => <Skeleton className="h-64 rounded-2xl" /> });
 const EventCardDesigner = dynamic(() => import('./signup/EventCardDesigner'), { ssr: false, loading: () => <Skeleton className="h-[32rem] rounded-2xl" /> });
+const ApplicantCardDialog = dynamic(() => import('./signup/ApplicantCardDialog'), { ssr: false });
+const SpecialCardsPanel = dynamic(() => import('./signup/SpecialCardsPanel'), { ssr: false, loading: () => <Skeleton className="h-96 rounded-2xl" /> });
 const MasterSheetPanel = dynamic(() => import('./signup/MasterSheetPanel'), { ssr: false, loading: () => <Skeleton className="h-96 rounded-2xl" /> });
 
 type NotApplied = { student_id: string; title: string | null; first_name: string; last_name: string; linked: boolean };
@@ -1271,9 +1275,30 @@ function FormEditor({
           />
         )}
         {tab === 'match' && form.eventKey && <EventMatchPanel eventKey={form.eventKey} />}
-        {tab === 'card' && form.eventKey && <EventCardDesigner eventKey={form.eventKey} form={form} />}
+        {tab === 'card' && form.eventKey && <CardTab eventKey={form.eventKey} form={form} />}
       </CardContent>
     </Card>
+  );
+}
+
+/* ---------------------------------- บัตร ---------------------------------- */
+
+/** แท็บบัตร: บัตรผู้สมัครของฟอร์มนี้ / บัตรพิเศษของทั้งงาน (STAFF, VIP …) */
+function CardTab({ eventKey, form }: { eventKey: string; form: AdminForm }) {
+  const [view, setView] = useState<'applicant' | 'special'>('applicant');
+  return (
+    <div className="space-y-4">
+      <Segmented
+        value={view}
+        onChange={setView}
+        className="max-w-md"
+        options={[
+          { value: 'applicant', label: <><IdCard className="h-3.5 w-3.5" /> บัตรผู้สมัคร</> },
+          { value: 'special', label: <><BadgeCheck className="h-3.5 w-3.5" /> บัตรพิเศษ (STAFF ฯลฯ)</> },
+        ]}
+      />
+      {view === 'applicant' ? <EventCardDesigner eventKey={eventKey} form={form} /> : <SpecialCardsPanel eventKey={eventKey} />}
+    </div>
   );
 }
 
@@ -1290,6 +1315,7 @@ function Applicants({ form }: { form: AdminForm }) {
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [expanded, setExpanded] = useState<number | null>(null);
   const [editingApp, setEditingApp] = useState<AdminApplication | null>(null);
+  const [cardApp, setCardApp] = useState<AdminApplication | null>(null);
   const [addOpen, setAddOpen] = useState(false);
   const [addPrefill, setAddPrefill] = useState<NotApplied | null>(null);
   const [importOpen, setImportOpen] = useState(false);
@@ -1677,6 +1703,11 @@ function Applicants({ form }: { form: AdminForm }) {
                         <Button size="sm" variant="outline" disabled={busy} onClick={() => setEditingApp(a)} className="h-8">
                           <Pencil className="h-3.5 w-3.5" /> แก้ไขข้อมูล
                         </Button>
+                        {form.eventKey && (
+                          <Button size="sm" variant="outline" onClick={() => setCardApp(a)} className="h-8">
+                            <IdCard className="h-3.5 w-3.5" /> ดูบัตร
+                          </Button>
+                        )}
                         <Button
                           size="sm"
                           variant="ghost"
@@ -1694,6 +1725,16 @@ function Applicants({ form }: { form: AdminForm }) {
             })}
           </div>
         </div>
+      )}
+
+      {cardApp && form.eventKey && (
+        <ApplicantCardDialog
+          eventKey={form.eventKey}
+          formId={form.id}
+          appId={cardApp.id}
+          name={`${cardApp.title ?? ''}${cardApp.firstName} ${cardApp.lastName}`.trim()}
+          onClose={() => setCardApp(null)}
+        />
       )}
 
       {editingApp && (

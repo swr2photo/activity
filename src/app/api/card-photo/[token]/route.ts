@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSql, isDbConfigured } from '@/lib/db';
 import { fetchCardPhotoBytes, getCardDesign, resolveCardPhotoSource, verifyCardToken } from '@/lib/eventCard';
+import { loadSpecialCard, verifySpecialCardToken } from '@/lib/specialCards';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -17,8 +18,23 @@ const notFound = () => new NextResponse(null, { status: 404, headers: { 'Cache-C
 export async function GET(_req: NextRequest, { params }: Ctx) {
   try {
     const { token } = await params;
+    if (!isDbConfigured()) return notFound();
+
+    // บัตรพิเศษ (STAFF ฯลฯ): รูปจากรหัสนักศึกษา/อีเมลที่แอดมินกรอก — เฉพาะประเภทที่เปิดแสดงรูป และบัตรยังไม่ถูกยกเลิก
+    const specialId = verifySpecialCardToken(token);
+    if (specialId) {
+      const sc = await loadSpecialCard(specialId);
+      if (!sc || sc.card.revoked || !sc.type.showPhoto || !(sc.card.studentId || sc.card.email)) return notFound();
+      const src = await resolveCardPhotoSource({ studentId: sc.card.studentId || null, email: sc.card.email || null });
+      const img = src ? await fetchCardPhotoBytes(src) : null;
+      if (!img) return notFound();
+      return new NextResponse(img.bytes as BodyInit, {
+        headers: { 'Content-Type': img.type, 'Cache-Control': 'private, max-age=86400', 'X-Content-Type-Options': 'nosniff' },
+      });
+    }
+
     const appId = verifyCardToken(token);
-    if (!appId || !isDbConfigured()) return notFound();
+    if (!appId) return notFound();
 
     const [row] = (await getSql()`
       select a.firebase_uid, a.student_id, a.email, a.status, a.attending, f.id as form_id, f.event_key

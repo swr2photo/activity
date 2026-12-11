@@ -11,6 +11,7 @@ import 'server-only';
 import { after } from 'next/server';
 import { getSql } from '@/lib/db';
 import { getCardDesign, verifyCardToken } from '@/lib/eventCard';
+import { loadSpecialCard, verifySpecialCardToken } from '@/lib/specialCards';
 import { ROLE_LABEL } from '@/lib/eventCardDesign';
 import { publishRealtime, RealtimeChannel } from '@/lib/realtime';
 import { getAdminDb, FieldValue, isFirebaseAdminConfigured } from '@/lib/firebaseAdmin';
@@ -24,6 +25,7 @@ export type CheckinResultKind =
   | 'void' // ยกเลิก/ไม่ผ่าน/แจ้งไม่เข้าร่วม
   | 'wrong_event' // เป็นผู้สมัครของงานอื่น
   | 'multiple' // รหัสนี้สมัครหลายงาน — ต้องเลือกงานก่อน
+  | 'special' // บัตรพิเศษ (STAFF ฯลฯ) ที่ไม่ต้องลงเวลา — ผ่านได้
   | 'not_found'; // อ่านไม่ออก / ไม่มีในระบบ
 
 export type CheckinPerson = {
@@ -45,6 +47,7 @@ export type CheckinResult = {
 
 export type ParsedCode =
   | { kind: 'card'; appId: number }
+  | { kind: 'special'; id: number }
   | { kind: 'student'; studentId: string }
   | { kind: 'invalid' };
 
@@ -60,6 +63,8 @@ export function parseScanCode(raw: string): ParsedCode {
   const token = m ? decodeURIComponent(m[1]) : text;
   const appId = verifyCardToken(token);
   if (appId) return { kind: 'card', appId };
+  const specialId = verifySpecialCardToken(token);
+  if (specialId) return { kind: 'special', id: specialId };
 
   const email = /^(\d{8,12})@psu\.ac\.th$/i.exec(text);
   if (email) return { kind: 'student', studentId: email[1] };
@@ -156,6 +161,8 @@ export async function scanCheckIn(
     return { kind: 'not_found', message: 'อ่าน QR ไม่ได้ หรือไม่ใช่บัตรเข้างานของระบบนี้' };
   }
 
+  if (parsed.kind === 'special') return scanSpecialCard(parsed.id, scope, actor);
+
   let row: Row;
   if (parsed.kind === 'card') {
     const found = await loadByAppId(parsed.appId);
@@ -233,8 +240,56 @@ export async function scanCheckIn(
   return { kind: 'ok', message: 'เช็กอินสำเร็จ', person, checkedInAt: iso(updated.checked_in_at) };
 }
 
-/** ยกเลิกการเช็กอิน (กรณีสแกนผิดคน) */
+/**
+ * บัตรพิเศษ (STAFF/VIP …): ตรวจงาน + สถานะ แล้วลงเวลาเข้างานครั้งแรก (ถ้าประเภทนั้นให้ลงเวลา)
+ * appId ในผลลัพธ์เป็นค่าลบ (-id) เพื่อไม่ชนกับใบสมัคร และใช้ยกเลิกเช็กอินได้
+ */
+async function scanSpecialCard(id: number, scope: CheckinScope, actor: Actor): Promise<CheckinResult> {
+  const sc = await loadSpecialCard(id);
+  if (!sc) return { kind: 'not_found', message: 'ไม่พบบัตรนี้ในระบบ (อาจถูกลบไปแล้ว)' };
+  const label = sc.type.title && sc.type.title !== sc.type.label ? `${sc.type.label} · ${sc.type.title}` : sc.type.label;
+  const person: CheckinPerson = {
+    appId: -sc.card.id,
+    name: sc.card.name,
+    studentId: sc.card.studentId || null,
+    role: label,
+    formId: '',
+    formTitle: sc.card.position ? `${label} · ${sc.card.position}` : label,
+    status: 'special',
+  };
+  let scopeEvent = scope.eventKey ?? null;
+  if (!scopeEvent && scope.formId) {
+    const [f] = (await getSql()`select event_key from signup_forms where id = ${scope.formId}`) as Array<{ event_key: string | null }>;
+    scopeEvent = f?.event_key ?? null;
+    if (!scopeEvent) return { kind: 'wrong_event', message: `บัตร ${sc.type.label} นี้เป็นของงานอื่น`, person };
+  }
+  if (scopeEvent && scopeEvent !== sc.eventKey) {
+    return { kind: 'wrong_event', message: `บัตร ${sc.type.label} นี้เป็นของงานอื่น`, person };
+  }
+  if (sc.card.revoked) return { kind: 'void', message: `บัตร ${sc.type.label} นี้ถูกยกเลิกแล้ว`, person };
+  if (!sc.type.allowCheckin) {
+    return { kind: 'special', message: `บัตร ${label} — ผ่านได้`, person, checkedInAt: sc.card.checkedInAt };
+  }
+  if (sc.card.checkedInAt) {
+    return { kind: 'already', message: `บัตร ${sc.type.label} — เช็กอินไปแล้ว`, person, checkedInAt: sc.card.checkedInAt };
+  }
+  const [updated] = (await getSql()`
+    update event_special_cards set checked_in_at = now(), updated_at = now()
+    where id = ${sc.card.id} and checked_in_at is null and not revoked
+    returning checked_in_at
+  `) as Array<{ checked_in_at: string }>;
+  if (!updated) return { kind: 'already', message: `บัตร ${sc.type.label} — เช็กอินไปแล้ว`, person, checkedInAt: sc.card.checkedInAt };
+  audit('CHECKIN_SCAN_SPECIAL', actor, { cardId: sc.card.id, eventKey: sc.eventKey, type: sc.type.label });
+  return { kind: 'ok', message: `เช็กอินสำเร็จ (บัตร ${sc.type.label})`, person, checkedInAt: iso(updated.checked_in_at) };
+}
+
+/** ยกเลิกการเช็กอิน (กรณีสแกนผิดคน) — appId ติดลบ = บัตรพิเศษ */
 export async function undoCheckIn(appId: number, actor: Actor): Promise<boolean> {
+  if (appId < 0) {
+    const rows = await getSql()`update event_special_cards set checked_in_at = null, updated_at = now() where id = ${-appId} and checked_in_at is not null returning id`;
+    if (rows.length) audit('CHECKIN_UNDO_SPECIAL', actor, { cardId: -appId });
+    return rows.length > 0;
+  }
   const [row] = (await getSql()`
     update signup_applications set checked_in_at = null
     where id = ${appId} and checked_in_at is not null
