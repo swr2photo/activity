@@ -8,7 +8,12 @@
  * ฝั่งเซิร์ฟเวอร์เท่านั้น — ห้าม import จาก client component
  */
 import 'server-only';
-import { neon, type NeonQueryFunction } from '@neondatabase/serverless';
+import { neon, neonConfig, type NeonQueryFunction } from '@neondatabase/serverless';
+import { makeRetryingFetch } from '@/lib/dbRetry';
+
+// การเชื่อมต่อ Neon หลุดชั่วคราว (fetch failed / ECONNRESET / ETIMEDOUT) → ลองใหม่อัตโนมัติสูงสุด 2 ครั้ง
+// คำสั่งเขียนลองใหม่เฉพาะเมื่อแน่ใจว่ายังไม่ถึงเซิร์ฟเวอร์ (กันข้อมูลซ้ำ) — ดู src/lib/dbRetry.ts
+neonConfig.fetchFunction = makeRetryingFetch();
 
 let client: NeonQueryFunction<false, false> | null = null;
 
