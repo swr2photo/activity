@@ -508,7 +508,16 @@ create table if not exists event_card_types (
   created_at      timestamptz not null default now(),
   updated_at      timestamptz not null default now()
 );
+alter table event_card_types add column if not exists style jsonb not null default '{}'::jsonb;
 create index if not exists event_card_types_event_idx on event_card_types (event_key, sort);
+
+-- รูปลายกำหนดเองของประเภทบัตรพิเศษ (เสิร์ฟที่ /api/card-art/<type_id>)
+create table if not exists event_card_type_art (
+  type_id    uuid primary key references event_card_types (id) on delete cascade,
+  mime       text not null,
+  data_b64   text not null,
+  updated_at timestamptz not null default now()
+);
 
 create table if not exists event_special_cards (
   id            bigserial primary key,

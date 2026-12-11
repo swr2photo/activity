@@ -50,3 +50,30 @@ test('special card holder carries the band, position and serial', () => {
   assert.equal(h.serial, 'STAFF-0007');
   assert.equal(specialSerial('V.I.P', 12), 'VIP-0012');
 });
+
+test('normalizeSpecialStyle keeps valid choices and needs both custom colours', async () => {
+  const { normalizeSpecialStyle, DEFAULT_SPECIAL_STYLE } = await import('./specialCardDesign.ts');
+  assert.deepEqual(normalizeSpecialStyle(undefined), DEFAULT_SPECIAL_STYLE);
+  const s = normalizeSpecialStyle({ layout: 'classic', pattern: 'hex', foil: 'rose', colorFrom: '#112233', colorTo: '#AABBCC', photoShape: 'rounded', imageVersion: 5, imageOpacity: 3 });
+  assert.equal(s.layout, 'classic');
+  assert.equal(s.pattern, 'hex');
+  assert.equal(s.foil, 'rose');
+  assert.equal(s.colorTo, '#aabbcc');
+  assert.equal(s.photoShape, 'rounded');
+  assert.equal(s.imageVersion, 5);
+  assert.equal(s.imageOpacity, 1);
+  const half = normalizeSpecialStyle({ colorFrom: '#112233', pattern: 'nope', foil: 'x' });
+  assert.equal(half.colorFrom, null, 'one colour alone is ignored');
+  assert.equal(half.pattern, 'guilloche');
+  assert.equal(half.foil, 'gold');
+});
+
+test('specialCardDesign exposes the render style and artwork url', async () => {
+  const { specialCardDesign, DEFAULT_SPECIAL_STYLE } = await import('./specialCardDesign.ts');
+  const t = { id: 'abc', label: 'STAFF', title: 'ทีมงาน', theme: 'midnight' as const, footerNote: '', showPhoto: true, showStudentId: false };
+  const withArt = specialCardDesign(DEFAULT_CARD_DESIGN, { ...t, style: { ...DEFAULT_SPECIAL_STYLE, imageVersion: 42 } });
+  assert.equal(withArt.special?.imageUrl, '/api/card-art/abc?v=42');
+  assert.equal(withArt.special?.label, 'STAFF');
+  assert.equal(specialCardDesign(DEFAULT_CARD_DESIGN, { ...t, style: DEFAULT_SPECIAL_STYLE }).special?.imageUrl, null);
+  assert.equal(specialCardDesign(DEFAULT_CARD_DESIGN, t, 'data:image/png;base64,AA').special?.imageUrl, 'data:image/png;base64,AA');
+});

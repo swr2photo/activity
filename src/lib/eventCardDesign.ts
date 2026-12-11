@@ -38,6 +38,24 @@ export type CardDesign = {
   finish: CardFinish;
   /** แสดงสายคล้องคอและตัวหนีบโลหะในมุมมอง 3 มิติ */
   lanyard: boolean;
+  /** เฉพาะบัตรพิเศษ (STAFF ฯลฯ): หน้าตาที่ตั้งต่อประเภท — บัตรผู้เข้าร่วมไม่มีค่านี้ */
+  special?: SpecialRender;
+};
+
+/** ค่าที่ใช้วาดบัตรพิเศษ (สร้างจาก specialCardDesign) */
+export type SpecialRender = {
+  layout: 'premium' | 'classic';
+  pattern: 'guilloche' | 'hex' | 'carbon' | 'topo' | 'rays' | 'diamond' | 'waves' | 'none';
+  foil: 'gold' | 'silver' | 'rose' | 'holo';
+  colorFrom: string | null;
+  colorTo: string | null;
+  photoShape: 'circle' | 'rounded';
+  imageVersion: number | null;
+  imageOpacity: number;
+  label: string;
+  title: string;
+  /** รูปลายกำหนดเอง (โดเมนเดียวกัน หรือ data: URL) */
+  imageUrl: string | null;
 };
 
 export type CardFinish = 'gloss' | 'matte' | 'holo';

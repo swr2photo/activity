@@ -4,12 +4,14 @@ import { DbNotConfiguredError } from '@/lib/db';
 import { slugifyEventKey } from '@/lib/signup';
 import {
   addSpecialCards,
+  deleteSpecialArt,
   deleteSpecialCard,
   deleteSpecialType,
   getEventBaseDesign,
   listSpecialCards,
   listSpecialTypes,
   makeSpecialCardToken,
+  saveSpecialArt,
   saveSpecialType,
   specialPhotoUrls,
   updateSpecialCard,
@@ -63,6 +65,8 @@ export async function GET(req: NextRequest, { params }: Ctx) {
  *  add_cards   { typeId, people: [...] } ออกบัตรหลายใบ
  *  update_card { id, card }             แก้ข้อมูลบัตร / ยกเลิก-คืนสิทธิ์ (revoked)
  *  delete_card { id }
+ *  save_art    { typeId, dataUrl }      อัปโหลดรูปลายกำหนดเองของประเภท (WebP/JPEG/PNG ย่อแล้ว)
+ *  delete_art  { typeId }
  */
 export async function POST(req: NextRequest, { params }: Ctx) {
   try {
@@ -104,6 +108,21 @@ export async function POST(req: NextRequest, { params }: Ctx) {
           revoked: typeof raw.revoked === 'boolean' ? raw.revoked : undefined,
         });
         if (!updated) return NextResponse.json({ error: 'ไม่พบบัตร' }, { status: 404 });
+        break;
+      }
+      case 'save_art': {
+        const typeId = typeof b.typeId === 'string' && UUID_RE.test(b.typeId) ? b.typeId : null;
+        if (!typeId) return NextResponse.json({ error: 'เลือกประเภทบัตรก่อน' }, { status: 422 });
+        try {
+          if (!(await saveSpecialArt(key, typeId, String(b.dataUrl || '')))) return NextResponse.json({ error: 'ไม่พบประเภทบัตร' }, { status: 404 });
+        } catch (e) {
+          return NextResponse.json({ error: e instanceof Error ? e.message : 'อัปโหลดรูปไม่สำเร็จ' }, { status: 422 });
+        }
+        break;
+      }
+      case 'delete_art': {
+        const typeId = typeof b.typeId === 'string' && UUID_RE.test(b.typeId) ? b.typeId : null;
+        if (!typeId || !(await deleteSpecialArt(key, typeId))) return NextResponse.json({ error: 'ไม่พบประเภทบัตร' }, { status: 404 });
         break;
       }
       case 'delete_card':

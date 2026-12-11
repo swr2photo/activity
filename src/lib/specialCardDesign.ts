@@ -18,6 +18,82 @@ export const SPECIAL_BAND_COLORS = [
   '#0f172a',
 ] as const;
 
+/** ลวดลายพื้นบัตรพิเศษ */
+export const SPECIAL_PATTERNS = ['guilloche', 'hex', 'carbon', 'topo', 'rays', 'diamond', 'waves', 'none'] as const;
+export type SpecialPattern = (typeof SPECIAL_PATTERNS)[number];
+export const SPECIAL_PATTERN_LABEL: Record<SpecialPattern, string> = {
+  guilloche: 'ลายนิรภัย',
+  hex: 'รังผึ้ง',
+  carbon: 'คาร์บอน',
+  topo: 'เส้นภูมิประเทศ',
+  rays: 'รัศมี',
+  diamond: 'ข้าวหลามตัด',
+  waves: 'คลื่น',
+  none: 'เรียบ',
+};
+
+/** สีเคลือบโลหะของตัวอักษร/ขอบ */
+export const SPECIAL_FOILS = ['gold', 'silver', 'rose', 'holo'] as const;
+export type SpecialFoil = (typeof SPECIAL_FOILS)[number];
+export const SPECIAL_FOIL_LABEL: Record<SpecialFoil, string> = { gold: 'ทอง', silver: 'เงิน', rose: 'โรสโกลด์', holo: 'โฮโลแกรม' };
+export const FOIL_STOPS: Record<SpecialFoil, readonly string[]> = {
+  gold: ['#8a6a1c', '#f7e39b', '#c9a03a', '#fff6d6', '#a8822a'],
+  silver: ['#5f6b78', '#eef2f7', '#a3adb9', '#ffffff', '#727d8a'],
+  rose: ['#8a4656', '#f9cfd8', '#c0808c', '#fff0f3', '#9a5664'],
+  holo: ['#a5b4fc', '#67e8f9', '#86efac', '#fde68a', '#f9a8d4'],
+};
+
+/** หน้าตาบัตรพิเศษ (ตั้งได้ต่อประเภท) */
+export type SpecialStyle = {
+  /** premium = แบบใหม่ ป้ายใหญ่เคลือบโลหะ + แถบข้าง / classic = แบบบัตรผู้เข้าร่วม + แถบมุม */
+  layout: 'premium' | 'classic';
+  pattern: SpecialPattern;
+  foil: SpecialFoil;
+  /** สีไล่เฉดกำหนดเอง (ว่าง = ใช้สีบัตรที่เลือก) */
+  colorFrom: string | null;
+  colorTo: string | null;
+  photoShape: 'circle' | 'rounded';
+  /** รูปลายกำหนดเองที่อัปโหลด (เลขเวอร์ชัน — null = ไม่มี) */
+  imageVersion: number | null;
+  /** ความเข้มของรูปลายบนบัตร 0.1–1 */
+  imageOpacity: number;
+};
+
+export const DEFAULT_SPECIAL_STYLE: SpecialStyle = {
+  layout: 'premium',
+  pattern: 'guilloche',
+  foil: 'gold',
+  colorFrom: null,
+  colorTo: null,
+  photoShape: 'circle',
+  imageVersion: null,
+  imageOpacity: 0.45,
+};
+
+const HEX_COLOR = /^#[0-9a-f]{6}$/i;
+export function normalizeSpecialStyle(raw: unknown): SpecialStyle {
+  const d = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const color = (v: unknown) => (typeof v === 'string' && HEX_COLOR.test(v) ? v.toLowerCase() : null);
+  const from = color(d.colorFrom);
+  const to = color(d.colorTo);
+  const op = Number(d.imageOpacity);
+  const ver = Number(d.imageVersion);
+  return {
+    layout: d.layout === 'classic' ? 'classic' : 'premium',
+    pattern: (SPECIAL_PATTERNS as readonly string[]).includes(String(d.pattern)) ? (d.pattern as SpecialPattern) : DEFAULT_SPECIAL_STYLE.pattern,
+    foil: (SPECIAL_FOILS as readonly string[]).includes(String(d.foil)) ? (d.foil as SpecialFoil) : DEFAULT_SPECIAL_STYLE.foil,
+    // ต้องมีครบทั้งสองสีจึงใช้สีกำหนดเอง
+    colorFrom: from && to ? from : null,
+    colorTo: from && to ? to : null,
+    photoShape: d.photoShape === 'rounded' ? 'rounded' : 'circle',
+    imageVersion: Number.isSafeInteger(ver) && ver > 0 ? ver : null,
+    imageOpacity: Number.isFinite(op) ? Math.min(1, Math.max(0.1, Math.round(op * 100) / 100)) : DEFAULT_SPECIAL_STYLE.imageOpacity,
+  };
+}
+
+/** URL รูปลายกำหนดเองของประเภทบัตร (โดเมนเดียวกัน วาดลง canvas ได้) */
+export const specialArtUrl = (typeId: string, version: number | null) => (version ? `/api/card-art/${typeId}?v=${version}` : null);
+
 export type SpecialCardType = {
   id: string;
   eventKey: string;
@@ -34,6 +110,7 @@ export type SpecialCardType = {
   /** สแกนบัตรนี้ที่จุดลงทะเบียนแล้วบันทึกเวลาเข้างาน */
   allowCheckin: boolean;
   sort: number;
+  style: SpecialStyle;
 };
 
 export type SpecialCard = {
@@ -53,11 +130,39 @@ export type SpecialCard = {
   appId: number | null;
 };
 
-export const SPECIAL_TYPE_PRESETS: Array<Pick<SpecialCardType, 'label' | 'title' | 'theme' | 'bandColor' | 'footerNote'>> = [
-  { label: 'STAFF', title: 'ทีมงาน', theme: 'midnight', bandColor: '#dc2626', footerNote: 'ทีมงานผู้จัดกิจกรรม' },
-  { label: 'VIP', title: 'แขกรับเชิญ', theme: 'gold', bandColor: '#0f172a', footerNote: 'แขกรับเชิญพิเศษ' },
-  { label: 'MEDIA', title: 'ช่างภาพ / สื่อ', theme: 'ocean', bandColor: '#2563eb', footerNote: 'ถ่ายภาพและสื่อของงาน' },
-  { label: 'JUDGE', title: 'กรรมการ', theme: 'sunset', bandColor: '#7c3aed', footerNote: 'กรรมการตัดสิน' },
+export const SPECIAL_TYPE_PRESETS: Array<Pick<SpecialCardType, 'label' | 'title' | 'theme' | 'bandColor' | 'footerNote' | 'style'>> = [
+  {
+    label: 'STAFF',
+    title: 'ทีมงาน',
+    theme: 'midnight',
+    bandColor: '#dc2626',
+    footerNote: 'ALL ACCESS · เข้าได้ทุกพื้นที่',
+    style: { ...DEFAULT_SPECIAL_STYLE, pattern: 'guilloche', foil: 'gold', colorFrom: '#0b1026', colorTo: '#312e81' },
+  },
+  {
+    label: 'VIP',
+    title: 'แขกรับเชิญ',
+    theme: 'gold',
+    bandColor: '#b8860b',
+    footerNote: 'แขกรับเชิญพิเศษ',
+    style: { ...DEFAULT_SPECIAL_STYLE, pattern: 'diamond', foil: 'gold', colorFrom: '#0a0a0a', colorTo: '#3f3f46' },
+  },
+  {
+    label: 'MEDIA',
+    title: 'ช่างภาพ / สื่อ',
+    theme: 'ocean',
+    bandColor: '#2563eb',
+    footerNote: 'ถ่ายภาพและสื่อของงาน',
+    style: { ...DEFAULT_SPECIAL_STYLE, pattern: 'topo', foil: 'silver', colorFrom: '#0c1a33', colorTo: '#1d4ed8' },
+  },
+  {
+    label: 'JUDGE',
+    title: 'กรรมการ',
+    theme: 'sunset',
+    bandColor: '#7c3aed',
+    footerNote: 'กรรมการตัดสิน',
+    style: { ...DEFAULT_SPECIAL_STYLE, pattern: 'hex', foil: 'rose', colorFrom: '#1e0b2b', colorTo: '#6d28d9' },
+  },
 ];
 
 const str = (v: unknown, max: number, fallback = '') => (typeof v === 'string' ? v.trim().slice(0, max) : fallback);
@@ -65,6 +170,7 @@ const HEX = /^#[0-9a-f]{6}$/i;
 
 /** ตรวจ/เติมค่าประเภทบัตรจากข้อมูลที่ส่งมา (ไม่ไว้ใจข้อมูลจากเบราว์เซอร์) */
 export function normalizeSpecialType(raw: unknown): Omit<SpecialCardType, 'id' | 'eventKey'> | null {
+  // หมายเหตุ: style.imageVersion ตั้งโดยเซิร์ฟเวอร์ตอนอัปโหลดรูปเท่านั้น (ที่ส่งมาจะถูกแทนด้วยค่าที่เก็บไว้)
   const d = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   const label = str(d.label, 14).toUpperCase();
   if (!label) return null;
@@ -80,6 +186,7 @@ export function normalizeSpecialType(raw: unknown): Omit<SpecialCardType, 'id' |
     showStudentId: d.showStudentId === true,
     allowCheckin: d.allowCheckin !== false,
     sort: Number.isFinite(Number(d.sort)) ? Math.max(0, Math.min(999, Math.round(Number(d.sort)))) : 0,
+    style: normalizeSpecialStyle(d.style),
   };
 }
 
@@ -128,8 +235,17 @@ export function parseSpecialPeople(text: string): SpecialPersonInput[] {
     .slice(0, 300);
 }
 
-/** ดีไซน์ของบัตรพิเศษ: ใช้หัวบัตร/วันที่/สถานที่ของบัตรงาน แล้วเปลี่ยนสี ป้าย และตัวเลือกตามประเภท */
-export function specialCardDesign(base: CardDesign, type: Pick<SpecialCardType, 'theme' | 'footerNote' | 'showPhoto' | 'showStudentId'>): CardDesign {
+/**
+ * ดีไซน์ของบัตรพิเศษ: ใช้หัวบัตร/วันที่/สถานที่ของบัตรงาน แล้วเปลี่ยนสี ป้าย ลาย และตัวเลือกตามประเภท
+ * artUrl = รูปลายที่ยังไม่บันทึก (data: URL ตอนแอดมินดูตัวอย่าง) — ไม่ส่ง = ใช้รูปที่อัปโหลดไว้
+ */
+export function specialCardDesign(
+  base: CardDesign,
+  type: Pick<SpecialCardType, 'theme' | 'footerNote' | 'showPhoto' | 'showStudentId'> &
+    Partial<Pick<SpecialCardType, 'id' | 'label' | 'title' | 'style'>>,
+  artUrl?: string | null
+): CardDesign {
+  const style = type.style ?? DEFAULT_SPECIAL_STYLE;
   return {
     ...base,
     theme: type.theme,
@@ -142,6 +258,12 @@ export function specialCardDesign(base: CardDesign, type: Pick<SpecialCardType, 
     nicknameQuestionId: null,
     contactQuestionIds: [],
     requireApproved: false,
+    special: {
+      ...style,
+      label: type.label || 'STAFF',
+      title: type.title ?? '',
+      imageUrl: artUrl !== undefined ? artUrl : type.id ? specialArtUrl(type.id, style.imageVersion) : null,
+    },
   };
 }
 

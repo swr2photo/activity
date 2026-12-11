@@ -6,10 +6,11 @@
  * - QR บนบัตรลงลายเซ็น — สแกนที่เครื่องสแกน/ตู้เช็กอินได้ และเปิดดู/ดาวน์โหลดบัตรจากลิงก์ได้
  */
 import React, { useEffect, useMemo, useState } from 'react';
-import { BadgeCheck, Ban, Copy, Eye, IdCard, Link2, Pencil, Plus, RotateCcw, Save, Search, Trash2, UserPlus, X } from 'lucide-react';
+import { BadgeCheck, Ban, Copy, Eye, IdCard, ImageUp, Link2, Pencil, Plus, RotateCcw, Save, Search, Trash2, UserPlus, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { enqueueSnackbar } from '@/lib/toast';
 import { formatThai } from '@/lib/datetime';
+import { compressImageToDataUrl } from '@/lib/imageCompress';
 import { useConfirm } from '@/components/providers/ConfirmDialogProvider';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -19,7 +20,13 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import EventCard from '@/components/event/EventCard';
 import { CARD_THEMES, type CardDesign, type CardTheme } from '@/lib/eventCardDesign';
 import {
+  DEFAULT_SPECIAL_STYLE,
+  FOIL_STOPS,
   SPECIAL_BAND_COLORS,
+  SPECIAL_FOIL_LABEL,
+  SPECIAL_FOILS,
+  SPECIAL_PATTERN_LABEL,
+  SPECIAL_PATTERNS,
   SPECIAL_TYPE_PRESETS,
   parseSpecialPeople,
   specialCardDesign,
@@ -46,23 +53,38 @@ const EMPTY_TYPE: TypeDraft = {
   showStudentId: false,
   allowCheckin: true,
   sort: 0,
+  style: DEFAULT_SPECIAL_STYLE,
 };
+
+type ArtChange = { kind: 'upload'; dataUrl: string } | { kind: 'remove' } | null;
+const foilCss = (f: keyof typeof FOIL_STOPS) => `linear-gradient(135deg, ${FOIL_STOPS[f].join(', ')})`;
 
 const errMsg = (e: unknown, fallback: string) => (e instanceof Error && e.message ? e.message : fallback);
 
 const typeName = (t: Pick<SpecialCardType, 'label' | 'title'>) => (t.title && t.title !== t.label ? `${t.label} · ${t.title}` : t.label);
 
-function TypeSwatch({ t, className }: { t: Pick<SpecialCardType, 'theme' | 'bandColor' | 'label'>; className?: string }) {
+function TypeSwatch({ t, className }: { t: Pick<SpecialCardType, 'theme' | 'bandColor' | 'label' | 'style'>; className?: string }) {
   const th = CARD_THEMES[t.theme] ?? CARD_THEMES.midnight;
+  const from = t.style.colorFrom ?? th.from;
+  const to = t.style.colorTo ?? th.to;
+  const premium = t.style.layout === 'premium';
   return (
-    <span
-      className={cn('relative block overflow-hidden rounded-xl', className)}
-      style={{ background: `linear-gradient(135deg, ${th.from}, ${th.via}, ${th.to})` }}
-      aria-hidden
-    >
-      <span className="absolute -right-5 top-2 w-20 rotate-45 py-0.5 text-center text-[8px] font-black text-white" style={{ background: t.bandColor }}>
-        {t.label || '—'}
-      </span>
+    <span className={cn('relative block overflow-hidden rounded-xl', className)} style={{ background: `linear-gradient(160deg, ${from}, ${to})` }} aria-hidden>
+      {premium ? (
+        <>
+          <span className="absolute inset-y-0 left-0 w-2" style={{ background: t.bandColor }} />
+          <span
+            className="absolute left-3 top-1/2 -translate-y-1/2 bg-clip-text text-[10px] font-black text-transparent"
+            style={{ backgroundImage: foilCss(t.style.foil) }}
+          >
+            {t.label || '—'}
+          </span>
+        </>
+      ) : (
+        <span className="absolute -right-5 top-2 w-20 rotate-45 py-0.5 text-center text-[8px] font-black text-white" style={{ background: t.bandColor }}>
+          {t.label || '—'}
+        </span>
+      )}
     </span>
   );
 }
@@ -421,9 +443,27 @@ export default function SpecialCardsPanel({ eventKey }: { eventKey: string }) {
           busy={busy}
           cardCount={typeDraft.id ? data.cards.filter((c) => c.typeId === typeDraft.id).length : 0}
           onClose={() => setTypeDraft(null)}
-          onSave={async (d) => {
+          onSave={async (d, art) => {
             const { id, ...type } = d;
-            if (await act({ action: 'save_type', id, type }, id ? 'บันทึกประเภทบัตรแล้ว' : 'เพิ่มประเภทบัตรแล้ว')) setTypeDraft(null);
+            setBusy(true);
+            try {
+              let snap = await api<Snapshot>(base, { method: 'POST', body: JSON.stringify({ action: 'save_type', id, type }) });
+              // ประเภทใหม่: หา id จากรายการที่ได้กลับมา แล้วจึงอัปโหลดรูปลาย
+              const typeId = id ?? snap.types.find((t) => !types.some((o) => o.id === t.id))?.id;
+              if (art && typeId) {
+                snap = await api<Snapshot>(base, {
+                  method: 'POST',
+                  body: JSON.stringify(art.kind === 'upload' ? { action: 'save_art', typeId, dataUrl: art.dataUrl } : { action: 'delete_art', typeId }),
+                });
+              }
+              setData(snap);
+              enqueueSnackbar(id ? 'บันทึกประเภทบัตรแล้ว' : 'เพิ่มประเภทบัตรแล้ว', { variant: 'success' });
+              setTypeDraft(null);
+            } catch (e: unknown) {
+              enqueueSnackbar(errMsg(e, 'บันทึกไม่สำเร็จ'), { variant: 'error' });
+            } finally {
+              setBusy(false);
+            }
           }}
           onDelete={async (id, count) => {
             const ok = await confirm({
@@ -473,12 +513,30 @@ function TypeEditor({
   busy: boolean;
   cardCount: number;
   onClose: () => void;
-  onSave: (d: TypeDraft) => void;
+  onSave: (d: TypeDraft, art: ArtChange) => void;
   onDelete: (id: string, count: number) => void;
 }) {
   const [d, setD] = useState<TypeDraft>(draft);
+  const [art, setArt] = useState<ArtChange>(null);
+  const [artBusy, setArtBusy] = useState(false);
   const set = <K extends keyof TypeDraft>(k: K, v: TypeDraft[K]) => setD((x) => ({ ...x, [k]: v }));
-  const design = useMemo(() => specialCardDesign(baseDesign, d), [baseDesign, d]);
+  const setStyle = <K extends keyof TypeDraft['style']>(k: K, v: TypeDraft['style'][K]) => setD((x) => ({ ...x, style: { ...x.style, [k]: v } }));
+  const customColors = Boolean(d.style.colorFrom && d.style.colorTo);
+  const hasArt = art?.kind === 'upload' || (art === null && Boolean(d.style.imageVersion));
+  // ตัวอย่าง: รูปที่เพิ่งเลือก (ยังไม่บันทึก) / ลบรูป / รูปที่อัปโหลดไว้
+  const artPreview = art?.kind === 'upload' ? art.dataUrl : art?.kind === 'remove' ? null : undefined;
+  const design = useMemo(() => specialCardDesign(baseDesign, { ...d, id: draft.id }, artPreview), [artPreview, baseDesign, d, draft.id]);
+  const pickArt = async (file: File | undefined) => {
+    if (!file) return;
+    setArtBusy(true);
+    try {
+      setArt({ kind: 'upload', dataUrl: await compressImageToDataUrl(file, { maxWidth: 1280, targetBytes: 450 * 1024 }) });
+    } catch {
+      enqueueSnackbar('อ่านรูปไม่สำเร็จ ลองรูปอื่น', { variant: 'error' });
+    } finally {
+      setArtBusy(false);
+    }
+  };
   const holder = useMemo(
     () =>
       specialCardHolder(
@@ -506,7 +564,96 @@ function TypeEditor({
                 <Input value={d.title} maxLength={40} onChange={(e) => set('title', e.target.value)} placeholder="ทีมงาน" />
               </Field>
             </div>
+            <Field label="รูปแบบบัตร">
+              <div className="grid grid-cols-2 gap-2">
+                {(
+                  [
+                    ['premium', 'พรีเมียม', 'ป้ายใหญ่เคลือบโลหะ + แถบข้าง'],
+                    ['classic', 'แบบบัตรงาน', 'เหมือนบัตรผู้เข้าร่วม + แถบมุม'],
+                  ] as const
+                ).map(([v, title, desc]) => (
+                  <button
+                    key={v}
+                    type="button"
+                    onClick={() => setStyle('layout', v)}
+                    className={cn(
+                      'rounded-xl border px-3 py-2 text-left transition-colors',
+                      d.style.layout === v ? 'border-primary bg-primary/10' : 'border-border hover:bg-muted/60'
+                    )}
+                  >
+                    <span className="block text-sm font-bold">{title}</span>
+                    <span className="block text-[11px] text-muted-foreground">{desc}</span>
+                  </button>
+                ))}
+              </div>
+            </Field>
+            <Field label="ลวดลาย">
+              <div className="flex flex-wrap gap-1.5">
+                {SPECIAL_PATTERNS.map((p) => (
+                  <button
+                    key={p}
+                    type="button"
+                    onClick={() => setStyle('pattern', p)}
+                    className={cn(
+                      'rounded-lg border px-2.5 py-1 text-xs font-semibold transition-colors',
+                      d.style.pattern === p ? 'border-primary bg-primary/10 text-primary' : 'border-border hover:bg-muted/60'
+                    )}
+                  >
+                    {SPECIAL_PATTERN_LABEL[p]}
+                  </button>
+                ))}
+              </div>
+            </Field>
+            <Field label="สีเคลือบโลหะ" hint="ใช้กับป้ายใหญ่ ขอบรูป ขอบ QR และรายละเอียดต่าง ๆ">
+              <div className="flex flex-wrap gap-2">
+                {SPECIAL_FOILS.map((f) => (
+                  <button
+                    key={f}
+                    type="button"
+                    onClick={() => setStyle('foil', f)}
+                    className={cn(
+                      'flex items-center gap-2 rounded-lg border px-2.5 py-1 text-xs font-semibold transition-colors',
+                      d.style.foil === f ? 'border-primary bg-primary/10' : 'border-border hover:bg-muted/60'
+                    )}
+                  >
+                    <span className="h-4 w-4 rounded-full ring-1 ring-black/10" style={{ background: foilCss(f) }} />
+                    {SPECIAL_FOIL_LABEL[f]}
+                  </button>
+                ))}
+              </div>
+            </Field>
             <Field label="สีบัตร">
+              <label className="mb-2 flex cursor-pointer items-center gap-2 text-xs font-semibold">
+                <input
+                  type="checkbox"
+                  checked={customColors}
+                  onChange={(e) =>
+                    setD((x) => ({
+                      ...x,
+                      style: e.target.checked
+                        ? { ...x.style, colorFrom: CARD_THEMES[x.theme].from, colorTo: CARD_THEMES[x.theme].to }
+                        : { ...x.style, colorFrom: null, colorTo: null },
+                    }))
+                  }
+                />
+                กำหนดสีไล่เฉดเอง
+              </label>
+              {customColors ? (
+                <div className="flex flex-wrap items-center gap-3">
+                  {(['colorFrom', 'colorTo'] as const).map((k, i) => (
+                    <label key={k} className="flex items-center gap-2 text-xs font-semibold">
+                      <input
+                        type="color"
+                        value={d.style[k] ?? '#000000'}
+                        onChange={(e) => setStyle(k, e.target.value)}
+                        className="h-9 w-12 cursor-pointer rounded-lg border border-border bg-transparent p-0.5"
+                      />
+                      {i === 0 ? 'สีบน' : 'สีล่าง'}
+                    </label>
+                  ))}
+                  <span className="h-9 flex-1 rounded-lg" style={{ background: `linear-gradient(90deg, ${d.style.colorFrom}, ${d.style.colorTo})` }} />
+                </div>
+              ) : (
               <div className="flex flex-wrap gap-2">
                 {(Object.keys(CARD_THEMES) as CardTheme[]).map((k) => (
                   <button
@@ -520,8 +667,46 @@ function TypeEditor({
                   />
                 ))}
               </div>
+              )}
             </Field>
-            <Field label="สีแถบมุมบัตร">
+            <Field label="รูปลายกำหนดเอง" hint="อัปโหลดลาย/โลโก้/ภาพบรรยากาศงาน ใช้เป็นพื้นบัตร — ระบบย่อรูปให้อัตโนมัติ">
+              <div className="flex flex-wrap items-center gap-2">
+                <label className={cn('inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-xs font-semibold hover:bg-muted/60', artBusy && 'pointer-events-none opacity-60')}>
+                  <ImageUp className="h-3.5 w-3.5" />
+                  {artBusy ? 'กำลังย่อรูป…' : hasArt ? 'เปลี่ยนรูป' : 'เลือกรูป'}
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    className="sr-only"
+                    onChange={(e) => {
+                      void pickArt(e.target.files?.[0]);
+                      e.target.value = '';
+                    }}
+                  />
+                </label>
+                {hasArt && (
+                  <Button size="sm" variant="ghost" className="h-8 text-rose-600 hover:bg-rose-500/10 hover:text-rose-600" onClick={() => setArt(draft.id && d.style.imageVersion ? { kind: 'remove' } : null)}>
+                    <Trash2 className="h-3.5 w-3.5" /> เอารูปออก
+                  </Button>
+                )}
+              </div>
+              {hasArt && (
+                <label className="mt-2 flex items-center gap-3 text-xs font-semibold">
+                  ความเข้มของรูป
+                  <input
+                    type="range"
+                    min={10}
+                    max={100}
+                    step={5}
+                    value={Math.round(d.style.imageOpacity * 100)}
+                    onChange={(e) => setStyle('imageOpacity', Number(e.target.value) / 100)}
+                    className="flex-1"
+                  />
+                  <span className="w-9 text-right tabular-nums">{Math.round(d.style.imageOpacity * 100)}%</span>
+                </label>
+              )}
+            </Field>
+            <Field label={d.style.layout === 'premium' ? 'สีแถบข้างบัตร' : 'สีแถบมุมบัตร'}>
               <div className="flex flex-wrap gap-2">
                 {SPECIAL_BAND_COLORS.map((c) => (
                   <button
@@ -538,14 +723,38 @@ function TypeEditor({
             <Field label="ข้อความท้ายบัตร" hint="ว่างไว้ = ใช้ข้อความเดียวกับบัตรผู้สมัคร">
               <Input value={d.footerNote} maxLength={80} onChange={(e) => set('footerNote', e.target.value)} placeholder="เข้าได้ทุกพื้นที่ของงาน" />
             </Field>
+            {d.style.layout === 'premium' && d.showPhoto && (
+              <Field label="กรอบรูป">
+                <div className="flex gap-2">
+                  {(
+                    [
+                      ['circle', 'วงกลม'],
+                      ['rounded', 'สี่เหลี่ยมมุมมน'],
+                    ] as const
+                  ).map(([v, label]) => (
+                    <button
+                      key={v}
+                      type="button"
+                      onClick={() => setStyle('photoShape', v)}
+                      className={cn(
+                        'rounded-lg border px-3 py-1 text-xs font-semibold transition-colors',
+                        d.style.photoShape === v ? 'border-primary bg-primary/10 text-primary' : 'border-border hover:bg-muted/60'
+                      )}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </Field>
+            )}
             <div className="grid sm:grid-cols-3">
               <ToggleRow title="รูปโปรไฟล์" checked={d.showPhoto} onChange={(v) => set('showPhoto', v)} />
               <ToggleRow title="รหัสนักศึกษา" checked={d.showStudentId} onChange={(v) => set('showStudentId', v)} />
               <ToggleRow title="ลงเวลาเข้างาน" description="สแกนแล้วบันทึกเวลา" checked={d.allowCheckin} onChange={(v) => set('allowCheckin', v)} />
             </div>
           </div>
-          <div className="space-y-2">
-            <p className="text-center text-xs font-semibold text-muted-foreground">ตัวอย่างบัตร</p>
+          <div className="space-y-2 md:sticky md:top-0 md:self-start">
+            <p className="text-center text-xs font-semibold text-muted-foreground">ตัวอย่างบัตร (อัปเดตทันที)</p>
             <EventCard design={design} holder={holder} downloadable={false} />
           </div>
         </div>
@@ -557,7 +766,7 @@ function TypeEditor({
           ) : (
             <span />
           )}
-          <Button disabled={busy || !d.label.trim()} onClick={() => onSave(d)}>
+          <Button disabled={busy || artBusy || !d.label.trim()} onClick={() => onSave(d, art)}>
             <Save className="h-4 w-4" /> บันทึก
           </Button>
         </DialogFooter>

@@ -6,6 +6,7 @@ import { getDynamicQrSecret } from '@/lib/dynamicQrToken';
 import { DEFAULT_CARD_DESIGN, guessNicknameQuestionId, normalizeCardDesign, type CardDesign, type CardHolder } from '@/lib/eventCardDesign';
 import { resolveUserPhotoMap } from '@/lib/userAvatarServer';
 import {
+  normalizeSpecialStyle,
   specialCardDesign,
   specialCardHolder,
   type SpecialCard,
@@ -20,10 +21,12 @@ export function ensureSpecialCardTables(): Promise<void> {
   ensured ??= (async () => {
     const sql = getSql();
     const [chk] = (await sql`
-      select (select count(*) from information_schema.tables where table_name in ('event_card_types', 'event_special_cards'))::int as n,
-             exists(select 1 from information_schema.columns where table_name = 'event_special_cards' and column_name = 'app_id') as has_app
-    `) as Array<{ n: number; has_app: boolean }>;
-    if (Number(chk?.n) === 2 && chk?.has_app) return;
+      select (select count(*) from information_schema.tables
+               where table_name in ('event_card_types', 'event_special_cards', 'event_card_type_art'))::int as n,
+             exists(select 1 from information_schema.columns where table_name = 'event_special_cards' and column_name = 'app_id') as has_app,
+             exists(select 1 from information_schema.columns where table_name = 'event_card_types' and column_name = 'style') as has_style
+    `) as Array<{ n: number; has_app: boolean; has_style: boolean }>;
+    if (Number(chk?.n) === 3 && chk?.has_app && chk?.has_style) return;
     await sql`
       create table if not exists event_card_types (
         id              uuid primary key default gen_random_uuid(),
@@ -37,6 +40,7 @@ export function ensureSpecialCardTables(): Promise<void> {
         show_student_id boolean not null default false,
         allow_checkin   boolean not null default true,
         sort            integer not null default 0,
+        style           jsonb not null default '{}'::jsonb,
         created_at      timestamptz not null default now(),
         updated_at      timestamptz not null default now()
       )
@@ -62,6 +66,16 @@ export function ensureSpecialCardTables(): Promise<void> {
     `;
     // ตารางจากเวอร์ชันก่อนยังไม่มีคอลัมน์เชื่อมใบสมัคร (เพิ่มอย่างเดียว ตารางเล็ก ล็อกสั้นมาก)
     if (!chk?.has_app) await sql`alter table event_special_cards add column if not exists app_id bigint`;
+    if (!chk?.has_style) await sql`alter table event_card_types add column if not exists style jsonb not null default '{}'::jsonb`;
+    // รูปลายกำหนดเองของประเภทบัตร (เก็บใน DB แบบเดียวกับรูปหัวฟอร์ม — เสิร์ฟจากโดเมนเดียวกัน วาดลง canvas ได้)
+    await sql`
+      create table if not exists event_card_type_art (
+        type_id    uuid primary key references event_card_types (id) on delete cascade,
+        mime       text not null,
+        data_b64   text not null,
+        updated_at timestamptz not null default now()
+      )
+    `;
     await sql`create index if not exists event_special_cards_event_idx on event_special_cards (event_key, type_id)`;
     await sql`create index if not exists event_special_cards_app_idx on event_special_cards (app_id) where app_id is not null`;
   })().catch((err) => {
@@ -103,6 +117,7 @@ export const mapSpecialType = (r: TypeRow): SpecialCardType => ({
   showStudentId: Boolean(r.show_student_id),
   allowCheckin: Boolean(r.allow_checkin),
   sort: Number(r.sort) || 0,
+  style: normalizeSpecialStyle(r.style),
 });
 
 export const mapSpecialCard = (r: CardRow): SpecialCard => ({
@@ -137,19 +152,27 @@ export async function listSpecialCards(eventKey: string) {
 export async function saveSpecialType(eventKey: string, id: string | null, t: Omit<SpecialCardType, 'id' | 'eventKey'>) {
   await ensureSpecialCardTables();
   const sql = getSql();
-  const rows = id
-    ? await sql`
-        update event_card_types set label = ${t.label}, title = ${t.title}, theme = ${t.theme}, band_color = ${t.bandColor},
-          footer_note = ${t.footerNote}, show_photo = ${t.showPhoto}, show_student_id = ${t.showStudentId},
-          allow_checkin = ${t.allowCheckin}, sort = ${t.sort}, updated_at = now()
-        where id = ${id} and event_key = ${eventKey}
-        returning *
-      `
-    : await sql`
-        insert into event_card_types (event_key, label, title, theme, band_color, footer_note, show_photo, show_student_id, allow_checkin, sort)
-        values (${eventKey}, ${t.label}, ${t.title}, ${t.theme}, ${t.bandColor}, ${t.footerNote}, ${t.showPhoto}, ${t.showStudentId}, ${t.allowCheckin}, ${t.sort})
-        returning *
-      `;
+  // เลขเวอร์ชันรูปลายตั้งจากการอัปโหลดเท่านั้น — คงค่าที่เก็บไว้
+  const styleOf = (imageVersion: number | null) => JSON.stringify({ ...t.style, imageVersion });
+  let rows;
+  if (id) {
+    const [cur] = (await sql`select style from event_card_types where id = ${id} and event_key = ${eventKey}`) as Array<{ style: unknown }>;
+    if (!cur) return null;
+    rows = await sql`
+      update event_card_types set label = ${t.label}, title = ${t.title}, theme = ${t.theme}, band_color = ${t.bandColor},
+        footer_note = ${t.footerNote}, show_photo = ${t.showPhoto}, show_student_id = ${t.showStudentId},
+        allow_checkin = ${t.allowCheckin}, sort = ${t.sort}, style = ${styleOf(normalizeSpecialStyle(cur.style).imageVersion)}::jsonb,
+        updated_at = now()
+      where id = ${id} and event_key = ${eventKey}
+      returning *
+    `;
+  } else {
+    rows = await sql`
+      insert into event_card_types (event_key, label, title, theme, band_color, footer_note, show_photo, show_student_id, allow_checkin, sort, style)
+      values (${eventKey}, ${t.label}, ${t.title}, ${t.theme}, ${t.bandColor}, ${t.footerNote}, ${t.showPhoto}, ${t.showStudentId}, ${t.allowCheckin}, ${t.sort}, ${styleOf(null)}::jsonb)
+      returning *
+    `;
+  }
   return rows[0] ? mapSpecialType(rows[0] as TypeRow) : null;
 }
 
@@ -238,7 +261,7 @@ export async function loadSpecialCard(id: number): Promise<{ card: SpecialCard; 
   await ensureSpecialCardTables();
   const [row] = await getSql()`
     select c.*, t.id as t_id, t.event_key as t_event_key, t.label, t.title, t.theme, t.band_color, t.footer_note,
-           t.show_photo, t.show_student_id, t.allow_checkin, t.sort
+           t.show_photo, t.show_student_id, t.allow_checkin, t.sort, t.style
     from event_special_cards c join event_card_types t on t.id = c.type_id
     where c.id = ${id}
   `;
@@ -249,6 +272,57 @@ export async function loadSpecialCard(id: number): Promise<{ card: SpecialCard; 
     type: mapSpecialType({ ...r, id: r.t_id, event_key: r.t_event_key }),
     eventKey: String(r.event_key),
   };
+}
+
+/* ───────────── รูปลายกำหนดเองของประเภทบัตร ───────────── */
+
+const ART_MAX_BYTES = 900 * 1024;
+
+/** บันทึกรูปลาย (data:image/webp|jpeg|png;base64) แล้วเลื่อนเลขเวอร์ชัน — คืนประเภทที่อัปเดตแล้ว */
+export async function saveSpecialArt(eventKey: string, typeId: string, dataUrl: string) {
+  await ensureSpecialCardTables();
+  const m = /^data:(image\/(?:webp|jpeg|png));base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl || '');
+  if (!m) throw new Error('รองรับเฉพาะรูป WebP / JPEG / PNG');
+  if (Buffer.from(m[2], 'base64').length > ART_MAX_BYTES) throw new Error('รูปใหญ่เกินไป (สูงสุด ~900KB หลังย่อ)');
+  const sql = getSql();
+  const [t] = await sql`select id from event_card_types where id = ${typeId} and event_key = ${eventKey}`;
+  if (!t) return null;
+  const version = Date.now();
+  const [, rows] = await sql.transaction([
+    sql`
+      insert into event_card_type_art (type_id, mime, data_b64, updated_at) values (${typeId}, ${m[1]}, ${m[2]}, now())
+      on conflict (type_id) do update set mime = excluded.mime, data_b64 = excluded.data_b64, updated_at = now()
+    `,
+    sql`
+      update event_card_types set style = style || jsonb_build_object('imageVersion', ${version}::bigint), updated_at = now()
+      where id = ${typeId} returning *
+    `,
+  ]);
+  const row = (rows as TypeRow[])[0];
+  return row ? mapSpecialType(row) : null;
+}
+
+export async function deleteSpecialArt(eventKey: string, typeId: string) {
+  await ensureSpecialCardTables();
+  const sql = getSql();
+  const [, rows] = await sql.transaction([
+    sql`delete from event_card_type_art where type_id = ${typeId}`,
+    sql`
+      update event_card_types set style = style - 'imageVersion', updated_at = now()
+      where id = ${typeId} and event_key = ${eventKey} returning *
+    `,
+  ]);
+  return (rows as TypeRow[]).length > 0;
+}
+
+/** อ่านรูปลาย (เสิร์ฟสาธารณะ — เป็นลวดลายตกแต่ง ไม่ใช่ข้อมูลส่วนตัว) */
+export async function getSpecialArt(typeId: string): Promise<{ bytes: Uint8Array; mime: string } | null> {
+  try {
+    const [r] = (await getSql()`select mime, data_b64 from event_card_type_art where type_id = ${typeId}`) as Array<{ mime: string; data_b64: string }>;
+    return r ? { bytes: new Uint8Array(Buffer.from(r.data_b64, 'base64')), mime: r.mime } : null;
+  } catch {
+    return null;
+  }
 }
 
 /* ───────────── ดึงรายชื่อในระบบ / บัตรของผู้เข้าร่วม ───────────── */
@@ -337,7 +411,7 @@ export async function listMySpecialCards(
   try {
     const rows = (await getSql()`
       select c.*, t.id as t_id, t.event_key as t_event_key, t.label, t.title, t.theme, t.band_color, t.footer_note,
-             t.show_photo, t.show_student_id, t.allow_checkin, t.sort
+             t.show_photo, t.show_student_id, t.allow_checkin, t.sort, t.style
       from event_special_cards c join event_card_types t on t.id = c.type_id
       where c.event_key = ${eventKey} and not c.revoked
         and ((${who.appId ?? 0}::bigint > 0 and c.app_id = ${who.appId ?? 0}::bigint)

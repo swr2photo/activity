@@ -181,15 +181,16 @@ export default function EventCard({ design, holder, className, downloadable = tr
   // ฟอนต์ของเว็บ + รูปโปรไฟล์ ต้องพร้อมก่อนวาดบัตร
   const { photoUrl } = holder;
   const { showPhoto } = design;
+  const artUrl = design.special?.imageUrl ?? null;
   useEffect(() => {
     let alive = true;
-    void loadBadgeAssets({ photoUrl } as CardHolder, { showPhoto } as CardDesign).then((a) => {
+    void loadBadgeAssets({ photoUrl } as CardHolder, { showPhoto, special: artUrl ? { imageUrl: artUrl } : undefined } as CardDesign).then((a) => {
       if (alive) setAssets(a);
     });
     return () => {
       alive = false;
     };
-  }, [photoUrl, showPhoto]);
+  }, [photoUrl, showPhoto, artUrl]);
 
   const show3d = design.view3d && can3d && !failed3d && !preferFlat;
 

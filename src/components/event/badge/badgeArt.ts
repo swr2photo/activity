@@ -16,9 +16,9 @@ export const BADGE_RADIUS = 44;
 export const BADGE_SLOT = { x: BADGE_W / 2 - 58, y: 30, w: 116, h: 24, r: 12 };
 
 export type BadgeFonts = { display: string; body: string; mono: string };
-export type BadgeAssets = { fonts: BadgeFonts; photo: HTMLImageElement | null };
+export type BadgeAssets = { fonts: BadgeFonts; photo: HTMLImageElement | null; art?: HTMLImageElement | null };
 type Ctx = CanvasRenderingContext2D;
-type Theme = (typeof CARD_THEMES)[keyof typeof CARD_THEMES];
+type Theme = { from: string; via: string; to: string; ink: string; glow: string };
 
 const PANEL = { x: 40, y: 226, w: 560, h: 612, r: 30 };
 const PHOTO = { x: 72, y: 318, w: 176, h: 212, r: 18 };
@@ -67,8 +67,457 @@ export function loadImage(src: string | null | undefined): Promise<HTMLImageElem
 }
 
 export async function loadBadgeAssets(holder: CardHolder, design: CardDesign): Promise<BadgeAssets> {
-  const [fonts, photo] = await Promise.all([loadBadgeFonts(), design.showPhoto ? loadImage(holder.photoUrl) : null]);
-  return { fonts, photo };
+  const [fonts, photo, art] = await Promise.all([
+    loadBadgeFonts(),
+    design.showPhoto ? loadImage(holder.photoUrl) : null,
+    design.special?.imageUrl ? loadImage(design.special.imageUrl) : null,
+  ]);
+  return { fonts, photo, art };
+}
+
+/* ───────────────────────── special (STAFF ฯลฯ) ───────────────────────── */
+
+const FOIL: Record<NonNullable<CardDesign['special']>['foil'], string[]> = {
+  gold: ['#8a6a1c', '#f7e39b', '#c9a03a', '#fff6d6', '#a8822a'],
+  silver: ['#5f6b78', '#eef2f7', '#a3adb9', '#ffffff', '#727d8a'],
+  rose: ['#8a4656', '#f9cfd8', '#c0808c', '#fff0f3', '#9a5664'],
+  holo: ['#a5b4fc', '#67e8f9', '#86efac', '#fde68a', '#f9a8d4'],
+};
+
+function foilGradient(ctx: Ctx, x0: number, y0: number, x1: number, y1: number, foil: keyof typeof FOIL) {
+  const g = ctx.createLinearGradient(x0, y0, x1, y1);
+  const c = FOIL[foil];
+  c.forEach((col, i) => g.addColorStop(i / (c.length - 1), col));
+  return g;
+}
+
+function mixHex(a: string, b: string, t: number) {
+  const p = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+  const [x, y] = [p(a), p(b)];
+  return `#${x.map((v, i) => Math.round(v + (y[i] - v) * t).toString(16).padStart(2, '0')).join('')}`;
+}
+
+/** สีบัตร: สีกำหนดเองของบัตรพิเศษ (ถ้าตั้งไว้) ไม่งั้นใช้ธีมที่เลือก */
+function themeOf(design: CardDesign): Theme {
+  const s = design.special;
+  if (s?.colorFrom && s.colorTo) {
+    return { from: s.colorFrom, via: mixHex(s.colorFrom, s.colorTo, 0.5), to: s.colorTo, ink: '#ffffff', glow: s.colorTo };
+  }
+  return CARD_THEMES[design.theme];
+}
+
+/** รูปลายกำหนดเองแบบ cover ทั้งบัตร + ม่านมืดให้ตัวหนังสืออ่านง่าย */
+function drawArt(ctx: Ctx, img: HTMLImageElement, opacity: number) {
+  const ir = img.naturalWidth / img.naturalHeight;
+  const fr = BADGE_W / BADGE_H;
+  let sw = img.naturalWidth;
+  let sh = img.naturalHeight;
+  let sx = 0;
+  let sy = 0;
+  if (ir > fr) {
+    sw = sh * fr;
+    sx = (img.naturalWidth - sw) / 2;
+  } else {
+    sh = sw / fr;
+    sy = (img.naturalHeight - sh) / 2;
+  }
+  ctx.save();
+  ctx.globalAlpha = opacity;
+  ctx.drawImage(img, sx, sy, sw, sh, 0, 0, BADGE_W, BADGE_H);
+  ctx.restore();
+  const veil = ctx.createLinearGradient(0, 0, 0, BADGE_H);
+  veil.addColorStop(0, 'rgba(2,6,23,0.25)');
+  veil.addColorStop(0.5, 'rgba(2,6,23,0.12)');
+  veil.addColorStop(1, 'rgba(2,6,23,0.55)');
+  ctx.fillStyle = veil;
+  ctx.fillRect(0, 0, BADGE_W, BADGE_H);
+}
+
+/** ลายพื้นบัตรพิเศษ (เส้นบางสีขาวโปร่ง ดูแพงแต่ไม่รก) */
+function premiumPattern(ctx: Ctx, kind: NonNullable<CardDesign['special']>['pattern']) {
+  if (kind === 'none') return;
+  if (kind === 'waves') {
+    drawPattern(ctx, 'waves');
+    return;
+  }
+  ctx.save();
+  ctx.strokeStyle = '#ffffff';
+  ctx.fillStyle = '#ffffff';
+  ctx.lineWidth = 1;
+  if (kind === 'guilloche') {
+    // ลายดอกนิรภัยแบบธนบัตร: วงรีหมุนรอบจุดศูนย์กลางซ้อนหลายชั้น
+    for (const [cx, cy, rx, ry, n, a] of [
+      [BADGE_W * 0.62, 250, 330, 120, 60, 0.07],
+      [BADGE_W * 0.62, 250, 210, 70, 40, 0.06],
+      [90, BADGE_H - 110, 220, 80, 36, 0.06],
+    ] as const) {
+      ctx.globalAlpha = a;
+      for (let i = 0; i < n; i++) {
+        ctx.beginPath();
+        ctx.ellipse(cx, cy, rx, ry, (i * Math.PI) / n, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+    guilloche(ctx, 0, 380, BADGE_W, 520, '#ffffff', 0.05, 30);
+  } else if (kind === 'hex') {
+    ctx.globalAlpha = 0.09;
+    const r = 26;
+    const h = r * Math.sqrt(3);
+    for (let row = -1; row * h < BADGE_H + h; row++) {
+      for (let col = -1; col * r * 3 < BADGE_W + r * 3; col++) {
+        const cx = col * r * 3 + (row % 2 ? r * 1.5 : 0);
+        const cy = row * (h / 2);
+        ctx.beginPath();
+        for (let k = 0; k <= 6; k++) {
+          const ang = (Math.PI / 3) * k;
+          const px = cx + r * Math.cos(ang);
+          const py = cy + r * Math.sin(ang);
+          if (k === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.stroke();
+      }
+    }
+  } else if (kind === 'carbon') {
+    // เส้นใยคาร์บอนสาน: ช่องเล็กสลับเงา
+    const c = 14;
+    for (let y = 0; y < BADGE_H; y += c) {
+      for (let x = 0; x < BADGE_W; x += c) {
+        const odd = ((x / c) | 0) % 2 === ((y / c) | 0) % 2;
+        const g = odd ? ctx.createLinearGradient(x, y, x + c, y) : ctx.createLinearGradient(x, y, x, y + c);
+        g.addColorStop(0, 'rgba(255,255,255,0.00)');
+        g.addColorStop(0.5, 'rgba(255,255,255,0.075)');
+        g.addColorStop(1, 'rgba(255,255,255,0.00)');
+        ctx.fillStyle = g;
+        ctx.fillRect(x + 0.5, y + 0.5, c - 1, c - 1);
+      }
+    }
+  } else if (kind === 'topo') {
+    ctx.globalAlpha = 0.1;
+    const cx = BADGE_W * 0.78;
+    const cy = 240;
+    for (let r = 24; r < 1100; r += 26) {
+      ctx.beginPath();
+      for (let k = 0; k <= 120; k++) {
+        const a = (k / 120) * Math.PI * 2;
+        const rr2 = r + 14 * Math.sin(a * 3 + r * 0.021) + 9 * Math.sin(a * 5 - r * 0.013);
+        const px = cx + rr2 * Math.cos(a);
+        const py = cy + rr2 * 0.82 * Math.sin(a);
+        if (k === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+    }
+  } else if (kind === 'rays') {
+    const cx = BADGE_W * 0.66;
+    const cy = 260;
+    const n = 64;
+    ctx.globalAlpha = 0.05;
+    for (let i = 0; i < n; i += 2) {
+      const a0 = (i / n) * Math.PI * 2;
+      const a1 = ((i + 1) / n) * Math.PI * 2;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(cx + 1400 * Math.cos(a0), cy + 1400 * Math.sin(a0));
+      ctx.lineTo(cx + 1400 * Math.cos(a1), cy + 1400 * Math.sin(a1));
+      ctx.closePath();
+      ctx.fill();
+    }
+  } else if (kind === 'diamond') {
+    ctx.globalAlpha = 0.09;
+    const step = 46;
+    for (let d = -BADGE_H; d < BADGE_W + BADGE_H; d += step) {
+      ctx.beginPath();
+      ctx.moveTo(d, 0);
+      ctx.lineTo(d + BADGE_H * 0.62, BADGE_H);
+      ctx.moveTo(d, 0);
+      ctx.lineTo(d - BADGE_H * 0.62, BADGE_H);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 0.16;
+    for (let y = 0; y < BADGE_H; y += step / 0.62 / 2) {
+      for (let x = (Math.round(y / (step / 0.62 / 2)) % 2) * (step / 2); x < BADGE_W; x += step) {
+        ctx.beginPath();
+        ctx.arc(x, y, 1.6, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+  ctx.restore();
+}
+
+/** แถบสีด้านข้างพร้อมข้อความป้ายซ้ำแนวตั้ง (เห็นชัดว่าเป็นบัตรพิเศษแม้มองจากด้านข้าง) */
+function sideStrip(ctx: Ctx, x: number, w: number, color: string, label: string, display: string, foil: keyof typeof FOIL) {
+  ctx.save();
+  ctx.fillStyle = color;
+  ctx.fillRect(x, 0, w, BADGE_H);
+  const sheen = ctx.createLinearGradient(x, 0, x + w, 0);
+  sheen.addColorStop(0, 'rgba(255,255,255,0.18)');
+  sheen.addColorStop(0.5, 'rgba(255,255,255,0)');
+  sheen.addColorStop(1, 'rgba(0,0,0,0.22)');
+  ctx.fillStyle = sheen;
+  ctx.fillRect(x, 0, w, BADGE_H);
+  // เส้นเคลือบโลหะขอบแถบ
+  ctx.fillStyle = foilGradient(ctx, 0, 0, 0, BADGE_H, foil);
+  ctx.fillRect(x === 0 ? x + w : x - 3, 0, 3, BADGE_H);
+  ctx.translate(x + w / 2, BADGE_H - 36);
+  ctx.rotate(-Math.PI / 2);
+  ctx.fillStyle = '#ffffff';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.font = `900 40px ${display}`;
+  ctx.letterSpacing = '4px';
+  const unit = `${label}  ✦  `;
+  ctx.globalAlpha = 0.95;
+  ctx.fillText(unit.repeat(12), 0, 2);
+  ctx.letterSpacing = '0px';
+  ctx.restore();
+}
+
+/** รูปผู้ถือบัตรแบบวงกลม/มุมมน พร้อมขอบเคลือบโลหะ */
+function premiumPhoto(
+  ctx: Ctx,
+  photo: HTMLImageElement | null,
+  holder: CardHolder,
+  t: Theme,
+  display: string,
+  s: NonNullable<CardDesign['special']>,
+  cx: number,
+  cy: number,
+  r: number
+) {
+  const path = (rad: number) => {
+    if (s.photoShape === 'circle') {
+      ctx.beginPath();
+      ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+    } else rr(ctx, cx - rad, cy - rad * 1.18, rad * 2, rad * 2.36, 22);
+  };
+  ctx.save();
+  ctx.shadowColor = 'rgba(0,0,0,0.45)';
+  ctx.shadowBlur = 18;
+  ctx.shadowOffsetY = 6;
+  path(r + 7);
+  ctx.fillStyle = foilGradient(ctx, cx - r, cy - r, cx + r, cy + r, s.foil);
+  ctx.fill();
+  ctx.restore();
+  ctx.save();
+  path(r);
+  ctx.clip();
+  const bw = r * 2;
+  const bh = s.photoShape === 'circle' ? r * 2 : r * 2.36;
+  const bx = cx - r;
+  const by = cy - bh / 2;
+  if (photo) {
+    const ir = photo.naturalWidth / photo.naturalHeight;
+    const fr = bw / bh;
+    let sw = photo.naturalWidth;
+    let sh = photo.naturalHeight;
+    let sx = 0;
+    let sy = 0;
+    if (ir > fr) {
+      sw = sh * fr;
+      sx = (photo.naturalWidth - sw) / 2;
+    } else {
+      sh = sw / fr;
+      sy = (photo.naturalHeight - sh) * 0.3;
+    }
+    ctx.drawImage(photo, sx, sy, sw, sh, bx, by, bw, bh);
+  } else {
+    const g = ctx.createLinearGradient(bx, by, bx + bw, by + bh);
+    g.addColorStop(0, t.from);
+    g.addColorStop(1, t.to);
+    ctx.fillStyle = g;
+    ctx.fillRect(bx, by, bw, bh);
+    ctx.fillStyle = foilGradient(ctx, bx, by, bx + bw, by + bh, s.foil);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = `800 ${Math.round(r * 0.95)}px ${display}`;
+    ctx.fillText(firstGrapheme(holder.nickname || holder.name || 'S'), cx, cy + 4);
+    ctx.textBaseline = 'alphabetic';
+    ctx.textAlign = 'left';
+  }
+  ctx.restore();
+}
+
+/**
+ * บัตรพิเศษแบบพรีเมียม: พื้นเข้มไล่เฉด + ลายเส้นนิรภัย + ป้ายใหญ่เคลือบโลหะ + แถบข้าง
+ * ตำแหน่ง QR ตรงกับบัตรปกติ (แตะ QR เพื่อขยายได้เหมือนกัน)
+ */
+function drawPremiumFront(ctx: Ctx, design: CardDesign, holder: CardHolder, assets: BadgeAssets, forTexture: boolean) {
+  const s = design.special!;
+  const t = themeOf(design);
+  const { display, body, mono } = assets.fonts;
+  const STRIP = 70;
+  const X = STRIP + 34;
+  const R = 568;
+
+  bgGradient(ctx, t, 0.2);
+  if (assets.art) drawArt(ctx, assets.art, s.imageOpacity);
+  premiumPattern(ctx, s.pattern);
+  // ขอบมืดรอบบัตร (vignette)
+  const vg = ctx.createRadialGradient(BADGE_W * 0.55, BADGE_H * 0.42, BADGE_W * 0.25, BADGE_W * 0.55, BADGE_H * 0.42, BADGE_H * 0.75);
+  vg.addColorStop(0, 'rgba(0,0,0,0)');
+  vg.addColorStop(1, 'rgba(0,0,0,0.38)');
+  ctx.fillStyle = vg;
+  ctx.fillRect(0, 0, BADGE_W, BADGE_H);
+
+  sideStrip(ctx, 0, STRIP, holder.band?.color ?? t.to, s.label, display, s.foil);
+  if (!forTexture) drawSlot(ctx);
+
+  // หัวบัตร: ตรา + ชื่องาน + เลขบัตร
+  ctx.textBaseline = 'alphabetic';
+  const hasEmblem = design.emblem !== 'none';
+  if (hasEmblem) drawEmblem(ctx, design.emblem, X, 78, 54);
+  const hx = hasEmblem ? X + 68 : X;
+  ctx.fillStyle = '#ffffff';
+  const title = fitText(ctx, design.title, R - hx, 800, 30, display, 20);
+  ctx.font = `800 ${title.size}px ${display}`;
+  ctx.fillText(title.text, hx, 108);
+  ctx.globalAlpha = 0.78;
+  const sub = fitText(ctx, design.subtitle, R - hx, 600, 18, body, 13);
+  ctx.font = `600 ${sub.size}px ${body}`;
+  ctx.fillText(sub.text, hx, 138);
+  ctx.globalAlpha = 1;
+  ctx.font = `600 15px ${mono}`;
+  ctx.fillStyle = foilGradient(ctx, X, 0, R, 0, s.foil);
+  ctx.letterSpacing = '2px';
+  // เลขบัตร (+ รหัสนักศึกษาถ้าเปิดไว้) บรรทัดเดียวใต้หัวบัตร — กันพื้นที่ชื่อไม่ให้ชน QR
+  ctx.fillText(design.showStudentId && holder.studentId ? `${holder.serial}  ·  ${holder.studentId}` : holder.serial, X, 182);
+  ctx.letterSpacing = '0px';
+
+  // ป้ายใหญ่เคลือบโลหะ
+  const L = fitText(ctx, s.label, R - X + 6, 900, 156, display, 64);
+  ctx.save();
+  ctx.font = `900 ${L.size}px ${display}`;
+  ctx.shadowColor = 'rgba(0,0,0,0.45)';
+  ctx.shadowBlur = 18;
+  ctx.shadowOffsetY = 6;
+  ctx.fillStyle = foilGradient(ctx, X, 210, R, 340, s.foil);
+  ctx.fillText(L.text, X - 4, 336);
+  ctx.shadowColor = 'transparent';
+  ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+  ctx.lineWidth = 1.2;
+  ctx.strokeText(L.text, X - 4, 336);
+  ctx.restore();
+  if (s.title && s.title !== s.label) {
+    ctx.fillStyle = foilGradient(ctx, X, 0, X + 40, 0, s.foil);
+    ctx.fillRect(X, 362, 34, 3);
+    ctx.fillStyle = '#ffffff';
+    ctx.globalAlpha = 0.9;
+    const tt = fitText(ctx, s.title, R - X - 46, 700, 22, body, 14);
+    ctx.font = `700 ${tt.size}px ${body}`;
+    ctx.letterSpacing = '2px';
+    ctx.fillText(tt.text, X + 46, 371);
+    ctx.letterSpacing = '0px';
+    ctx.globalAlpha = 1;
+  }
+
+  // เส้นคั่นเคลือบโลหะ
+  ctx.globalAlpha = 0.7;
+  ctx.fillStyle = foilGradient(ctx, X, 0, R, 0, s.foil);
+  ctx.fillRect(X, 398, R - X, 2);
+  ctx.globalAlpha = 1;
+
+  // รูป + ชื่อ
+  // พื้นที่ชื่อ: ระหว่างเส้นคั่น (y 398) กับกรอบ QR (y 560) — ห้ามล้นลงไปชน QR
+  const withPhoto = design.showPhoto;
+  const pr = 66;
+  const pcx = X + pr + 6;
+  const pcy = 476;
+  if (withPhoto) premiumPhoto(ctx, assets.photo, holder, t, display, s, pcx, pcy, pr);
+  const colX = withPhoto ? pcx + pr + 30 : X;
+  const colW = R - colX;
+  let y = 452;
+  ctx.fillStyle = '#ffffff';
+  if (holder.nickname) {
+    const n = fitText(ctx, `“${holder.nickname}”`, colW, 800, 46, display, 24);
+    ctx.font = `800 ${n.size}px ${display}`;
+    ctx.fillText(n.text, colX, y);
+    y += 34;
+  }
+  if (holder.name) {
+    const n = fitText(ctx, holder.name, colW, holder.nickname ? 600 : 800, holder.nickname ? 22 : 32, body, 14);
+    ctx.font = `${holder.nickname ? 600 : 800} ${n.size}px ${body}`;
+    ctx.globalAlpha = 0.92;
+    ctx.fillText(n.text, colX, y);
+    ctx.globalAlpha = 1;
+    y += 30;
+  }
+  if (holder.pairLabel) {
+    // ชิปตำแหน่ง/ฝ่าย ขอบเคลือบโลหะ
+    const top = Math.min(y - 6, QR_BOX.y - 14 - 12 - 34); // ชิปจบก่อนกรอบ QR อย่างน้อย 12px
+    const txt = fitText(ctx, holder.pairLabel, colW - 32, 700, 17, body, 12);
+    ctx.font = `700 ${txt.size}px ${body}`;
+    const w = Math.min(colW, ctx.measureText(txt.text).width + 32);
+    rr(ctx, colX, top, w, 34, 17);
+    ctx.fillStyle = 'rgba(255,255,255,0.10)';
+    ctx.fill();
+    ctx.strokeStyle = foilGradient(ctx, colX, 0, colX + w, 0, s.foil);
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(txt.text, colX + 16, top + 23);
+  }
+
+  // แผงสิทธิ์การเข้าพื้นที่ (ซ้ายของ QR)
+  const ax = X;
+  const aw = QR_BOX.x - 28 - ax;
+  ctx.font = `800 14px ${display}`;
+  ctx.letterSpacing = '5px';
+  ctx.fillStyle = foilGradient(ctx, ax, 0, ax + 120, 0, s.foil);
+  ctx.fillText('ACCESS', ax, 612);
+  ctx.letterSpacing = '0px';
+  ctx.fillStyle = '#ffffff';
+  ctx.font = `800 26px ${body}`; // วัดการตัดบรรทัดด้วยขนาดตัวอักษรจริง
+  const lines = wrapLines(ctx, design.footerNote || 'บัตรพิเศษของงาน', aw, 3);
+  lines.forEach((l, i) => {
+    const f = fitText(ctx, l, aw, 800, 26, body, 16);
+    ctx.font = `800 ${f.size}px ${body}`;
+    ctx.fillText(f.text, ax, 652 + i * 34);
+  });
+  ctx.globalAlpha = 0.7;
+  ctx.font = `600 14px ${body}`;
+  ctx.fillText('แสดงบัตรนี้ต่อทีมงานเมื่อเข้าพื้นที่', ax, 770);
+  ctx.globalAlpha = 1;
+
+  // QR ในกรอบขาวขอบเคลือบโลหะ
+  ctx.save();
+  ctx.shadowColor = 'rgba(0,0,0,0.4)';
+  ctx.shadowBlur = 16;
+  ctx.shadowOffsetY = 5;
+  rr(ctx, QR_BOX.x - 14, QR_BOX.y - 14, QR_SIZE + 28, QR_SIZE + 28, 20);
+  ctx.fillStyle = '#ffffff';
+  ctx.fill();
+  ctx.restore();
+  rr(ctx, QR_BOX.x - 14, QR_BOX.y - 14, QR_SIZE + 28, QR_SIZE + 28, 20);
+  ctx.strokeStyle = foilGradient(ctx, QR_BOX.x, QR_BOX.y, QR_BOX.x + QR_SIZE, QR_BOX.y + QR_SIZE, s.foil);
+  ctx.lineWidth = 4;
+  ctx.stroke();
+  drawQr(ctx, holder.verifyUrl, QR_BOX.x, QR_BOX.y, QR_SIZE);
+
+  // ท้ายบัตร: วันที่ สถานที่
+  ctx.fillStyle = '#ffffff';
+  if (design.dateText) {
+    calendarIcon(ctx, X - 2, 856);
+    const f = fitText(ctx, design.dateText, 400, 700, 22, body, 15);
+    ctx.font = `700 ${f.size}px ${body}`;
+    ctx.fillText(f.text, X + 32, 876);
+  }
+  if (design.location) {
+    ctx.globalAlpha = 0.9;
+    pinIcon(ctx, X - 2, 894);
+    const f = fitText(ctx, design.location, 400, 600, 19, body, 13);
+    ctx.font = `600 ${f.size}px ${body}`;
+    ctx.fillText(f.text, X + 32, 914);
+    ctx.globalAlpha = 1;
+  }
+  // ไมโครเท็กซ์กันปลอม
+  ctx.font = `600 8px ${mono}`;
+  ctx.fillStyle = foilGradient(ctx, X, 0, BADGE_W, 0, s.foil);
+  ctx.globalAlpha = 0.55;
+  ctx.fillText(`${s.label} • ${holder.serial} • SCC EVENT • `.repeat(10), X, 962);
+  ctx.globalAlpha = 1;
+  holoSeal(ctx, 560, 906, 40, design);
 }
 
 /* ───────────────────────── helpers ───────────────────────── */
@@ -349,7 +798,7 @@ export function drawBadgeFront(
   assets: BadgeAssets,
   { scale = 1, forTexture = false }: { scale?: number; forTexture?: boolean } = {}
 ) {
-  const t = CARD_THEMES[design.theme];
+  const t = themeOf(design);
   const { display, body, mono } = assets.fonts;
   ctx.save();
   ctx.setTransform(scale, 0, 0, scale, 0, 0);
@@ -357,9 +806,18 @@ export function drawBadgeFront(
   ctx.save();
   clipCard(ctx);
 
+  if (design.special?.layout === 'premium') {
+    drawPremiumFront(ctx, design, holder, assets, forTexture);
+    ctx.restore();
+    ctx.restore();
+    return;
+  }
+
   bgGradient(ctx, t);
+  if (design.special && assets.art) drawArt(ctx, assets.art, design.special.imageOpacity);
   guilloche(ctx, 0, 40, BADGE_W, 190, '#ffffff', 0.09, 18);
-  drawPattern(ctx, design.pattern);
+  if (design.special) premiumPattern(ctx, design.special.pattern);
+  else drawPattern(ctx, design.pattern);
   // แถบโฮโลแกรมเฉียงบาง ๆ บนหัวบัตร
   ctx.save();
   ctx.globalAlpha = 0.07;
@@ -665,7 +1123,7 @@ function drawPhoto(ctx: Ctx, photo: HTMLImageElement | null, holder: CardHolder,
 /* ───────────────────────── back ───────────────────────── */
 
 export function drawBadgeBack(ctx: Ctx, design: CardDesign, holder: CardHolder, assets: BadgeAssets, { scale = 1 } = {}) {
-  const t = CARD_THEMES[design.theme];
+  const t = themeOf(design);
   const { display, body, mono } = assets.fonts;
   ctx.save();
   ctx.setTransform(scale, 0, 0, scale, 0, 0);
@@ -673,9 +1131,23 @@ export function drawBadgeBack(ctx: Ctx, design: CardDesign, holder: CardHolder, 
   ctx.save();
   clipCard(ctx);
   bgGradient(ctx, t, 0.22);
+  if (design.special && assets.art) drawArt(ctx, assets.art, design.special.imageOpacity * 0.7);
   guilloche(ctx, 0, 80, BADGE_W, BADGE_H - 160, '#ffffff', 0.06, 40);
-  drawPattern(ctx, design.pattern);
+  if (design.special) premiumPattern(ctx, design.special.pattern);
+  else drawPattern(ctx, design.pattern);
   drawEmblem(ctx, design.emblem === 'none' ? 'atom' : design.emblem, BADGE_W / 2 - 190, 300, 380, '#ffffff', 0.08);
+  if (design.special?.layout === 'premium') {
+    // ด้านหลังบัตรพิเศษ: แถบข้างฝั่งขวา (ด้านหลังพลิกกระจก) + ป้ายใหญ่จาง ๆ
+    sideStrip(ctx, BADGE_W - 70, 70, holder.band?.color ?? t.to, design.special.label, display, design.special.foil);
+    ctx.save();
+    ctx.globalAlpha = 0.12;
+    ctx.fillStyle = foilGradient(ctx, 0, 380, BADGE_W, 520, design.special.foil);
+    const big = fitText(ctx, design.special.label, BADGE_W - 160, 900, 170, display, 60);
+    ctx.font = `900 ${big.size}px ${display}`;
+    ctx.textAlign = 'center';
+    ctx.fillText(big.text, (BADGE_W - 70) / 2, 500);
+    ctx.restore();
+  }
 
   ctx.textAlign = 'center';
   ctx.fillStyle = '#fff';
@@ -754,6 +1226,19 @@ export function drawHoloMask(ctx: Ctx, design: CardDesign, { scale = 1 } = {}) {
   ctx.setTransform(scale, 0, 0, scale, 0, 0);
   ctx.fillStyle = design.finish === 'holo' ? '#181818' : '#000';
   ctx.fillRect(0, 0, BADGE_W, BADGE_H);
+  if (design.special?.layout === 'premium') {
+    // บัตรพิเศษ: ป้ายใหญ่ แถบข้าง และตราประทับ สะท้อนรุ้งแบบฟอยล์
+    ctx.fillStyle = '#9a9a9a';
+    ctx.fillRect(100, 216, 470, 130);
+    ctx.fillStyle = '#707070';
+    ctx.fillRect(0, 0, 73, BADGE_H);
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(560, 906, 42, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+    return;
+  }
   if (design.finish === 'holo') {
     ctx.fillStyle = '#fff';
     const seal = design.showPhoto ? { x: PHOTO.x + PHOTO.w - 6, y: PHOTO.y + PHOTO.h - 6, r: 32 } : { x: 560, y: 918, r: 42 };
