@@ -25,6 +25,11 @@ const PHOTO = { x: 72, y: 318, w: 176, h: 212, r: 18 };
 const QR_SIZE = 196;
 const QR_BOX = { x: 568 - QR_SIZE, y: 574 };
 
+/** กรอบ QR บนด้านหน้าบัตร (พิกัดบัตร 640×1000) — ใช้ตรวจว่าแตะโดน QR เพื่อขยายเต็มจอ (เผื่อขอบให้แตะง่าย) */
+export const BADGE_QR_RECT = { x: QR_BOX.x - 24, y: QR_BOX.y - 24, w: QR_SIZE + 48, h: QR_SIZE + 48 };
+export const isBadgeQrHit = (x: number, y: number) =>
+  x >= BADGE_QR_RECT.x && x <= BADGE_QR_RECT.x + BADGE_QR_RECT.w && y >= BADGE_QR_RECT.y && y <= BADGE_QR_RECT.y + BADGE_QR_RECT.h;
+
 /* ───────────────────────── assets ───────────────────────── */
 
 /** ฟอนต์ของเว็บจาก CSS variables ของ next/font (อยู่บน <body>) + รอให้โหลดครบก่อนวาด */

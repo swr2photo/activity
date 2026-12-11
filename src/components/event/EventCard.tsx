@@ -1,13 +1,15 @@
 'use client';
 
 import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { createPortal } from 'react-dom';
 import dynamic from 'next/dynamic';
-import { Download, Rotate3d, RotateCw, ScanLine } from 'lucide-react';
+import QRCode from 'qrcode';
+import { Download, Maximize2, Rotate3d, RotateCw, ScanLine, X } from 'lucide-react';
 import type { CardDesign, CardHolder } from '@/lib/eventCardDesign';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
-import { BADGE_H, BADGE_W, drawBadgeFront, loadBadgeAssets, type BadgeAssets } from './badge/badgeArt';
+import { BADGE_H, BADGE_W, drawBadgeFront, isBadgeQrHit, loadBadgeAssets, type BadgeAssets } from './badge/badgeArt';
 import type { Badge3DHandle } from './badge/Badge3D';
 
 // Three.js โหลดเฉพาะตอนต้องแสดงบัตร 3 มิติ (ไม่เพิ่มขนาดหน้าแรก)
@@ -44,7 +46,65 @@ async function downloadPng(design: CardDesign, holder: CardHolder, assets: Badge
 }
 
 /** บัตรแบบเรียบ (canvas) — เอียงตามนิ้ว/เมาส์ + แสงสะท้อนเคลือบเงา */
-function FlatBadge({ design, holder, assets }: { design: CardDesign; holder: CardHolder; assets: BadgeAssets }) {
+/** แปลงตำแหน่งที่แตะบน canvas → พิกัดบัตร แล้วดูว่าโดน QR ไหม */
+function qrHitOnCanvas(e: React.PointerEvent | React.MouseEvent, el: HTMLElement) {
+  const r = el.getBoundingClientRect();
+  return isBadgeQrHit(((e.clientX - r.left) / r.width) * BADGE_W, ((e.clientY - r.top) / r.height) * BADGE_H);
+}
+
+/** QR เต็มจอ พื้นขาว — ให้ทีมงานสแกนง่ายแม้จอมือถือเล็ก/สว่างน้อย (แตะที่ใดก็ได้หรือกด Esc เพื่อปิด) */
+function QrZoom({ holder, onClose }: { holder: CardHolder; onClose: () => void }) {
+  const [src, setSrc] = useState('');
+  useEffect(() => {
+    let alive = true;
+    void QRCode.toDataURL(holder.verifyUrl, { width: 900, margin: 2, errorCorrectionLevel: 'M' }).then((u) => alive && setSrc(u));
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    window.addEventListener('keydown', onKey);
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      alive = false;
+      window.removeEventListener('keydown', onKey);
+      document.body.style.overflow = prev;
+    };
+  }, [holder.verifyUrl, onClose]);
+
+  return createPortal(
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="QR Code บัตรเข้างาน (ขยาย)"
+      onClick={onClose}
+      className="fixed inset-0 z-[200] flex flex-col items-center justify-center gap-5 bg-white p-6 text-slate-900"
+    >
+      <button
+        type="button"
+        onClick={onClose}
+        aria-label="ปิด"
+        className="absolute right-4 top-4 flex h-11 w-11 items-center justify-center rounded-full bg-slate-100 text-slate-700 hover:bg-slate-200"
+      >
+        <X className="h-5 w-5" />
+      </button>
+      <div className="text-center">
+        {holder.nickname && <p className="text-2xl font-extrabold">“{holder.nickname}”</p>}
+        {holder.name && <p className="text-base font-semibold text-slate-600">{holder.name}</p>}
+      </div>
+      {src ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={src} alt="QR Code บัตรเข้างาน" className="aspect-square w-[min(88vw,72vh,560px)] [image-rendering:pixelated]" />
+      ) : (
+        <Skeleton className="aspect-square w-[min(88vw,72vh,560px)] rounded-2xl" />
+      )}
+      <div className="text-center">
+        <p className="font-mono text-sm font-semibold tracking-wider text-slate-500">{holder.serial}</p>
+        <p className="mt-1 text-sm text-slate-500">ยื่นให้ทีมงานสแกน · แตะที่ใดก็ได้เพื่อปิด</p>
+      </div>
+    </div>,
+    document.body
+  );
+}
+
+function FlatBadge({ design, holder, assets, onQrTap }: { design: CardDesign; holder: CardHolder; assets: BadgeAssets; onQrTap?: () => void }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
 
@@ -56,6 +116,7 @@ function FlatBadge({ design, holder, assets }: { design: CardDesign; holder: Car
 
   const onMove = (e: React.PointerEvent) => {
     const el = wrapRef.current;
+    if (el && onQrTap && e.pointerType === 'mouse') el.style.cursor = qrHitOnCanvas(e, el) ? 'zoom-in' : '';
     if (!el || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     const r = el.getBoundingClientRect();
     const px = (e.clientX - r.left) / r.width - 0.5;
@@ -76,6 +137,9 @@ function FlatBadge({ design, holder, assets }: { design: CardDesign; holder: Car
         ref={wrapRef}
         onPointerMove={onMove}
         onPointerLeave={onLeave}
+        onClick={(e) => {
+          if (onQrTap && wrapRef.current && qrHitOnCanvas(e, wrapRef.current)) onQrTap();
+        }}
         className="group relative rounded-[23px] shadow-[0_30px_60px_-20px_rgba(2,6,23,0.55),0_0_0_1px_rgba(255,255,255,0.6)_inset] transition-transform duration-300 ease-out will-change-transform [transform:rotateX(var(--rx,0deg))_rotateY(var(--ry,0deg))]"
       >
         <canvas
@@ -109,7 +173,9 @@ export default function EventCard({ design, holder, className, downloadable = tr
   const [failed3d, setFailed3d] = useState(false);
   const [preferFlat, setPreferFlat] = useState(false);
   const [showingBack, setShowingBack] = useState(false);
+  const [qrOpen, setQrOpen] = useState(false);
   const badgeRef = useRef<Badge3DHandle>(null);
+  const openQr = () => setQrOpen(true);
   const can3d = useSyncExternalStore(noopSubscribe, supportsWebGL, () => false);
 
   // ฟอนต์ของเว็บ + รูปโปรไฟล์ ต้องพร้อมก่อนวาดบัตร
@@ -141,18 +207,23 @@ export default function EventCard({ design, holder, className, downloadable = tr
             className="aspect-[20/31] w-full"
             onFail={() => setFailed3d(true)}
             onFlipChange={setShowingBack}
+            onQrTap={openQr}
           />
           <p className="pointer-events-none mt-1 text-center text-[11px] font-medium text-[var(--page-text-secondary)]">
-            ลากเพื่อหมุนดู · แตะเพื่อพลิกด้านหลัง
+            ลากเพื่อหมุนดู · แตะ QR เพื่อขยาย · แตะที่อื่นเพื่อพลิกด้านหลัง
           </p>
         </div>
       ) : (
         <div className="flex w-full animate-[card-in_0.9s_var(--ease-spring)_backwards] justify-center">
-          <FlatBadge design={design} holder={holder} assets={assets} />
+          <FlatBadge design={design} holder={holder} assets={assets} onQrTap={openQr} />
         </div>
       )}
 
       <div className="flex flex-wrap items-center justify-center gap-2">
+        <Button variant="outline" size="sm" className="motion-trigger" onClick={openQr} disabled={!assets}>
+          <Maximize2 className="mi mi-pop h-4 w-4" />
+          ขยาย QR
+        </Button>
         {show3d && (
           <Button variant="outline" size="sm" className="motion-trigger" onClick={() => badgeRef.current?.flip()}>
             <RotateCw className="mi mi-spin h-4 w-4" />
@@ -196,6 +267,7 @@ export default function EventCard({ design, holder, className, downloadable = tr
           </Button>
         )}
       </div>
+      {qrOpen && <QrZoom holder={holder} onClose={() => setQrOpen(false)} />}
     </div>
   );
 }

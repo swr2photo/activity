@@ -18,6 +18,7 @@ import {
   drawBadgeBack,
   drawBadgeFront,
   drawHoloMask,
+  isBadgeQrHit,
   type BadgeAssets,
 } from './badgeArt';
 
@@ -31,6 +32,8 @@ type Props = {
   /** เรียกเมื่อสร้าง WebGL ไม่ได้ / context หลุด → ให้หน้าเว็บสลับไปภาพเรียบ */
   onFail?: () => void;
   onFlipChange?: (back: boolean) => void;
+  /** แตะโดน QR ด้านหน้า → ขยาย QR เต็มจอ (แตะที่อื่น = พลิกบัตรตามเดิม) */
+  onQrTap?: () => void;
 };
 
 /** ขนาดบัตรในฉาก: กว้าง 2 หน่วย (≈ 54 มม.) หนา 0.03 (≈ 0.8 มม. ตามบัตร PVC จริง) */
@@ -139,7 +142,7 @@ const FINISH: Record<CardDesign['finish'], { roughness: number; clearcoat: numbe
   holo: { roughness: 0.4, clearcoat: 0.85, clearcoatRoughness: 0.07, iridescence: 1 },
 };
 
-type BuiltCard = { hanging: THREE.Group; straps: THREE.Group; dispose: () => void };
+type BuiltCard = { hanging: THREE.Group; straps: THREE.Group; front: THREE.Mesh; back: THREE.Mesh; dispose: () => void };
 
 /** สร้างตัวบัตร + ห่วง/ตัวหนีบ (แกว่งตาม) และสายคล้อง (อยู่กับที่) ตามดีไซน์ */
 function buildCard(design: CardDesign, holder: CardHolder, assets: BadgeAssets, maxAniso: number, swingY: number): BuiltCard {
@@ -224,17 +227,19 @@ function buildCard(design: CardDesign, holder: CardHolder, assets: BadgeAssets, 
     }
   }
 
-  return { hanging, straps, dispose: () => disposables.forEach((d) => d.dispose()) };
+  return { hanging, straps, front, back, dispose: () => disposables.forEach((d) => d.dispose()) };
 }
 
-const Badge3D = forwardRef<Badge3DHandle, Props>(function Badge3D({ design, holder, assets, className, onFail, onFlipChange }, ref) {
+const Badge3D = forwardRef<Badge3DHandle, Props>(function Badge3D({ design, holder, assets, className, onFail, onFlipChange, onQrTap }, ref) {
   const hostRef = useRef<HTMLDivElement>(null);
   const flipRef = useRef<() => void>(() => {});
   const failRef = useRef(onFail);
   const flipCbRef = useRef(onFlipChange);
+  const qrTapRef = useRef(onQrTap);
   useEffect(() => {
     failRef.current = onFail;
     flipCbRef.current = onFlipChange;
+    qrTapRef.current = onQrTap;
   });
 
   useImperativeHandle(ref, () => ({ flip: () => flipRef.current() }), []);
@@ -345,6 +350,18 @@ const Badge3D = forwardRef<Badge3DHandle, Props>(function Badge3D({ design, hold
     };
     flipRef.current = () => setFace(st.face + 1);
 
+    // แตะ/ชี้โดน QR บนหน้าบัตรหรือไม่ (ยิงเส้นจากกล้องไปหาด้านหน้า/หลังบัตร แล้วแปลง UV → พิกัดบัตร)
+    const raycaster = new THREE.Raycaster();
+    const ndc = new THREE.Vector2();
+    const hitsQr = (e: PointerEvent) => {
+      if (!current) return false;
+      const r = canvas.getBoundingClientRect();
+      ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+      raycaster.setFromCamera(ndc, camera);
+      const hit = raycaster.intersectObjects([current.front, current.back], false)[0];
+      if (!hit || hit.object !== current.front || !hit.uv) return false;
+      return isBadgeQrHit(hit.uv.x * BADGE_W, (1 - hit.uv.y) * BADGE_H);
+    };
     const onDown = (e: PointerEvent) => {
       dragging = true;
       pointerId = e.pointerId;
@@ -356,6 +373,7 @@ const Badge3D = forwardRef<Badge3DHandle, Props>(function Badge3D({ design, hold
       const r = canvas.getBoundingClientRect();
       st.hoverX = ((e.clientX - r.left) / r.width - 0.5) * 2;
       st.hoverY = ((e.clientY - r.top) / r.height - 0.5) * 2;
+      if (!dragging && e.pointerType === 'mouse') canvas.style.cursor = qrTapRef.current && hitsQr(e) ? 'zoom-in' : 'grab';
       if (!dragging || e.pointerId !== pointerId) return;
       const dx = e.clientX - lastX;
       const dy = e.clientY - lastY;
@@ -374,7 +392,9 @@ const Badge3D = forwardRef<Badge3DHandle, Props>(function Badge3D({ design, hold
       canvas.style.cursor = 'grab';
       const moved = Math.hypot(e.clientX - downX, e.clientY - downY);
       if (e.type === 'pointerup' && moved < 6) {
-        setFace(st.face + 1); // แตะ = พลิกบัตร
+        // แตะโดน QR ด้านหน้า = ขยาย QR / แตะที่อื่น = พลิกบัตร
+        if (qrTapRef.current && hitsQr(e)) qrTapRef.current();
+        else setFace(st.face + 1);
       } else {
         // ปล่อยแล้วตกลงที่หน้าที่ใกล้ที่สุด (ตามแรงเหวี่ยง)
         setFace(Math.round((st.ry + st.vy * 0.25) / Math.PI));
