@@ -25,6 +25,8 @@ export const RealtimeChannel = {
   roster: 'roster',
   /** กิจกรรม (แอดมินสร้าง/แก้/ลบ) — หน้ากิจกรรมและหน้าลงทะเบียนโหลดใหม่ทันที */
   activities: 'activities',
+  /** ผู้ลงทะเบียนของกิจกรรมเดียว — จอ QR หน้างานอัปเดตรายชื่อทันที */
+  activityRecords: (code: string) => `activity-records-${code.toUpperCase().replace(/[^A-Z0-9_-]/g, '_')}`,
 } as const;
 
 const MIN_GAP_MS = 500;

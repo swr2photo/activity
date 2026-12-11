@@ -5,6 +5,7 @@ import { getSql, isDbConfigured } from '@/lib/db';
 import { verifyUserToken } from '@/lib/apiAuth';
 import { syncActivityRegistrationToSignups } from '@/lib/eventActivityLink';
 import { notifyActivityRegistered } from '@/lib/userNotify';
+import { publishRealtime, RealtimeChannel } from '@/lib/realtime';
 import { checkActivityEligibilityForUser } from '@/lib/activityAccessServer';
 import {
   getDynamicQrSecret,
@@ -369,7 +370,11 @@ export async function POST(req: NextRequest) {
     const locLat = geoAssessment?.fused?.lat ?? (loc && Number.isFinite(loc.latitude) ? loc.latitude : 0);
     const locLng = geoAssessment?.fused?.lng ?? (loc && Number.isFinite(loc.longitude) ? loc.longitude : 0);
     // แจ้งเตือนบนเว็บ + อีเมล "ลงทะเบียนแล้ว" พร้อมเวลาเปิดแบบประเมิน (ทำหลังตอบกลับ)
-    const notifyRegistered = () =>
+    const notifyRegistered = () => {
+      publishRealtime(RealtimeChannel.activityRecords(activityCode));
+      notifyRegisteredUser();
+    };
+    const notifyRegisteredUser = () =>
       after(() =>
         notifyActivityRegistered({
           uid: authUser.uid,

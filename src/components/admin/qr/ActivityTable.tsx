@@ -90,18 +90,16 @@ const ActivityActionButtons = React.memo(function ActivityActionButtons({
       <Button variant="ghost" size="icon" className={btn} onClick={() => onViewRegistration(a.activityCode)} title="ดูหน้าลงทะเบียน" aria-label="ดูหน้าลงทะเบียน">
         <LinkIcon className="mi mi-nudge h-4 w-4 text-blue-500" />
       </Button>
-      {(a as any).dynamicQREnabled && (
-        <Button
-          variant="ghost"
-          size="icon"
-          className={btn}
-          onClick={() => window.open(`/admin/dynamic-qr/${a.activityCode}`, '_blank')}
-          title="เปิดจอ Dynamic QR"
-          aria-label="เปิดจอ Dynamic QR"
-        >
-          <MonitorPlay className="mi mi-pulse h-4 w-4 text-purple-500" />
-        </Button>
-      )}
+      <Button
+        variant="ghost"
+        size="icon"
+        className={btn}
+        onClick={() => window.open(`/admin/dynamic-qr/${a.activityCode}`, '_blank')}
+        title="เปิดจอ QR หน้างาน (เลือกธีมได้)"
+        aria-label="เปิดจอ QR หน้างาน"
+      >
+        <MonitorPlay className="mi mi-pulse h-4 w-4 text-purple-500" />
+      </Button>
       <Button variant="ghost" size="icon" className={btn} onClick={(e) => onDownload(e, a)} title="ดาวน์โหลด QR/รูป" aria-label="ดาวน์โหลด QR/รูป">
         <Download className="mi mi-bounce h-4 w-4 text-emerald-500" />
       </Button>

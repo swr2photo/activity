@@ -1,67 +1,64 @@
 'use client';
 
-import React, { useEffect, useState, useRef } from 'react';
+/**
+ * จอ QR ลงทะเบียนหน้างาน (เปิดบนโปรเจกเตอร์/ทีวี) — ใช้ได้ทุกกิจกรรม
+ * - กิจกรรมที่เปิด Dynamic QR: QR เปลี่ยนตามรอบเวลา (กันถ่ายรูปส่งต่อ)
+ * - กิจกรรมทั่วไป: QR ลิงก์ลงทะเบียนแบบคงที่
+ * - ธีมสว่าง 2D เลือกได้ (อัตโนมัติตามเทศกาล / คริสต์มาส / ปีใหม่ ฯลฯ) และใช้รูปพื้นหลังที่ตั้งไว้ในกิจกรรมได้
+ * - รายชื่อผู้ลงทะเบียนล่าสุดแบบสด (ชื่อ/รหัสถูกปิดบังที่เซิร์ฟเวอร์ — PDPA)
+ */
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { onAuthStateChanged, type User } from 'firebase/auth';
-import { adminAuth } from '../../../../lib/firebaseAdminClient';
 import QRCode from 'qrcode';
-import { ArrowLeft, Maximize2, ScanLine } from 'lucide-react';
-import { Activity } from '../../../../lib/adminFirebase';
+import { ArrowLeft, CheckCircle2, Clock3, History, Maximize2, ScanLine, ShieldCheck, Users } from 'lucide-react';
+import { adminAuth } from '@/lib/firebaseAdminClient';
+import type { Activity } from '@/lib/adminFirebase';
 import { DYNAMIC_QR_WINDOW_SECONDS } from '@/lib/dynamicQrConstants';
-import { Button } from '@/components/ui/button';
+import { useRealtimeSignal } from '@/lib/useRealtimeSignal';
+import { formatThai } from '@/lib/datetime';
 import { Spinner } from '@/components/ui/spinner';
 import { cn } from '@/lib/utils';
+import ThemeBackdrop from '@/components/kiosk/ThemeBackdrop';
+import ThemePicker, { useKioskTheme } from '@/components/kiosk/ThemePicker';
+import type { KioskTheme } from '@/components/kiosk/kioskThemes';
 
-/* ============================= Liquid Glass styles ============================= */
+type Live = {
+  total: number;
+  capacity: number;
+  recent: Array<{ id: string; name: string; studentId: string | null; session: string | null; at: string }>;
+};
 
-const glassPillClass =
-  'rounded-full border border-white/20 bg-white/10 px-5 py-2 text-sm font-semibold text-white/90 shadow-[inset_0_1px_0_rgba(255,255,255,0.35),0_8px_24px_rgba(0,0,0,0.25)] backdrop-blur-xl transition-all hover:bg-white/20 hover:-translate-y-px';
+/** ต้องตรงกับ RealtimeChannel.activityRecords ฝั่งเซิร์ฟเวอร์ */
+const recordsChannel = (code: string) => `activity-records-${code.toUpperCase().replace(/[^A-Z0-9_-]/g, '_')}`;
+const hhmm = (iso: string) => formatThai(new Date(iso), { hour: '2-digit', minute: '2-digit' });
 
-/** ฉากหลัง + แผงกระจกกลางจอ ใช้ร่วมกันทั้งหน้า QR และหน้าสถานะ/ข้อผิดพลาด */
-const GlassShell: React.FC<{ bgUrl?: string; children: React.ReactNode }> = ({ bgUrl, children }) => (
-  <div className="relative flex min-h-screen items-center justify-center overflow-hidden bg-[#070b18] p-4 md:p-8">
-    {/* พื้นหลัง: รูปที่ตั้งไว้ หรือ gradient mesh */}
-    <div
-      className="absolute inset-0"
-      style={
-        bgUrl
-          ? {
-              backgroundImage: `url(${bgUrl})`,
-              backgroundSize: 'cover',
-              backgroundPosition: 'center',
-              transform: 'scale(1.04)',
-            }
-          : {
-              background:
-                'radial-gradient(1200px 800px at 15% 10%, rgba(59,130,246,0.35), transparent 60%),' +
-                'radial-gradient(1000px 700px at 85% 20%, rgba(168,85,247,0.28), transparent 60%),' +
-                'radial-gradient(900px 900px at 50% 100%, rgba(14,165,233,0.22), transparent 55%),' +
-                '#070b18',
-            }
-      }
-    />
-    {/* ม่านมืดให้กระจกอ่านง่าย */}
-    <div
-      className="absolute inset-0"
-      style={{
-        background:
-          'linear-gradient(180deg, rgba(2,6,23,0.55) 0%, rgba(2,6,23,0.30) 45%, rgba(2,6,23,0.60) 100%)',
-      }}
-    />
-    {/* แสงเลนส์จาง ๆ ด้านบน */}
-    <div
-      className="pointer-events-none absolute left-1/2 top-[-30%] h-[60vh] w-[80vw] -translate-x-1/2"
-      style={{
-        background: 'radial-gradient(ellipse at center, rgba(255,255,255,0.10), transparent 65%)',
-      }}
-    />
-    {children}
-  </div>
-);
+function Shell({ theme, image, children }: { theme: KioskTheme; image?: string | null; children: React.ReactNode }) {
+  return (
+    <div className="relative flex min-h-screen flex-col overflow-hidden" style={{ color: theme.text }}>
+      <ThemeBackdrop theme={theme} image={image} />
+      {children}
+    </div>
+  );
+}
+
+function Pill({ theme, onClick, children }: { theme: KioskTheme; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="inline-flex items-center gap-1.5 rounded-full border px-3.5 py-2 text-sm font-semibold shadow-sm backdrop-blur-md transition hover:brightness-95"
+      style={{ background: theme.surface, borderColor: theme.border, color: theme.text }}
+    >
+      {children}
+    </button>
+  );
+}
 
 export default function DynamicQrPage() {
   const { code } = useParams();
   const router = useRouter();
+  const [themeChoice, setThemeChoice, theme] = useKioskTheme();
 
   // ใช้ auth ฝั่งแอดมิน (แยก instance จากฝั่งนักศึกษา)
   const [user, setUser] = useState<User | null>(null);
@@ -73,307 +70,363 @@ export default function DynamicQrPage() {
     });
     return () => unsub();
   }, []);
-  
+
   const [activity, setActivity] = useState<Activity | null>(null);
-  const [docId, setDocId] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [qrSrc, setQrSrc] = useState<string>('');
+  const [loaded, setLoaded] = useState(false);
+  const [qrSrc, setQrSrc] = useState('');
   const [timeRemaining, setTimeRemaining] = useState(DYNAMIC_QR_WINDOW_SECONDS);
   const [tokenError, setTokenError] = useState<string | null>(null);
+  const [live, setLive] = useState<Live | null>(null);
+  const [now, setNow] = useState(() => Date.now());
 
   const WINDOW_SECONDS = DYNAMIC_QR_WINDOW_SECONDS;
-  const timerRef = useRef<NodeJS.Timeout | null>(null);
-  const refreshTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const fetchingRef = useRef(false);
-  const lastTokenRef = useRef<string>('');
-
-
-  useEffect(() => {
-    if (!code || !user) {
-      if (!authLoading) setLoading(false);
-      return;
-    }
-
-    let cancelled = false;
-    const loadActivity = async () => {
-      try {
-        const idToken = await user.getIdToken();
-        const res = await fetch(
-          `/api/admin/activities?code=${encodeURIComponent(String(code))}`,
-          { headers: { Authorization: `Bearer ${idToken}` }, cache: 'no-store' }
-        );
-        if (cancelled) return;
-        if (res.ok) {
-          const data = await res.json();
-          if (data?.activity) {
-            setDocId(data.activity.id);
-            setActivity(data.activity as Activity);
-          } else {
-            setActivity(null);
-            setDocId(null);
-          }
-        }
-      } catch (err) {
-        console.error(err);
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    };
-
-    void loadActivity();
-    const poll = window.setInterval(() => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-      void loadActivity();
-    }, 30_000);
-
-    return () => {
-      cancelled = true;
-      window.clearInterval(poll);
-    };
-  }, [code, user, authLoading]);
-
-  // Sync activity ref to avoid stale closures
+  const lastTokenRef = useRef('');
+  const fetchTokenRef = useRef<() => void>(() => undefined);
   const activityRef = useRef<Activity | null>(null);
   useEffect(() => {
     activityRef.current = activity;
   }, [activity]);
 
-  const fetchAndRenderToken = async () => {
+  const activityCode = String(activity?.activityCode || code || '').toUpperCase();
+  const dynamicOn = Boolean(activity?.dynamicQREnabled);
+
+  // ── โหลดกิจกรรม (ทุก 30 วิ เผื่อแอดมินแก้ตั้งค่า) ──
+  useEffect(() => {
+    if (!code || !user) return;
+    let cancelled = false;
+    const loadActivity = async () => {
+      try {
+        const idToken = await user.getIdToken();
+        const res = await fetch(`/api/admin/activities?code=${encodeURIComponent(String(code))}`, {
+          headers: { Authorization: `Bearer ${idToken}` },
+          cache: 'no-store',
+        });
+        if (cancelled) return;
+        if (res.ok) {
+          const data = await res.json();
+          setActivity(data?.activity ? (data.activity as Activity) : null);
+        }
+      } catch (err) {
+        console.error(err);
+      } finally {
+        if (!cancelled) setLoaded(true);
+      }
+    };
+    void loadActivity();
+    const poll = window.setInterval(() => {
+      if (document.visibilityState === 'hidden') return;
+      void loadActivity();
+    }, 30_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(poll);
+    };
+  }, [code, user]);
+
+  // ── รายชื่อสด (ปิดบังแล้ว) ──
+  const loadLive = useCallback(async () => {
+    const u = adminAuth.currentUser;
+    if (!u || !activityCode) return;
+    try {
+      const idToken = await u.getIdToken();
+      const res = await fetch(`/api/admin/activities/live?code=${encodeURIComponent(activityCode)}`, {
+        headers: { Authorization: `Bearer ${idToken}` },
+        cache: 'no-store',
+      });
+      if (res.ok) setLive((await res.json()) as Live);
+    } catch {
+      /* ใช้ข้อมูลเดิม */
+    }
+  }, [activityCode]);
+  useEffect(() => {
+    if (!user || !activity) return;
+    const id = window.setTimeout(() => void loadLive(), 0);
+    return () => window.clearTimeout(id);
+  }, [user, activity, loadLive]);
+  useRealtimeSignal(activityCode ? [recordsChannel(activityCode)] : [], () => void loadLive(), {
+    enabled: Boolean(user && activity),
+    minGapMs: 1500,
+    fallbackMs: 20_000,
+  });
+
+  // ── นาฬิกา ──
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(Date.now()), 10_000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  // ── QR ──
+  const renderQr = useCallback(async (url: string) => {
+    setQrSrc(await QRCode.toDataURL(url, { width: 640, margin: 2, color: { dark: '#0f172a', light: '#ffffff' } }));
+  }, []);
+
+  const fetchAndRenderToken = useCallback(async () => {
     if (!activityRef.current || fetchingRef.current) return;
     const currentUser = adminAuth.currentUser;
     if (!currentUser) return;
-
     fetchingRef.current = true;
     try {
       const idToken = await currentUser.getIdToken();
-      const activityCode = String(activityRef.current.activityCode || code || '');
-      const res = await fetch(
-        `/api/dynamic-qr/current?code=${encodeURIComponent(activityCode)}`,
-        { headers: { Authorization: `Bearer ${idToken}` }, cache: 'no-store' }
-      );
+      const actCode = String(activityRef.current.activityCode || code || '');
+      const res = await fetch(`/api/dynamic-qr/current?code=${encodeURIComponent(actCode)}`, {
+        headers: { Authorization: `Bearer ${idToken}` },
+        cache: 'no-store',
+      });
       const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data?.error || 'โหลด Dynamic QR ไม่สำเร็จ');
-      }
-
+      if (!res.ok) throw new Error(data?.error || 'โหลด Dynamic QR ไม่สำเร็จ');
       const token = String(data.token || '');
-      const shortCode = String(
-        data.customCode || activityRef.current.customCode || code || ''
-      );
-      const url = `${window.location.origin}/r/${encodeURIComponent(shortCode)}?dt=${encodeURIComponent(token)}`;
-
+      const shortCode = String(data.customCode || activityRef.current.customCode || code || '');
       if (token !== lastTokenRef.current) {
-        const qrDataUrl = await QRCode.toDataURL(url, {
-          width: 600,
-          margin: 2,
-          color: { dark: '#000000', light: '#ffffff' },
-        });
-        setQrSrc(qrDataUrl);
+        await renderQr(`${window.location.origin}/r/${encodeURIComponent(shortCode)}?dt=${encodeURIComponent(token)}`);
         lastTokenRef.current = token;
       }
-
-      setTimeRemaining(Math.max(1, Number(data.expiresIn) || WINDOW_SECONDS));
+      const expiresIn = Math.max(1, Number(data.expiresIn) || WINDOW_SECONDS);
+      setTimeRemaining(expiresIn);
       setTokenError(null);
-
       if (refreshTimerRef.current) clearTimeout(refreshTimerRef.current);
-      const waitMs = Math.max(1, Number(data.expiresIn) || WINDOW_SECONDS) * 1000 + 200;
-      refreshTimerRef.current = setTimeout(() => {
-        fetchAndRenderToken();
-      }, waitMs);
-    } catch (err: any) {
+      refreshTimerRef.current = setTimeout(() => fetchTokenRef.current(), expiresIn * 1000 + 200);
+    } catch (err) {
       console.error('Failed to fetch HMAC dynamic token', err);
-      setTokenError(err?.message || 'โหลด Dynamic QR ไม่สำเร็จ');
+      setTokenError(err instanceof Error ? err.message : 'โหลด Dynamic QR ไม่สำเร็จ');
       if (refreshTimerRef.current) clearTimeout(refreshTimerRef.current);
-      refreshTimerRef.current = setTimeout(() => {
-        fetchAndRenderToken();
-      }, 5000);
+      refreshTimerRef.current = setTimeout(() => fetchTokenRef.current(), 5000);
     } finally {
       fetchingRef.current = false;
     }
-  };
-
-  // HMAC time-window: ดึง token จาก API (ไม่เขียน Firestore ทุกรอบ)
+  }, [WINDOW_SECONDS, code, renderQr]);
   useEffect(() => {
-    if (!docId || !activity || !user) return;
-    if (!activity.dynamicQREnabled) return;
+    fetchTokenRef.current = () => void fetchAndRenderToken();
+  }, [fetchAndRenderToken]);
 
-    fetchAndRenderToken();
-
-    // นับถอยหลัง UI เท่านั้น — ให้ refreshTimerRef เป็นตัวดึง token รอบใหม่ตัวเดียว (ไม่เรียก side effect ใน setState)
-    timerRef.current = setInterval(() => {
-      setTimeRemaining((prev) => Math.max(0, prev - 1));
-    }, 1000);
-
+  useEffect(() => {
+    if (!activity || !user) return;
+    if (!dynamicOn) {
+      // QR คงที่: ลิงก์ลงทะเบียน (ใช้รหัสสั้นถ้ามี)
+      const short = String(activity.customCode || activity.activityCode || code || '');
+      lastTokenRef.current = '';
+      const id = window.setTimeout(() => void renderQr(`${window.location.origin}/r/${encodeURIComponent(short.toUpperCase())}`), 0);
+      return () => window.clearTimeout(id);
+    }
+    const first = window.setTimeout(() => fetchTokenRef.current(), 0);
+    timerRef.current = setInterval(() => setTimeRemaining((prev) => Math.max(0, prev - 1)), 1000);
     return () => {
+      window.clearTimeout(first);
       if (refreshTimerRef.current) clearTimeout(refreshTimerRef.current);
       if (timerRef.current) clearInterval(timerRef.current);
     };
-  }, [docId, activity?.dynamicQREnabled, activity?.customCode, user?.uid]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activity?.activityCode, activity?.customCode, dynamicOn, user?.uid]);
 
   const toggleFullScreen = () => {
-    if (!document.fullscreenElement) {
-      document.documentElement.requestFullscreen().catch(err => {
-        console.error("Error attempting to enable fullscreen:", err);
-      });
-    } else {
-      document.exitFullscreen();
-    }
+    if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => undefined);
+    else void document.exitFullscreen();
   };
 
-  if (loading || authLoading) {
+  const bgUrl = (activity as (Activity & { dynamicQrBgUrl?: string }) | null)?.dynamicQrBgUrl ?? null;
+  const card = { background: theme.surface, borderColor: theme.border } as React.CSSProperties;
+
+  if (authLoading || (user && !loaded)) {
     return (
-      <GlassShell>
-        <Spinner size="lg" className="h-10 w-10 text-white/85" />
-      </GlassShell>
+      <Shell theme={theme}>
+        <div className="flex flex-1 items-center justify-center">
+          <Spinner size="lg" className="h-10 w-10" />
+        </div>
+      </Shell>
     );
   }
 
-  const statusPanel = (title: string, subtitle: string | null, buttonLabel: string) => (
-    <GlassShell>
-      <div className="relative max-w-[560px] rounded-[32px] border border-white/20 bg-white/10 px-8 py-10 text-center shadow-[inset_0_1px_0_rgba(255,255,255,0.35),0_32px_64px_rgba(0,0,0,0.45)] backdrop-blur-2xl md:px-16 md:py-14">
-        <h2 className="text-xl font-bold text-white/95">{title}</h2>
-        {subtitle && (
-          <p className="mt-3 text-base text-white/65">{subtitle}</p>
-        )}
-        <Button
-          className={cn(glassPillClass, 'mt-8 gap-2')}
-          onClick={() => router.push('/admin')}
-        >
-          <ArrowLeft className="h-[18px] w-[18px]" />
-          {buttonLabel}
-        </Button>
+  const statusPanel = (title: string, buttonLabel: string) => (
+    <Shell theme={theme}>
+      <div className="relative z-10 flex flex-1 items-center justify-center p-6">
+        <div className="max-w-[560px] rounded-[2rem] border px-8 py-10 text-center shadow-xl backdrop-blur-xl" style={card}>
+          <h2 className="text-xl font-bold">{title}</h2>
+          <div className="mt-7 flex justify-center">
+            <Pill theme={theme} onClick={() => router.push('/admin')}>
+              <ArrowLeft className="h-4 w-4" />
+              {buttonLabel}
+            </Pill>
+          </div>
+        </div>
       </div>
-    </GlassShell>
+    </Shell>
   );
 
-  if (!user) {
-    return statusPanel('คุณต้องเข้าสู่ระบบในฐานะผู้ดูแลระบบก่อน', null, 'กลับไปหน้าเข้าสู่ระบบ');
-  }
+  if (!user) return statusPanel('คุณต้องเข้าสู่ระบบในฐานะผู้ดูแลระบบก่อน', 'กลับไปหน้าเข้าสู่ระบบ');
+  if (!activity) return statusPanel('ไม่พบกิจกรรม หรือไม่มีสิทธิ์เข้าถึง', 'กลับไปหน้าจัดการ');
 
-  if (!activity) {
-    return statusPanel('ไม่พบกิจกรรม หรือไม่มีสิทธิ์เข้าถึง', null, 'กลับไปหน้าจัดการ');
-  }
-
-  if (!activity.dynamicQREnabled) {
-    return statusPanel(
-      'กิจกรรมนี้ไม่ได้เปิดโหมด Dynamic QR',
-      'โปรดเปิดใช้งาน "Dynamic QR (จอ Rolling QR)" ในหน้าต่างแก้ไขกิจกรรมก่อน',
-      'กลับไปหน้าจัดการ'
-    );
-  }
-
-  const bgUrl = (activity as any).dynamicQrBgUrl as string | undefined;
-  const urgent = timeRemaining <= 8;
+  const urgent = dynamicOn && timeRemaining <= 8;
   const progressPct = (timeRemaining / WINDOW_SECONDS) * 100;
+  const total = live?.total ?? 0;
+  const capacity = live?.capacity ?? 0;
+  const pct = capacity ? Math.min(100, Math.round((total / capacity) * 100)) : 0;
 
   return (
-    <GlassShell bgUrl={bgUrl}>
-      {/* ปุ่มควบคุมลอยมุมจอ */}
-      <div className="absolute left-4 right-4 top-4 z-20 flex justify-between md:left-7 md:right-7 md:top-7">
-        <Button className={cn(glassPillClass, 'gap-2')} onClick={() => router.push('/admin')}>
-          <ArrowLeft className="h-[18px] w-[18px]" />
+    <Shell theme={theme} image={bgUrl}>
+      {/* หัวจอ */}
+      <header className="relative z-10 flex flex-wrap items-center gap-3 px-5 pt-5 sm:px-8">
+        <Pill theme={theme} onClick={() => router.push('/admin')}>
+          <ArrowLeft className="h-4 w-4" />
           กลับ
-        </Button>
-        <Button className={cn(glassPillClass, 'gap-2')} onClick={toggleFullScreen}>
-          <Maximize2 className="h-[18px] w-[18px]" />
+        </Pill>
+        <div className="flex-1" />
+        <div className="rounded-2xl border px-4 py-1.5 text-right shadow-sm backdrop-blur-md" style={card}>
+          <p className="text-2xl font-extrabold tabular-nums leading-none">{formatThai(new Date(now), { hour: '2-digit', minute: '2-digit' })}</p>
+          <p className="mt-0.5 text-[11px]" style={{ color: theme.muted }}>
+            {formatThai(new Date(now), { weekday: 'long', day: 'numeric', month: 'long' })}
+          </p>
+        </div>
+        <Pill theme={theme} onClick={toggleFullScreen}>
+          <Maximize2 className="h-4 w-4" />
           เต็มจอ
-        </Button>
-      </div>
+        </Pill>
+      </header>
 
-      {/* แผงกระจกหลัก */}
-      <div
-        className="relative z-10 w-full max-w-[640px] rounded-[32px] border border-white/25 bg-white/10 px-6 py-8 text-center shadow-[inset_0_1px_0_rgba(255,255,255,0.40),inset_0_-1px_0_rgba(255,255,255,0.08),0_40px_80px_rgba(0,0,0,0.50)] backdrop-blur-[44px] md:rounded-[44px] md:px-12 md:py-10"
-      >
-        <div
-          className="pointer-events-none absolute inset-0 rounded-[inherit]"
-          style={{
-            background:
-              'linear-gradient(135deg, rgba(255,255,255,0.18) 0%, rgba(255,255,255,0.02) 35%, transparent 60%)',
-          }}
-        />
-
-        {/* ชื่อกิจกรรม */}
-        <h1
-          className="relative text-[1.6rem] font-bold leading-tight tracking-tight text-white/97 md:text-[2.2rem]"
-          style={{ textShadow: '0 2px 20px rgba(0,0,0,0.35)' }}
-        >
-          {activity.activityName}
-        </h1>
-        <p className="relative mt-2 font-mono text-xs font-medium tracking-widest text-white/55">
-          {activity.activityCode}
-        </p>
-
-        {/* QR ในกรอบกระจกซ้อน */}
-        <div className="relative mx-auto mt-6 w-[min(400px,78vw)] rounded-[28px] border border-white/90 bg-white/85 p-3 shadow-[inset_0_1px_0_rgba(255,255,255,1),0_24px_48px_rgba(0,0,0,0.35)] md:mt-8 md:rounded-[36px] md:p-4">
-          {qrSrc ? (
-            <img
-              src={qrSrc}
-              alt="Dynamic QR"
-              className="block aspect-square w-full rounded-[20px] bg-white md:rounded-[26px]"
-            />
-          ) : (
-            <div className="flex aspect-square w-full items-center justify-center rounded-[20px] bg-white/60 md:rounded-[26px]">
-              <Spinner size="lg" className="h-9 w-9" />
-            </div>
-          )}
-        </div>
-
-        {/* คำสั่งสแกน */}
-        <div className="relative mt-6 flex items-center justify-center gap-3 md:mt-7">
-          <ScanLine size={22} color="rgba(255,255,255,0.9)" />
-          <p className="text-[1.05rem] font-semibold text-white/92 md:text-[1.25rem]">
-            สแกนเพื่อเช็คอิน
+      <main className="relative z-10 grid flex-1 items-center gap-5 px-4 py-5 sm:px-8 lg:grid-cols-[minmax(0,1.25fr)_minmax(300px,0.8fr)]">
+        {/* QR */}
+        <section className="mx-auto flex w-full max-w-[680px] flex-col items-center rounded-[2rem] border px-6 py-7 text-center shadow-xl backdrop-blur-xl sm:px-10" style={card}>
+          <p className="text-xs font-bold uppercase tracking-[0.22em]" style={{ color: theme.accent }}>
+            ลงทะเบียนเข้าร่วมกิจกรรม{theme.greeting ? ` · ${theme.greeting}` : ''}
           </p>
-        </div>
+          <h1 className="mt-2 text-2xl font-extrabold leading-tight sm:text-[2.1rem]">{activity.activityName}</h1>
+          <p className="mt-1 font-mono text-xs font-semibold tracking-widest" style={{ color: theme.muted }}>
+            {activity.activityCode}
+          </p>
 
-        {/* ตัวนับถอยหลังแบบแคปซูลกระจก */}
-        <div
-          className={cn(
-            'relative mx-auto mt-4 flex w-fit items-center justify-center gap-3 rounded-full border px-5 py-2 backdrop-blur-xl transition-all duration-400',
-            urgent
-              ? 'border-[rgba(255,69,58,0.45)] bg-[rgba(255,69,58,0.18)]'
-              : 'border-white/20 bg-white/10'
-          )}
-        >
-          <div className="relative inline-flex h-[34px] w-[34px] items-center justify-center">
-            <svg className="absolute inset-0 -rotate-90" viewBox="0 0 36 36">
-              <circle
-                cx="18"
-                cy="18"
-                r="14"
-                fill="none"
-                stroke="rgba(255,255,255,0.15)"
-                strokeWidth="3.5"
-              />
-              <circle
-                cx="18"
-                cy="18"
-                r="14"
-                fill="none"
-                stroke={urgent ? '#ff453a' : 'rgba(255,255,255,0.9)'}
-                strokeWidth="3.5"
-                strokeLinecap="round"
-                strokeDasharray={`${(progressPct / 100) * 88} 88`}
-                className="transition-[stroke-dasharray] duration-900 linear"
-              />
-            </svg>
-            <span
-              className={cn(
-                'relative text-[0.72rem] font-bold',
-                urgent ? 'text-[#ff6961]' : 'text-white/90'
-              )}
-            >
-              {timeRemaining}
-            </span>
+          <div
+            className="relative mt-5 w-[min(400px,72vw)] rounded-[1.75rem] bg-white p-3 sm:p-4"
+            style={{ boxShadow: `0 0 0 5px ${urgent ? '#f43f5e' : theme.accent}, 0 26px 60px -24px ${theme.accent}aa` }}
+          >
+            {qrSrc ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={qrSrc} alt="QR ลงทะเบียน" className="block aspect-square w-full rounded-2xl" />
+            ) : (
+              <div className="flex aspect-square w-full items-center justify-center rounded-2xl bg-slate-50">
+                <Spinner size="lg" className="h-9 w-9" />
+              </div>
+            )}
           </div>
-          <p className="text-[0.92rem] font-medium text-white/75">
-            เปลี่ยน QR ใหม่ในอีก {timeRemaining} วินาที
+
+          <p className="mt-5 flex items-center gap-2 text-xl font-extrabold sm:text-2xl">
+            <ScanLine className="h-6 w-6" style={{ color: theme.accent }} />
+            สแกนด้วยกล้องมือถือเพื่อลงทะเบียน
           </p>
-        </div>
-        {tokenError && (
-          <p className="relative mt-3 text-sm text-[#ff6961]">{tokenError}</p>
-        )}
-      </div>
-    </GlassShell>
+
+          {dynamicOn ? (
+            <div
+              className={cn('mt-3 flex items-center gap-3 rounded-full border px-4 py-1.5 transition-colors', urgent ? 'border-rose-300 bg-rose-50' : 'bg-white/70')}
+              style={urgent ? undefined : { borderColor: theme.border }}
+            >
+              <span className="relative inline-flex h-8 w-8 items-center justify-center">
+                <svg className="absolute inset-0 -rotate-90" viewBox="0 0 36 36">
+                  <circle cx="18" cy="18" r="14" fill="none" stroke="rgba(15,23,42,0.08)" strokeWidth="3.5" />
+                  <circle
+                    cx="18"
+                    cy="18"
+                    r="14"
+                    fill="none"
+                    stroke={urgent ? '#f43f5e' : theme.accent}
+                    strokeWidth="3.5"
+                    strokeLinecap="round"
+                    strokeDasharray={`${(progressPct / 100) * 88} 88`}
+                    style={{ transition: 'stroke-dasharray 0.9s linear' }}
+                  />
+                </svg>
+                <span className={cn('relative text-[0.7rem] font-bold tabular-nums', urgent && 'text-rose-600')}>{timeRemaining}</span>
+              </span>
+              <span className="text-sm font-semibold" style={{ color: urgent ? undefined : theme.muted }}>
+                QR เปลี่ยนใหม่ในอีก {timeRemaining} วินาที
+              </span>
+            </div>
+          ) : (
+            <p className="mt-2 text-sm" style={{ color: theme.muted }}>
+              หรือเข้า <span className="font-mono font-semibold">/r/{String(activity.customCode || activity.activityCode).toUpperCase()}</span>
+            </p>
+          )}
+          {tokenError && <p className="mt-2 text-sm font-semibold text-rose-600">{tokenError}</p>}
+        </section>
+
+        {/* ตัวนับ + รายชื่อล่าสุด */}
+        <aside className="flex min-h-0 flex-col gap-4 lg:h-full lg:max-h-[calc(100vh-150px)]">
+          <div className="rounded-[1.75rem] border p-5 shadow-lg backdrop-blur-xl" style={card}>
+            <div className="flex items-end justify-between gap-3">
+              <div>
+                <p className="flex items-center gap-1.5 text-sm font-bold" style={{ color: theme.muted }}>
+                  <Users className="h-4 w-4" />
+                  ลงทะเบียนแล้ว
+                </p>
+                <p className="mt-1 text-5xl font-extrabold tabular-nums leading-none">
+                  {total}
+                  {capacity > 0 && (
+                    <span className="text-xl font-semibold" style={{ color: theme.muted }}>
+                      {' '}
+                      / {capacity}
+                    </span>
+                  )}
+                </p>
+              </div>
+              {capacity > 0 && (
+                <p className="text-2xl font-extrabold tabular-nums" style={{ color: theme.accent }}>
+                  {pct}%
+                </p>
+              )}
+            </div>
+            {capacity > 0 && (
+              <div className="mt-4 h-3 overflow-hidden rounded-full bg-slate-900/[0.07]">
+                <div className="h-full rounded-full transition-[width] duration-700" style={{ width: `${pct}%`, background: `linear-gradient(90deg, ${theme.accent}, ${theme.accent2})` }} />
+              </div>
+            )}
+          </div>
+
+          <div className="flex min-h-[220px] flex-1 flex-col rounded-[1.75rem] border p-5 shadow-lg backdrop-blur-xl" style={card}>
+            <h2 className="mb-3 flex items-center gap-2 text-sm font-bold">
+              <History className="h-4 w-4" style={{ color: theme.accent }} />
+              ลงทะเบียนล่าสุด
+            </h2>
+            {live?.recent.length ? (
+              <ul className="min-h-0 flex-1 space-y-2 overflow-hidden">
+                {live.recent.slice(0, 8).map((r, i) => (
+                  <li
+                    key={`${r.id}-${r.at}`}
+                    style={{ animationDelay: `${i * 40}ms`, borderColor: theme.border }}
+                    className="flex animate-fade-up items-center gap-3 rounded-2xl border bg-white/70 px-3.5 py-2.5"
+                  >
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-emerald-500/12 text-emerald-600">
+                      <CheckCircle2 className="h-5 w-5" />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate font-bold">{r.name || 'ผู้เข้าร่วม'}</p>
+                      <p className="truncate text-xs" style={{ color: theme.muted }}>
+                        {r.studentId ?? ''}
+                        {r.studentId && r.session ? ' · ' : ''}
+                        {r.session ?? ''}
+                      </p>
+                    </div>
+                    <span className="flex items-center gap-1 text-xs tabular-nums" style={{ color: theme.muted }}>
+                      <Clock3 className="h-3 w-3" />
+                      {hhmm(r.at)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="flex flex-1 items-center justify-center text-sm" style={{ color: theme.muted }}>
+                ยังไม่มีผู้ลงทะเบียน — เป็นคนแรกเลย!
+              </p>
+            )}
+            <p className="mt-3 flex items-start gap-1.5 text-[11px] leading-relaxed" style={{ color: theme.muted }}>
+              <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              ชื่อและรหัสถูกปิดบังบางส่วนเพื่อคุ้มครองข้อมูลส่วนบุคคล (PDPA)
+            </p>
+          </div>
+        </aside>
+      </main>
+
+      <footer className="relative z-20 px-5 pb-4 sm:px-8">
+        <ThemePicker choice={themeChoice} onChange={setThemeChoice} theme={theme} />
+      </footer>
+    </Shell>
   );
 }

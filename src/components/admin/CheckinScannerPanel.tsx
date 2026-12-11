@@ -71,6 +71,20 @@ type BarcodeDetectorCtor = {
 };
 
 const SCOPE_KEY = 'admin:checkin:scope';
+
+/** ชื่องานสำหรับจอตู้: ส่วนต้นที่ทุกฟอร์มของงานใช้ร่วมกัน (เช่น "รับน้อง ปี 69 (น้อง)" + "(พี่)" → "รับน้อง ปี 69") */
+function eventDisplayTitle(titles: string[], eventKey: string): string {
+  if (!titles.length) return `งาน ${eventKey}`;
+  if (titles.length === 1) return titles[0];
+  let prefix = titles[0];
+  for (const t of titles.slice(1)) {
+    let i = 0;
+    while (i < prefix.length && i < t.length && prefix[i] === t[i]) i++;
+    prefix = prefix.slice(0, i);
+  }
+  prefix = prefix.replace(/[\s(\[{\-–—:·|/]+$/u, '').trim();
+  return prefix.length >= 4 ? prefix : titles[0];
+}
 const SOUND_KEY = 'admin:checkin:sound';
 const SAME_CODE_COOLDOWN_MS = 3000;
 
@@ -410,8 +424,8 @@ export default function CheckinScannerPanel() {
   const kioskTitle = formId
     ? (summary?.events.find((e) => e.formId === formId)?.title ?? 'เช็กอินเข้างาน')
     : eventKey
-      ? `งาน: ${eventKey}`
-      : 'เช็กอินเข้างาน';
+      ? eventDisplayTitle((summary?.events ?? []).filter((e) => e.eventKey === eventKey).map((e) => e.title), eventKey)
+      : 'เช็กอินเข้างาน · ทุกงาน';
   const openKiosk = () => {
     stopCamera();
     setResult(null);
@@ -496,14 +510,14 @@ export default function CheckinScannerPanel() {
               เลือกงานไว้จะช่วยกันสแกนบัตรผิดงาน และใช้รหัสนักศึกษาเช็กอินได้แม้ไม่มีบัตร
             </p>
             <div className="flex flex-wrap items-center gap-2 pt-1">
-              <Button onClick={openKiosk} disabled={!scope} className="motion-trigger">
+              <Button onClick={openKiosk} className="motion-trigger">
                 <MonitorSmartphone className="mi mi-pop mr-2 h-4 w-4" />
                 เปิดตู้เช็กอินด้วยตนเอง
               </Button>
               <span className="text-[11px] text-muted-foreground">
                 {scope
-                  ? 'จอเต็ม + ฉาก 3 มิติ ให้ผู้เข้าร่วมสแกนบัตรเอง · ชื่อบนจอถูกปิดบัง (PDPA)'
-                  : 'เลือกงานหรือฟอร์มก่อน จึงจะเปิดตู้ได้'}
+                  ? 'จอเต็ม ให้ผู้เข้าร่วมสแกนบัตรเอง · เลือกธีมได้ (คริสต์มาส, ปีใหม่ ฯลฯ) · ชื่อบนจอถูกปิดบัง (PDPA)'
+                  : 'ตู้เดียวรับได้ทุกงาน · เลือกธีมได้ · ชื่อบนจอถูกปิดบัง (PDPA)'}
               </span>
             </div>
           </div>

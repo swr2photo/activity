@@ -2629,21 +2629,20 @@ const QRCodeAdminPanel: React.FC<QRCodeAdminPanelProps> = ({ currentAdmin }) => 
                             </TooltipTrigger>
                             <TooltipContent>ดูหน้าลงทะเบียน</TooltipContent>
                           </Tooltip>
-                          {a.dynamicQREnabled && (
-                            <Tooltip>
-                              <TooltipTrigger asChild>
-                                <Button
-                                  variant="ghost"
-                                  size="icon"
-                                  className="h-9 w-9 border border-border"
-                                  onClick={() => window.open(`/admin/dynamic-qr/${a.activityCode}`, '_blank')}
-                                >
-                                  <MonitorPlay className="h-[18px] w-[18px]" />
-                                </Button>
-                              </TooltipTrigger>
-                              <TooltipContent>เปิดหน้าจอ Dynamic QR</TooltipContent>
-                            </Tooltip>
-                          )}
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                className="h-9 w-9 border border-border"
+                                aria-label="เปิดจอ QR หน้างาน"
+                                onClick={() => window.open(`/admin/dynamic-qr/${a.activityCode}`, '_blank')}
+                              >
+                                <MonitorPlay className="h-[18px] w-[18px]" />
+                              </Button>
+                            </TooltipTrigger>
+                            <TooltipContent>เปิดจอ QR หน้างาน (เลือกธีมได้)</TooltipContent>
+                          </Tooltip>
                           <Tooltip>
                             <TooltipTrigger asChild>
                               <Button variant="ghost" size="icon" className="h-9 w-9 border border-border text-destructive" onClick={() => handleDeleteActivity(a)}>
