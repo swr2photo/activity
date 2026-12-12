@@ -6,6 +6,7 @@ import { randomBytes } from 'crypto';
 import { getSql } from '@/lib/db';
 import { mapApplication, mapForm } from '@/lib/signup';
 import { resolveEventPairKind } from '@/lib/eventMatch';
+import { getSeniorTracks } from '@/lib/buddyScanStore';
 import {
   buildMasterWorkbook,
   type MasterAppInput,
@@ -240,6 +241,9 @@ export async function loadEventMasterWorkbook(
     ? 'ชีตรวมผู้สมัครทั้งหมด (SCC Event)'
     : `ชีตรวมงาน ${eventKey} (SCC Event)`;
 
+  // สาขาของพี่ (ถ้าแอดมินตั้งไว้) → คอลัมน์ "สาขา" ท้ายแท็บผลจับคู่และคำใบ้ · อ่านไม่ได้ = ไม่แสดงคอลัมน์
+  const seniorTracks = await getSeniorTracks(eventKey).catch(() => ({}));
+
   return buildMasterWorkbook({
     eventKey,
     title: opts.titleOverride?.trim() || defaultTitle,
@@ -247,6 +251,7 @@ export async function loadEventMasterWorkbook(
     forms,
     applications,
     pairs,
+    seniorTracks,
     includeCancelled: opts.includeCancelled,
   });
 }

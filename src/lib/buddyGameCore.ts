@@ -161,3 +161,50 @@ export function planRebalance(
   }
   return { moves: moves.filter((m) => m.fromSenior !== m.toSenior), before, after: spread(counts), stuck };
 }
+
+/* ───────────── สาขาของพี่ (เช่น ICT) — รหัสนักศึกษา → ชื่อสาขา ───────────── */
+
+/** รหัสนักศึกษา → ชื่อสาขา (เก็บแยกจากค่าตั้งเกม ใช้แสดงในหน้าแอดมินและชีตรวม) */
+export type SeniorTracks = Record<string, string>;
+
+const TRACK_MAX = 24;
+export const cleanTrackLabel = (raw: unknown) => String(raw ?? '').replace(/\s+/g, ' ').trim().slice(0, TRACK_MAX);
+
+export function normalizeSeniorTracks(raw: unknown): SeniorTracks {
+  const out: SeniorTracks = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    const id = String(k).trim();
+    const label = cleanTrackLabel(v);
+    if (/^\d{6,12}$/.test(id) && label) out[id] = label;
+  }
+  return out;
+}
+
+/** ดึงรหัสนักศึกษา (ตัวเลข 10 หลัก) จากข้อความที่วางมา — วางจากชีตทั้งแถวได้ */
+export function parseStudentIds(text: string): string[] {
+  return Array.from(new Set(String(text ?? '').match(/(?<!\d)\d{10}(?!\d)/g) ?? []));
+}
+
+/**
+ * ตั้งสาขาให้รายชื่อ: replace = คนที่เคยอยู่สาขานี้แต่ไม่อยู่ในรายชื่อใหม่จะถูกเอาออก
+ * label ว่าง = ลบสาขาของรหัสที่ระบุ
+ */
+export function applySeniorTrack(tracks: SeniorTracks, labelRaw: string, ids: readonly string[], replace: boolean): SeniorTracks {
+  const label = cleanTrackLabel(labelRaw);
+  const next: SeniorTracks = { ...normalizeSeniorTracks(tracks) };
+  if (replace && label) for (const [id, l] of Object.entries(next)) if (l === label) delete next[id];
+  for (const id of ids) {
+    if (!/^\d{6,12}$/.test(id)) continue;
+    if (label) next[id] = label;
+    else delete next[id];
+  }
+  return next;
+}
+
+/** นับคนต่อสาขา (เรียงตามจำนวนมากไปน้อย) */
+export function countTracks(tracks: SeniorTracks): { label: string; count: number }[] {
+  const m = new Map<string, number>();
+  for (const l of Object.values(tracks)) m.set(l, (m.get(l) ?? 0) + 1);
+  return [...m.entries()].map(([label, count]) => ({ label, count })).sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
+}

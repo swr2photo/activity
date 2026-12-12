@@ -125,3 +125,22 @@ test('existingCounts: พี่ที่ยังไม่มีน้อง (0 
   assert.equal(r.stats.minPerSenior, 1);
   assert.equal(r.stats.maxPerSenior, 2);
 });
+
+test('avoid: no junior gets a senior they must avoid, loads stay balanced', () => {
+  const juniors = people(121, '69');
+  const seniors = people(101, '68', 1000);
+  // ทุกน้องห้ามได้พี่ 2 คน (เช่น พี่คนเดิมก่อนและหลังปรับสมดุล)
+  const avoid = new Map(juniors.map((j, i) => [j.appId, new Set([seniors[i % 101].appId, seniors[(i * 7 + 3) % 101].appId])]));
+  for (let round = 0; round < 20; round++) {
+    const r = computeMatches(juniors, seniors, 'random', { avoid });
+    assert.equal(r.stats.avoidedLeft, 0);
+    assert.equal(r.pairs.length, 121);
+    assert.equal(new Set(r.pairs.map((p) => p.juniorAppId)).size, 121);
+    for (const p of r.pairs) assert.ok(!avoid.get(p.juniorAppId)!.has(p.seniorAppId));
+    const load = new Map<number, number>();
+    for (const p of r.pairs) load.set(p.seniorAppId, (load.get(p.seniorAppId) ?? 0) + 1);
+    assert.equal(Math.min(...load.values()), 1);
+    assert.equal(Math.max(...load.values()), 2);
+    assert.equal(load.size, 101);
+  }
+});

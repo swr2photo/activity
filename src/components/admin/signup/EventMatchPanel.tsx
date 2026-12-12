@@ -51,7 +51,16 @@ type PairRow = {
   senior_first: string | null;
   senior_last: string | null;
 };
-type RunStats = { juniors: number; seniors: number; minPerSenior: number; maxPerSenior: number; sameLine: number; unmatchedSeniors: number } | null;
+type RunStats = {
+  juniors: number;
+  seniors: number;
+  minPerSenior: number;
+  maxPerSenior: number;
+  sameLine: number;
+  unmatchedSeniors: number;
+  /** น้องที่ยังได้พี่คนเดิม (สลับแก้ไม่ได้) */
+  avoidedLeft?: number;
+} | null;
 type SeniorOption = { id: string; sid: string | null; name: string };
 type EditPair = { pairId: string; juniorName: string; juniorSid: string | null; seniorId: string; seniorName: string };
 type JuniorView = {
@@ -100,6 +109,8 @@ export default function EventMatchPanel({ eventKey }: { eventKey: string }) {
   const [selectedJuniors, setSelectedJuniors] = useState<string[] | null>(null);
   const [selectedSeniors, setSelectedSeniors] = useState<string[] | null>(null);
   const [lastRun, setLastRun] = useState<RunStats>(null);
+  // สุ่มใหม่ทั้งหมด: ไม่ให้น้องได้พี่ที่เคยจับคู่ด้วย (กันน้องที่รู้คู่แล้ว)
+  const [avoidPrevious, setAvoidPrevious] = useState(true);
   const [published, setPublished] = useState(false);
   const [revealAt, setRevealAt] = useState<string | null>(null);
   const [q, setQ] = useState('');
@@ -236,6 +247,7 @@ export default function EventMatchPanel({ eventKey }: { eventKey: string }) {
           strategy,
           suffixDigits: digits,
           mode,
+          ...(mode === 'all' ? { avoidPrevious } : {}),
           ...(juniorBuckets.length ? { juniorCohorts: activeJuniors } : {}),
           ...(seniorBuckets.length ? { seniorCohorts: activeSeniors } : {}),
         }),
@@ -246,6 +258,9 @@ export default function EventMatchPanel({ eventKey }: { eventKey: string }) {
       apply(res);
       setLastRun(res.result.stats);
       enqueueSnackbar(res.result.added ? `จับคู่แล้ว ${res.result.added} คู่` : 'ไม่มีน้องที่ต้องจับคู่เพิ่ม', { variant: 'success' });
+      if (res.result.stats?.avoidedLeft) {
+        enqueueSnackbar(`มีน้อง ${res.result.stats.avoidedLeft} คนที่ยังได้พี่คนเดิม เพราะจำนวนพี่น้อยเกินกว่าจะสลับให้ครบ`, { variant: 'warning' });
+      }
     } catch (e: any) {
       enqueueSnackbar(e?.message || 'จับคู่ไม่สำเร็จ', { variant: 'error' });
     } finally {
@@ -630,6 +645,23 @@ export default function EventMatchPanel({ eventKey }: { eventKey: string }) {
               น้องทุกคนมีคู่ครบแล้ว ({summary.pairs} คู่) — ปุ่ม <b>“สุ่มใหม่ทั้งหมด”</b> ด้านล่างจะล้างคู่เดิมทั้งหมดและจับคู่ใหม่ หากมีน้องสมัครเพิ่มในภายหลัง ปุ่มสุ่มเติมเฉพาะคนใหม่จะเปิดให้กดอัตโนมัติ
             </p>
           </div>
+        )}
+
+        {summary.pairs > 0 && (
+          <label className="mt-4 flex cursor-pointer items-start gap-2 text-xs">
+            <input
+              type="checkbox"
+              checked={avoidPrevious}
+              onChange={(e) => setAvoidPrevious(e.target.checked)}
+              className="mt-0.5 h-4 w-4 accent-primary"
+            />
+            <span>
+              <b>สุ่มใหม่ทั้งหมด: ไม่ให้น้องได้พี่คนเดิม</b>
+              <span className="block text-muted-foreground">
+                ใช้เมื่อน้องรู้คู่แล้ว — น้องจะไม่ได้พี่คนปัจจุบันหรือพี่ที่เคยได้ในประวัติการเปลี่ยนคู่
+              </span>
+            </span>
+          </label>
         )}
 
         <div className="mt-4 flex flex-wrap gap-2">

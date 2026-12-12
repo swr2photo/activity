@@ -2,7 +2,8 @@ import { after, NextRequest, NextResponse } from 'next/server';
 import { ApiAuthError, verifyAdminToken } from '@/lib/apiAuth';
 import { DbNotConfiguredError } from '@/lib/db';
 import { slugifyEventKey } from '@/lib/signup';
-import { getBuddyGameSettings, saveBuddyGameSettings } from '@/lib/buddyScanStore';
+import { getBuddyGameSettings, getSeniorTracks, saveBuddyGameSettings, saveSeniorTracks } from '@/lib/buddyScanStore';
+import { applySeniorTrack, countTracks, parseStudentIds } from '@/lib/buddyGameCore';
 import { getEventTimes, getMatchSummary, listSeniorPlayStatus, rebalanceMatches } from '@/lib/eventMatch';
 import { publishEventForms } from '@/lib/realtime';
 import { triggerEventSheetAutoSync } from '@/lib/googleSheetsSync';
@@ -25,13 +26,14 @@ const keyOf = async (params: Ctx['params']) => slugifyEventKey((await params).ev
 const noStore = { headers: { 'Cache-Control': 'no-store' } };
 
 async function snapshot(key: string) {
-  const [settings, seniors, times, log] = await Promise.all([
+  const [settings, seniors, times, log, tracks] = await Promise.all([
     getBuddyGameSettings(key),
     listSeniorPlayStatus(key),
     getEventTimes(key),
     listMatchLog(key),
+    getSeniorTracks(key),
   ]);
-  return { settings, seniors, times, log };
+  return { settings, seniors, times, log, tracks: countTracks(tracks) };
 }
 
 /** GET — ค่าตั้งเกมพี่ฉลาก + สถานะพี่ทุกคน (น้องกี่คน / คำใบ้ / เช็กอิน / ร่วมเล่น) */
@@ -69,6 +71,17 @@ export async function POST(req: NextRequest, { params }: Ctx) {
     const key = await keyOf(params);
     if (!key) return NextResponse.json({ error: 'ไม่พบงาน' }, { status: 404 });
     const b = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+
+    // ตั้งสาขาของพี่จากรายชื่อที่วางมา { track: { label, ids, replace } } (label ว่าง = ลบสาขาของรหัสที่ระบุ)
+    if (b.track && typeof b.track === 'object') {
+      const t = b.track as { label?: unknown; ids?: unknown; replace?: unknown };
+      const ids = parseStudentIds(String(t.ids ?? ''));
+      if (ids.length === 0) throw new Error('ไม่พบรหัสนักศึกษา 10 หลักในรายชื่อที่วาง');
+      const next = applySeniorTrack(await getSeniorTracks(key), String(t.label ?? ''), ids, t.replace === true);
+      await saveSeniorTracks(key, next);
+      after(() => triggerEventSheetAutoSync(key));
+      return NextResponse.json({ trackIds: ids.length, ...(await snapshot(key)) }, noStore);
+    }
 
     // ย้อนกลับรายการในประวัติการเปลี่ยนคู่
     if (b.undo !== undefined) {

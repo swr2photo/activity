@@ -2,7 +2,7 @@
 import 'server-only';
 import { getSql } from '@/lib/db';
 import { normalizeBuddyScanSettings, type BuddyScanSettings } from '@/lib/buddyScanCore';
-import { normalizeBuddyGameSettings, type BuddyGameSettings } from '@/lib/buddyGameCore';
+import { normalizeBuddyGameSettings, normalizeSeniorTracks, type BuddyGameSettings, type SeniorTracks } from '@/lib/buddyGameCore';
 
 let ensured: Promise<void> | null = null;
 
@@ -78,6 +78,26 @@ export async function saveBuddyGameSettings(eventKey: string, raw: unknown): Pro
       set settings = event_buddy_settings.settings || jsonb_build_object('game', ${JSON.stringify(game)}::jsonb), updated_at = now()
   `;
   return game;
+}
+
+/** สาขาของพี่ (รหัสนักศึกษา → สาขา) — เก็บในคีย์ seniorTracks แยกจากค่าตั้งเกมและการสแกน */
+export async function getSeniorTracks(eventKey: string): Promise<SeniorTracks> {
+  await ensureBuddyTables();
+  const [row] = (await getSql()`select settings->'seniorTracks' as t from event_buddy_settings where event_key = ${eventKey}`) as Array<{ t: unknown }>;
+  return normalizeSeniorTracks(row?.t);
+}
+
+export async function saveSeniorTracks(eventKey: string, raw: unknown): Promise<SeniorTracks> {
+  await ensureBuddyTables();
+  const tracks = normalizeSeniorTracks(raw);
+  // แทนทั้งคีย์ seniorTracks (ค่าอื่นในแถวเดิมคงไว้)
+  await getSql()`
+    insert into event_buddy_settings (event_key, settings, updated_at)
+    values (${eventKey}, jsonb_build_object('seniorTracks', ${JSON.stringify(tracks)}::jsonb), now())
+    on conflict (event_key) do update
+      set settings = event_buddy_settings.settings || jsonb_build_object('seniorTracks', ${JSON.stringify(tracks)}::jsonb), updated_at = now()
+  `;
+  return tracks;
 }
 
 /** สถิติ: จับคู่ทั้งหมด / เจอกันแล้ว / สแกนผิดวันนี้ */

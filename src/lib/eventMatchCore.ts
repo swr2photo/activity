@@ -36,8 +36,46 @@ export type MatchResult = {
     maxPerSenior: number;
     sameLine: number; // จำนวนคู่ที่เลขท้ายตรงกัน (เฉพาะ code-line)
     unmatchedSeniors: number;
+    /** น้องที่ยังได้พี่ที่ต้องหลีกเลี่ยง (สลับแก้ไม่ได้) — 0 = หลีกเลี่ยงครบ */
+    avoidedLeft?: number;
   };
 };
+
+/** น้อง → พี่ที่ไม่ควรได้ (เช่น พี่คนเดิมที่น้องรู้แล้ว) */
+export type AvoidMap = ReadonlyMap<number, ReadonlySet<number>>;
+
+/**
+ * แก้คู่ที่น้องได้พี่ที่ต้องหลีกเลี่ยง ด้วยการสลับพี่กับน้องอีกคน
+ * จำนวนน้องต่อพี่ไม่เปลี่ยน · เริ่มหาคู่สลับจากตำแหน่งสุ่ม → ไม่เอนเอียง
+ * คืนจำนวนคู่ที่ยังแก้ไม่ได้
+ */
+export function repairAvoided(pairs: MatchResult['pairs'], avoid: AvoidMap | undefined, rng: Rng): number {
+  if (!avoid || avoid.size === 0 || pairs.length < 2) return 0;
+  const bad = (j: number, s: number) => avoid.get(j)?.has(s) ?? false;
+  const n = pairs.length;
+  for (let pass = 0; pass < 3; pass++) {
+    let left = 0;
+    for (let i = 0; i < n; i++) {
+      const p = pairs[i];
+      if (!bad(p.juniorAppId, p.seniorAppId)) continue;
+      const start = rng(n);
+      let fixed = false;
+      for (let t = 0; t < n; t++) {
+        const q = pairs[(start + t) % n];
+        if (q === p || q.seniorAppId === p.seniorAppId) continue;
+        if (bad(p.juniorAppId, q.seniorAppId) || bad(q.juniorAppId, p.seniorAppId)) continue;
+        const s = p.seniorAppId;
+        p.seniorAppId = q.seniorAppId;
+        q.seniorAppId = s;
+        fixed = true;
+        break;
+      }
+      if (!fixed) left++;
+    }
+    if (left === 0) return 0;
+  }
+  return pairs.filter((p) => bad(p.juniorAppId, p.seniorAppId)).length;
+}
 
 export const mathRng: Rng = (n) => Math.floor(Math.random() * n);
 
@@ -99,7 +137,7 @@ export function computeMatches(
   juniorsIn: readonly MatchPerson[],
   seniorsIn: readonly MatchPerson[],
   strategy: MatchStrategy,
-  opts: { suffixDigits?: number; rng?: Rng; existingCounts?: ReadonlyMap<number, number> } = {}
+  opts: { suffixDigits?: number; rng?: Rng; existingCounts?: ReadonlyMap<number, number>; avoid?: AvoidMap } = {}
 ): MatchResult {
   const rng = opts.rng ?? mathRng;
   const digits = Math.min(6, Math.max(1, opts.suffixDigits ?? 2));
@@ -201,6 +239,20 @@ export function computeMatches(
     }
   }
 
+  // ไม่ให้น้องได้พี่ที่ต้องหลีกเลี่ยง (สลับพี่ระหว่างน้อง → จำนวนต่อพี่เท่าเดิม)
+  let avoidedLeft: number | undefined;
+  if (opts.avoid && opts.avoid.size > 0) {
+    avoidedLeft = repairAvoided(pairs, opts.avoid, rng);
+    if (strategy === 'code-line') {
+      const jSuf = new Map(juniors.map((j) => [j.appId, suffixOf(j, digits)]));
+      const sSuf = new Map(seniors.map((s) => [s.appId, suffixOf(s, digits)]));
+      sameLine = pairs.filter((p) => {
+        const k = jSuf.get(p.juniorAppId);
+        return k != null && k === sSuf.get(p.seniorAppId);
+      }).length;
+    }
+  }
+
   const counts = assigned.map((a, i) => existing[i] + a);
   return {
     pairs,
@@ -211,6 +263,7 @@ export function computeMatches(
       maxPerSenior: Math.max(...counts),
       sameLine,
       unmatchedSeniors: counts.filter((c) => c === 0).length,
+      ...(avoidedLeft !== undefined ? { avoidedLeft } : {}),
     },
   };
 }

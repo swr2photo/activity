@@ -7,7 +7,7 @@
  * - ปรับสมดุล: ย้ายน้องออกจากพี่ที่ไม่เล่น และกระจายจากพี่ที่มีหลายคนไปพี่ที่ยังไม่มี (ดูแผนก่อนยืนยัน)
  */
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ArrowRight, CheckCircle2, Gamepad2, History, Lightbulb, RotateCcw, Save, Scale, Search, UserX } from 'lucide-react';
+import { ArrowRight, CheckCircle2, Gamepad2, GraduationCap, History, Lightbulb, RotateCcw, Save, Scale, Search, UserX } from 'lucide-react';
 import { enqueueSnackbar } from '@/lib/toast';
 import { formatThai } from '@/lib/datetime';
 import { cn } from '@/lib/utils';
@@ -16,7 +16,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Switch } from '@/components/ui/switch';
-import { DEFAULT_BUDDY_GAME, type BuddyGameSettings as Settings } from '@/lib/buddyGameCore';
+import { DEFAULT_BUDDY_GAME, parseStudentIds, type BuddyGameSettings as Settings } from '@/lib/buddyGameCore';
 import { api, Field, fromLocalInput, Group, Segmented, toLocalInput, ToggleRow } from './shared';
 
 type SeniorRow = {
@@ -31,6 +31,8 @@ type SeniorRow = {
   playing: boolean;
   /** ชั้นปี (2 หลักแรกของรหัส) — '' = ไม่มีรหัส */
   cohort: string;
+  /** สาขาที่ตั้งไว้ (เช่น ICT) */
+  track?: string | null;
 };
 type LogEntry = {
   id: number;
@@ -46,6 +48,7 @@ type Snapshot = {
   seniors: SeniorRow[];
   times: { startsAt: string | null; endsAt: string | null };
   log?: LogEntry[];
+  tracks?: { label: string; count: number }[];
 };
 const ACTION_LABEL: Record<string, string> = {
   run_all: 'สุ่มใหม่ทั้งหมด',
@@ -100,6 +103,10 @@ export default function BuddyGameSettings({
   const [plan, setPlan] = useState<Plan | null>(null);
   const [moveFound, setMoveFound] = useState(false);
   const [planning, setPlanning] = useState(false);
+  const [trackLabel, setTrackLabel] = useState('ICT');
+  const [trackText, setTrackText] = useState('');
+  const [trackFilter, setTrackFilter] = useState('');
+  const [trackSaving, setTrackSaving] = useState(false);
 
   const apply = useCallback((r: Snapshot) => {
     setSnap(r);
@@ -162,7 +169,7 @@ export default function BuddyGameSettings({
     setPlanning(true);
     try {
       const r = await api<Snapshot & { plan: Plan }>(base, { method: 'POST', body: JSON.stringify({ apply: doApply, moveFound }) });
-      setSnap((s) => (s ? { ...s, seniors: r.seniors, times: r.times, log: r.log } : s));
+      setSnap((s) => (s ? { ...s, seniors: r.seniors, times: r.times, log: r.log, tracks: r.tracks } : s));
       if (doApply) {
         setPlan(null);
         enqueueSnackbar(r.plan.moves.length ? `ย้าย${juniorLabel}แล้ว ${r.plan.moves.length} คน` : 'สมดุลอยู่แล้ว ไม่ต้องย้าย', { variant: 'success' });
@@ -174,6 +181,28 @@ export default function BuddyGameSettings({
       enqueueSnackbar(e instanceof Error ? e.message : 'ปรับสมดุลไม่สำเร็จ', { variant: 'error' });
     } finally {
       setPlanning(false);
+    }
+  };
+
+  /** ตั้งสาขาให้รหัสที่วาง (remove = เอาออกจากสาขา) */
+  const saveTrack = async (remove: boolean) => {
+    const ids = parseStudentIds(trackText);
+    if (!ids.length) return;
+    const label = trackLabel.trim();
+    if (!remove && !label) return;
+    setTrackSaving(true);
+    try {
+      const r = await api<Snapshot & { trackIds: number }>(base, {
+        method: 'POST',
+        body: JSON.stringify({ track: { label: remove ? '' : label, ids: trackText, replace: !remove } }),
+      });
+      setSnap((s) => (s ? { ...s, seniors: r.seniors, times: r.times, log: r.log, tracks: r.tracks } : s));
+      setTrackText('');
+      enqueueSnackbar(remove ? `เอา ${r.trackIds} คนออกจากสาขาแล้ว` : `ตั้งสาขา ${label} ให้ ${r.trackIds} คนแล้ว`, { variant: 'success' });
+    } catch (err) {
+      enqueueSnackbar(err instanceof Error ? err.message : 'บันทึกสาขาไม่สำเร็จ', { variant: 'error' });
+    } finally {
+      setTrackSaving(false);
     }
   };
 
@@ -189,7 +218,7 @@ export default function BuddyGameSettings({
     setPlanning(true);
     try {
       const r = await api<Snapshot & { undone: { restored: number; skipped: number } }>(base, { method: 'POST', body: JSON.stringify({ undo: e.id }) });
-      setSnap((s) => (s ? { ...s, seniors: r.seniors, times: r.times, log: r.log } : s));
+      setSnap((s) => (s ? { ...s, seniors: r.seniors, times: r.times, log: r.log, tracks: r.tracks } : s));
       setPlan(null);
       enqueueSnackbar(
         `ย้อนกลับแล้ว — คืนคู่ ${r.undone.restored} คน${r.undone.skipped ? ` (ข้าม ${r.undone.skipped} คนที่ยกเลิกการสมัครแล้ว)` : ''}`,
@@ -226,7 +255,8 @@ export default function BuddyGameSettings({
     if (filter === 'noJunior' && !(s.playing && s.juniors === 0)) return false;
     if (filter === 'notPlaying' && s.playing) return false;
     if (filter === 'absent' && s.checkedIn) return false;
-    return !needle || s.name.toLowerCase().includes(needle) || (s.studentId ?? '').includes(needle);
+    if (trackFilter && s.track !== trackFilter) return false;
+    return !needle || s.name.toLowerCase().includes(needle) || (s.studentId ?? '').includes(needle) || (s.track ?? '').toLowerCase().includes(needle);
   });
 
   return (
@@ -332,6 +362,59 @@ export default function BuddyGameSettings({
           </p>
         </div>
 
+        <div className="mb-4 rounded-xl border border-border bg-muted/30 p-3">
+          <p className="flex items-center gap-1.5 text-xs font-bold">
+            <GraduationCap className="h-4 w-4" />
+            สาขาของ{seniorLabel}
+          </p>
+          <p className="mt-0.5 text-[11px] text-muted-foreground">
+            บันทึกไว้ดูในรายชื่อและชีตรวม (คอลัมน์ “สาขา”) — ไม่มีผลกับการสุ่ม · วางรหัสนักศึกษาทั้งคอลัมน์หรือทั้งแถวจากชีตได้
+          </p>
+          {(snap.tracks?.length ?? 0) > 0 && (
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {snap.tracks!.map((t) => (
+                <button
+                  key={t.label}
+                  type="button"
+                  aria-pressed={trackFilter === t.label}
+                  onClick={() => {
+                    setTrackFilter(trackFilter === t.label ? '' : t.label);
+                    setTrackLabel(t.label);
+                  }}
+                  className={cn(
+                    'rounded-full border px-3 py-1 text-xs font-semibold transition-colors',
+                    trackFilter === t.label
+                      ? 'border-sky-500 bg-sky-500/15 text-sky-700 dark:text-sky-300'
+                      : 'border-border bg-background text-muted-foreground hover:text-foreground'
+                  )}
+                >
+                  {t.label} · {t.count} คน
+                </button>
+              ))}
+            </div>
+          )}
+          <div className="mt-2 grid gap-2 sm:grid-cols-[8rem_1fr]">
+            <Input value={trackLabel} onChange={(e) => setTrackLabel(e.target.value)} placeholder="ชื่อสาขา เช่น ICT" maxLength={24} className="h-9" />
+            <textarea
+              value={trackText}
+              onChange={(e) => setTrackText(e.target.value)}
+              rows={3}
+              placeholder="วางรหัสนักศึกษา 10 หลัก (บรรทัดละคน หรือคัดลอกจากชีตทั้งตาราง)"
+              className="min-h-[4.5rem] w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+            />
+          </div>
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <Button size="sm" onClick={() => void saveTrack(false)} disabled={trackSaving || !trackLabel.trim() || parseStudentIds(trackText).length === 0}>
+              <Save className="h-4 w-4" />
+              ตั้งเป็น {trackLabel.trim() || '…'} ({parseStudentIds(trackText).length} คน)
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => void saveTrack(true)} disabled={trackSaving || parseStudentIds(trackText).length === 0}>
+              เอาออกจากสาขา
+            </Button>
+            <span className="text-[11px] text-muted-foreground">ตั้งซ้ำ = รายชื่อสาขานี้จะเหลือเฉพาะรหัสที่วางล่าสุด</span>
+          </div>
+        </div>
+
         <div className="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
           {(
             [
@@ -409,6 +492,9 @@ export default function BuddyGameSettings({
                   <p className={cn('truncate text-sm font-semibold', !s.playing && 'line-through decoration-muted-foreground/60')}>{s.name}</p>
                   <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px]">
                     {s.studentId && <span className="font-mono text-muted-foreground">{s.studentId}</span>}
+                    {s.track && (
+                      <span className="rounded-md bg-sky-500/12 px-1.5 py-0.5 font-semibold text-sky-700 dark:text-sky-300">{s.track}</span>
+                    )}
                     <span
                       className={cn(
                         'rounded-md px-1.5 py-0.5 font-semibold',

@@ -180,6 +180,29 @@ test('buildMasterWorkbook สร้างแท็บชีตรวมครบ
   const waitTab = wb.sheets.find((s) => s.name === 'รอสุ่มจับคู่')!;
   assert.equal(waitTab.rows.length, 1);
   assert.equal(waitTab.rows[0][1], '6910210002');
+
+  // ไม่ได้ตั้งสาขา → ไม่มีคอลัมน์สาขา
+  const pairTab = wb.sheets.find((s) => s.name === 'สุ่มสายฉลาก')!;
+  assert.ok(!pairTab.headers.includes('สาขาพี่ฉลาก'));
+
+  // ตั้งสาขา → คอลัมน์ "สาขา" ต่อท้ายแท็บผลจับคู่และคำใบ้ (คอลัมน์เดิมไม่เลื่อน)
+  const wb2 = buildMasterWorkbook({
+    eventKey: 'rubnong-69',
+    title: 'รับน้องปี 69',
+    pairKind: 'raffle',
+    forms: [juniorForm, seniorForm],
+    applications: apps,
+    pairs: [{ juniorAppId: 1, seniorAppId: 10, published: false, strategy: 'imported' }],
+    seniorTracks: { '6810210010': 'ICT' },
+    now: new Date('2026-12-09T00:00:00Z'),
+  });
+  const pairTab2 = wb2.sheets.find((s) => s.name === 'สุ่มสายฉลาก')!;
+  assert.equal(pairTab2.headers.at(-1), 'สาขาพี่ฉลาก');
+  assert.deepEqual(pairTab2.headers.slice(0, -1), pairTab.headers);
+  assert.equal(pairTab2.rows[0].at(-1), 'ICT');
+  const clueTab2 = wb2.sheets.find((s) => s.name === 'คำใบ้พี่ฉลาก')!;
+  assert.equal(clueTab2.headers.at(-1), 'สาขา');
+  assert.equal(clueTab2.rows[0].at(-1), 'ICT');
 });
 
 test('sheetToCsv ป้องกัน CSV Injection และ buildMasterAppsScript ใส่ URL ครบ', () => {

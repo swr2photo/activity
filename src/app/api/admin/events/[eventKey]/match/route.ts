@@ -49,18 +49,29 @@ export async function POST(req: NextRequest, { params }: Ctx) {
     const cohortList = (v: unknown) =>
       Array.isArray(v) ? Array.from(new Set(v.map(String).filter((x) => /^(\d{2})?$/.test(x)))).slice(0, 20) : null;
     const seniorCohorts = cohortList(b.seniorCohorts);
+    // สุ่มใหม่ทั้งหมด: ค่าเริ่มต้นไม่ให้น้องได้พี่คนเดิม (ส่ง avoidPrevious: false เพื่อปิด)
+    const avoidPrevious = mode === 'all' && b.avoidPrevious !== false;
     const result = await trackMatchChange(
       key,
       {
         action: mode === 'all' ? 'run_all' : 'run_unmatched',
         actor: admin.email,
-        summary: `${mode === 'all' ? 'สุ่มใหม่ทั้งหมด' : 'สุ่มเติมน้องที่ยังไม่มีพี่'}${seniorCohorts?.length ? ` · พี่ชั้นปี ${seniorCohorts.join(', ')}` : ''}`,
+        summary: `${mode === 'all' ? 'สุ่มใหม่ทั้งหมด' : 'สุ่มเติมน้องที่ยังไม่มีพี่'}${seniorCohorts?.length ? ` · พี่ชั้นปี ${seniorCohorts.join(', ')}` : ''}${
+          avoidPrevious ? ' · ไม่ให้น้องได้พี่คนเดิม' : ''
+        }`,
       },
       () =>
-        runMatch(key, strategy, digits, mode, {
-          juniorCohorts: cohortList(b.juniorCohorts),
-          seniorCohorts,
-        })
+        runMatch(
+          key,
+          strategy,
+          digits,
+          mode,
+          {
+            juniorCohorts: cohortList(b.juniorCohorts),
+            seniorCohorts,
+          },
+          { avoidPrevious }
+        )
     );
     await publishEventForms(key);
     after(() => triggerEventSheetAutoSync(key));

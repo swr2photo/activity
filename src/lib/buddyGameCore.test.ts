@@ -1,6 +1,18 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { absentRevealTime, DEFAULT_BUDDY_GAME, isSeniorPlaying, normalizeBuddyGameSettings, planRebalance, showCsOnCard, type RebalancePair } from './buddyGameCore.ts';
+import {
+  absentRevealTime,
+  applySeniorTrack,
+  countTracks,
+  DEFAULT_BUDDY_GAME,
+  isSeniorPlaying,
+  normalizeBuddyGameSettings,
+  normalizeSeniorTracks,
+  parseStudentIds,
+  planRebalance,
+  showCsOnCard,
+  type RebalancePair,
+} from './buddyGameCore.ts';
 
 const seq = () => {
   let i = 0;
@@ -69,4 +81,18 @@ test('playing cohorts limit which seniors play', () => {
   assert.equal(isSeniorPlaying(s, 3, null), false, 'no student id = not in any cohort');
   assert.equal(isSeniorPlaying(s, 5, '6810210005'), false, 'excluded wins');
   assert.equal(isSeniorPlaying(DEFAULT_BUDDY_GAME, 2, '6710210001'), true, 'no cohort setting = everyone');
+});
+
+test('senior tracks: parse pasted IDs, set, replace and clear', () => {
+  const pasted = '1\t6810210591\tภัคธร\n2\t6810210263\tฟา\nxx 123 6810210591';
+  assert.deepEqual(parseStudentIds(pasted), ['6810210591', '6810210263']);
+  let t = applySeniorTrack({}, ' ICT ', parseStudentIds(pasted), true);
+  assert.deepEqual(t, { '6810210591': 'ICT', '6810210263': 'ICT' });
+  t = applySeniorTrack(t, 'ICT', ['6810210263', '6810210999'], true);
+  assert.deepEqual(t, { '6810210263': 'ICT', '6810210999': 'ICT' });
+  t = applySeniorTrack(t, 'DS', ['6810210111'], false);
+  assert.deepEqual(countTracks(t), [{ label: 'ICT', count: 2 }, { label: 'DS', count: 1 }]);
+  t = applySeniorTrack(t, '', ['6810210999'], false);
+  assert.equal(t['6810210999'], undefined);
+  assert.deepEqual(normalizeSeniorTracks({ abc: 'ICT', '6810210111': '  ', '6810210222': 'x'.repeat(40) }), { '6810210222': 'x'.repeat(24) });
 });

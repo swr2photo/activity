@@ -2,7 +2,7 @@
  * จับคู่สายรหัส + คำใบ้ (ฝั่งเซิร์ฟเวอร์) — อ่านผู้เข้าร่วมจาก Neon แล้วใช้อัลกอริทึมใน eventMatchCore
  */
 import 'server-only';
-import { ensureBuddyTables, getBuddyGameSettings, getBuddyScanSettings, saveBuddyGameSettings } from '@/lib/buddyScanStore';
+import { ensureBuddyTables, getBuddyGameSettings, getBuddyScanSettings, getSeniorTracks, saveBuddyGameSettings } from '@/lib/buddyScanStore';
 import { randomBytes, randomInt } from 'crypto';
 import { getSql } from '@/lib/db';
 import { formatAnswerForDisplay, type SurveyQuestion } from '@/lib/surveyModel';
@@ -94,12 +94,43 @@ export async function getMatchSummary(eventKey: string) {
  * สุ่มจับคู่ใหม่ทั้งงาน (ใช้ crypto.randomInt — สุ่มแบบเข้ารหัส คาดเดาไม่ได้)
  * mode = 'all' ล้างผลเดิมแล้วจับใหม่ทั้งหมด / 'unmatched' จับเฉพาะน้องที่ยังไม่มีพี่ (ใส่เพิ่มให้พี่ที่มีน้องน้อยที่สุดก่อน)
  */
+/** น้อง → พี่ทุกคนที่เคยจับคู่ด้วย (คู่ปัจจุบัน + ประวัติการเปลี่ยนคู่) */
+async function previousSeniorsOf(eventKey: string): Promise<Map<number, Set<number>>> {
+  const sql = getSql();
+  const out = new Map<number, Set<number>>();
+  const add = (j: unknown, s: unknown) => {
+    const jn = Number(j);
+    const sn = Number(s);
+    if (!Number.isFinite(jn) || !Number.isFinite(sn)) return;
+    if (!out.has(jn)) out.set(jn, new Set());
+    out.get(jn)!.add(sn);
+  };
+  for (const r of (await sql`select junior_app_id, senior_app_id from event_matches where event_key = ${eventKey}`) as Array<{
+    junior_app_id: string;
+    senior_app_id: string;
+  }>) {
+    add(r.junior_app_id, r.senior_app_id);
+  }
+  try {
+    const hist = (await sql`
+      select e->>'junior_app_id' as j, e->>'senior_app_id' as s
+      from event_match_log l, jsonb_array_elements(l.before || l.after) e
+      where l.event_key = ${eventKey}
+    `) as Array<{ j: string; s: string }>;
+    for (const r of hist) add(r.j, r.s);
+  } catch {
+    // ยังไม่มีตารางประวัติ → ใช้แค่คู่ปัจจุบัน
+  }
+  return out;
+}
+
 export async function runMatch(
   eventKey: string,
   strategy: MatchStrategy,
   suffixDigits: number,
   mode: 'all' | 'unmatched',
-  filter: CohortFilter = {}
+  filter: CohortFilter = {},
+  opts: { avoidPrevious?: boolean } = {}
 ) {
   const sql = getSql();
   const [all, loadedGame] = await Promise.all([loadParticipants(eventKey), getBuddyGameSettings(eventKey)]);
@@ -134,10 +165,14 @@ export async function runMatch(
     }
   }
 
+  // สุ่มใหม่ทั้งหมดแบบไม่ให้น้องได้พี่คนเดิม (คู่ปัจจุบัน + ทุกคู่ในประวัติการเปลี่ยนคู่) — กันกรณีน้องรู้คู่แล้ว
+  const avoid = mode === 'all' && opts.avoidPrevious ? await previousSeniorsOf(eventKey) : undefined;
+
   const result = computeMatches(targets, seniors, strategy, {
     suffixDigits,
     rng: (n) => randomInt(n),
     existingCounts,
+    avoid,
   });
   const [published] = (await sql`select bool_or(published) as p, max(reveal_name_at) as r from event_matches where event_key = ${eventKey}`) as {
     p: boolean | null;
@@ -532,12 +567,14 @@ export type SeniorPlayStatus = {
   playing: boolean;
   /** ชั้นปี (2 หลักแรกของรหัส) — '' = ไม่มีรหัส */
   cohort: string;
+  /** สาขาที่แอดมินตั้งไว้ (เช่น ICT) — null = ไม่ได้ตั้ง */
+  track: string | null;
 };
 
 /** พี่ทุกคนในงาน: จำนวนน้อง, คำใบ้ที่กรอก, เช็กอินแล้วหรือยัง, ร่วมเล่นหรือไม่ */
 export async function listSeniorPlayStatus(eventKey: string): Promise<SeniorPlayStatus[]> {
   const sql = getSql();
-  const [rows, counts, game] = await Promise.all([
+  const [rows, counts, game, tracks] = await Promise.all([
     sql.query(
       `select a.id, a.student_id, a.title, a.first_name, a.last_name, a.answers, a.other_answers, a.checked_in_at, a.form_id
        from signup_applications a join signup_forms f on f.id = a.form_id
@@ -563,6 +600,7 @@ export async function listSeniorPlayStatus(eventKey: string): Promise<SeniorPlay
       where event_key = ${eventKey} group by senior_app_id
     `.then((r) => r as Array<{ senior_app_id: string; n: number; found: number }>),
     getBuddyGameSettings(eventKey),
+    getSeniorTracks(eventKey),
   ]);
   const formIds = Array.from(new Set(rows.map((r) => String(r.form_id))));
   const forms = new Map<string, SignupForm>();
@@ -594,6 +632,7 @@ export async function listSeniorPlayStatus(eventKey: string): Promise<SeniorPlay
       checkedIn: Boolean(r.checked_in_at),
       playing: isSeniorPlaying(game, Number(r.id), r.student_id ? String(r.student_id) : null),
       cohort: seniorCohort(r.student_id ? String(r.student_id) : null),
+      track: (r.student_id && tracks[String(r.student_id)]) || null,
     };
   });
 }

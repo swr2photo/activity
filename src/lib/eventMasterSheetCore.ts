@@ -85,6 +85,8 @@ export type BuildMasterWorkbookInput = {
   forms: MasterFormInput[];
   applications: MasterAppInput[];
   pairs: MasterPairInput[];
+  /** สาขาของพี่ (รหัสนักศึกษา → สาขา เช่น ICT) — มีค่า = เพิ่มคอลัมน์ "สาขา" ท้ายแท็บผลจับคู่และคำใบ้ */
+  seniorTracks?: Record<string, string>;
   includeCancelled?: boolean;
   now?: Date;
   formatTime?: (iso: string | null) => string;
@@ -508,6 +510,10 @@ export function buildMasterWorkbook(input: BuildMasterWorkbookInput): MasterWork
     });
   }
 
+  const tracks = input.seniorTracks ?? {};
+  const hasTracks = Object.keys(tracks).length > 0;
+  const trackOf = (studentId: string | null | undefined) => (studentId ? (tracks[studentId] ?? '') : '');
+
   // ── 5) แท็บผลจับคู่สายรหัส / สายฉลาก ─────────────────────────────────
   if (hasPairForms) {
     const validPairs = input.pairs
@@ -541,6 +547,7 @@ export function buildMasterWorkbook(input: BuildMasterWorkbookInput): MasterWork
         `ติดต่อ${labels.senior}`,
         `คำใบ้${labels.senior}`,
         'สถานะประกาศ',
+        ...(hasTracks ? [`สาขา${labels.senior}`] : []),
       ],
       rows: validPairs.map(({ pair, junior, senior }, i) => [
         String(i + 1),
@@ -558,6 +565,7 @@ export function buildMasterWorkbook(input: BuildMasterWorkbookInput): MasterWork
           .map((c) => c.answer)
           .join(' | '),
         pair.published ? 'ประกาศแล้ว' : 'ยังไม่ประกาศ',
+        ...(hasTracks ? [trackOf(senior.app.studentId)] : []),
       ]),
     });
 
@@ -605,6 +613,7 @@ export function buildMasterWorkbook(input: BuildMasterWorkbookInput): MasterWork
         'สถานะกรอกคำใบ้',
         'ช่องทางการติดต่อ',
         ...allClueQuestions.map((q) => q.question),
+        ...(hasTracks ? ['สาขา'] : []),
       ],
       rows: clueCandidates.map((e, i) => {
         const clueMap = new Map(e.clues.map((c) => [c.questionId, c.answer]));
@@ -619,6 +628,7 @@ export function buildMasterWorkbook(input: BuildMasterWorkbookInput): MasterWork
           hasAny ? 'กรอกแล้ว' : 'ยังไม่กรอก',
           e.contactsText,
           ...allClueQuestions.map((q) => clueMap.get(q.id) ?? ''),
+          ...(hasTracks ? [trackOf(e.app.studentId)] : []),
         ];
       }),
     });
