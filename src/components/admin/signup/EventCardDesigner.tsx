@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Search, Users, X } from 'lucide-react';
+import { Printer, Search, Users, X } from 'lucide-react';
 import { Atom, BadgeCheck, FlaskConical, Heart, IdCard, Palette, Save, ScanLine, Sparkles, Star, Type } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { enqueueSnackbar } from '@/lib/toast';
@@ -199,6 +199,21 @@ export default function EventCardDesigner({ eventKey, form }: { eventKey: string
               <div className="h-full rounded-full bg-gradient-to-r from-emerald-500 to-cyan-500 transition-[width] duration-700" style={{ width: `${pct}%` }} />
             </div>
             <p className="mt-2 text-[11px] text-muted-foreground">ทีมงานที่เข้าสู่ระบบแอดมินไว้ สแกน QR บนบัตรด้วยกล้องมือถือ แล้วกด “เช็กอิน” ได้ทันที</p>
+          </div>
+          <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-border p-3">
+            <Printer className="h-4 w-4 text-primary" />
+            <div className="min-w-0 flex-1">
+              <p className="text-xs font-bold">พิมพ์บัตรลงกระดาษ A4</p>
+              <p className="text-[11px] text-muted-foreground">เลือกขนาด 3 แบบ · หน้าเดียวหรือสองหน้า · มีเส้นตัด · ใช้ดีไซน์ที่บันทึกไว้</p>
+            </div>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => window.open(`/admin/print-cards?event=${encodeURIComponent(eventKey)}&form=${encodeURIComponent(form.id)}`, '_blank')}
+              title={dirty ? 'บันทึกดีไซน์ก่อน — หน้าพิมพ์ใช้ดีไซน์ที่บันทึกไว้' : undefined}
+            >
+              <Printer className="h-4 w-4" /> พิมพ์บัตร
+            </Button>
           </div>
         </Group>
 

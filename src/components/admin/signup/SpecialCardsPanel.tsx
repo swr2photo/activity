@@ -6,7 +6,7 @@
  * - QR บนบัตรลงลายเซ็น — สแกนที่เครื่องสแกน/ตู้เช็กอินได้ และเปิดดู/ดาวน์โหลดบัตรจากลิงก์ได้
  */
 import React, { useEffect, useMemo, useState } from 'react';
-import { BadgeCheck, Ban, Camera, ChevronDown, Copy, Eye, IdCard, ImageUp, Link2, Pencil, Plus, RotateCcw, Save, Search, SlidersHorizontal, Trash2, UserPlus, X } from 'lucide-react';
+import { BadgeCheck, Ban, Camera, ChevronDown, Copy, Eye, IdCard, ImageUp, Link2, Pencil, Plus, Printer, RotateCcw, Save, Search, SlidersHorizontal, Trash2, UserPlus, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { enqueueSnackbar } from '@/lib/toast';
 import { formatThai } from '@/lib/datetime';
@@ -503,6 +503,13 @@ export default function SpecialCardsPanel({ eventKey }: { eventKey: string }) {
       {/* บัตรที่ออกแล้ว */}
       <Group icon={<IdCard className="h-5 w-5" />} title={`บัตรที่ออกแล้ว (${data.cards.length})`}>
         <div className="mb-3 flex flex-wrap items-center gap-2">
+          <Button
+            variant="outline"
+            disabled={!data.cards.some((c) => !c.revoked)}
+            onClick={() => window.open(`/admin/print-cards?event=${encodeURIComponent(eventKey)}&special=1`, '_blank')}
+          >
+            <Printer className="h-4 w-4" /> พิมพ์บัตร
+          </Button>
           <div className="relative min-w-[200px] flex-1">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
             <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="ค้นหาชื่อ / ฝ่าย / รหัส" className="pl-9" />
