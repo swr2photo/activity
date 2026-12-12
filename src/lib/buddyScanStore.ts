@@ -2,6 +2,7 @@
 import 'server-only';
 import { getSql } from '@/lib/db';
 import { normalizeBuddyScanSettings, type BuddyScanSettings } from '@/lib/buddyScanCore';
+import { normalizeBuddyGameSettings, type BuddyGameSettings } from '@/lib/buddyGameCore';
 
 let ensured: Promise<void> | null = null;
 
@@ -51,12 +52,32 @@ export async function getBuddyScanSettings(eventKey: string): Promise<BuddyScanS
 export async function saveBuddyScanSettings(eventKey: string, raw: unknown): Promise<BuddyScanSettings> {
   await ensureBuddyTables();
   const settings = normalizeBuddyScanSettings(raw);
+  // รวมกับค่าเดิม (ไม่ทับค่าตั้งเกมพี่ฉลากที่เก็บในคีย์ game)
   await getSql()`
     insert into event_buddy_settings (event_key, settings, updated_at)
     values (${eventKey}, ${JSON.stringify(settings)}::jsonb, now())
-    on conflict (event_key) do update set settings = excluded.settings, updated_at = now()
+    on conflict (event_key) do update set settings = event_buddy_settings.settings || excluded.settings, updated_at = now()
   `;
   return settings;
+}
+
+/** ค่าตั้งเกมพี่ฉลาก (เลข CS บนบัตร, พี่ดูน้องก่อน, เฉลยพี่ที่ไม่มา, พี่ที่ไม่ร่วมเล่น) */
+export async function getBuddyGameSettings(eventKey: string): Promise<BuddyGameSettings> {
+  await ensureBuddyTables();
+  const [row] = (await getSql()`select settings->'game' as game from event_buddy_settings where event_key = ${eventKey}`) as Array<{ game: unknown }>;
+  return normalizeBuddyGameSettings(row?.game);
+}
+
+export async function saveBuddyGameSettings(eventKey: string, raw: unknown): Promise<BuddyGameSettings> {
+  await ensureBuddyTables();
+  const game = normalizeBuddyGameSettings(raw);
+  await getSql()`
+    insert into event_buddy_settings (event_key, settings, updated_at)
+    values (${eventKey}, jsonb_build_object('game', ${JSON.stringify(game)}::jsonb), now())
+    on conflict (event_key) do update
+      set settings = event_buddy_settings.settings || jsonb_build_object('game', ${JSON.stringify(game)}::jsonb), updated_at = now()
+  `;
+  return game;
 }
 
 /** สถิติ: จับคู่ทั้งหมด / เจอกันแล้ว / สแกนผิดวันนี้ */

@@ -16,6 +16,7 @@ import { formatCsNo, pairLabels, type PairKind } from '@/lib/signupBuddy';
 import type { CardContact } from '@/lib/eventCardDesign';
 import ContactLinksBar from '@/components/event/ContactLinksBar';
 import BuddyScanSettings from './BuddyScanSettings';
+import BuddyGameSettings from './BuddyGameSettings';
 import CsNameTagList from './CsNameTagList';
 import { api, downloadCsv, Field, firstYearCohort, fromLocalInput, Group, toLocalInput, ToggleRow, yearLabel } from './shared';
 
@@ -723,6 +724,15 @@ export default function EventMatchPanel({ eventKey }: { eventKey: string }) {
           </div>
         </Group>
       )}
+
+      <BuddyGameSettings
+        eventKey={eventKey}
+        seniorLabel={labels.senior}
+        juniorLabel={labels.junior}
+        published={summary.published}
+        hasPairs={summary.pairs > 0}
+        onChanged={() => void load()}
+      />
 
       <BuddyScanSettings eventKey={eventKey} seniorLabel={labels.senior} juniorLabel={labels.junior} />
 

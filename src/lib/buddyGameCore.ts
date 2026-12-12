@@ -1,0 +1,147 @@
+/**
+ * กติกาเกมพี่ฉลาก/พี่รหัส (ใช้ร่วมกันทั้งเซิร์ฟเวอร์และหน้าแอดมิน — ไม่มีการเข้าถึงฐานข้อมูล)
+ * - ค่าตั้ง: เลขคิว CS บนบัตรน้อง, ให้พี่ดูน้องก่อนประกาศผล, เฉลยพี่ที่ไม่มาวันงาน, รายชื่อพี่ที่ไม่ร่วมเล่น
+ * - วางแผนปรับสมดุล: กระจายน้องจากพี่ที่มีหลายคนไปให้พี่ที่ยังไม่มี (และย้ายน้องออกจากพี่ที่ไม่ร่วมเล่น)
+ */
+
+export type CsOnCard = 'off' | 'published' | 'always';
+export type AbsentReveal = 'off' | 'eventEnd' | 'custom';
+
+export type BuddyGameSettings = {
+  /** เลขคิว CS บนบัตรเข้างานของน้อง: ไม่แสดง / หลังประกาศผลจับคู่ / ทันทีที่จับคู่ (ก่อนประกาศได้ — ไม่บอกว่าพี่คือใคร) */
+  csOnJuniorCard: CsOnCard;
+  /** ให้พี่เห็นว่าได้น้องคนไหน ก่อนประกาศผลให้น้อง (น้องยังไม่เห็นคำใบ้) */
+  seniorEarlyView: boolean;
+  /** พี่ที่ไม่ได้เช็กอินวันงาน: เฉลยชื่อพี่ให้น้องเมื่อ — ไม่เฉลยอัตโนมัติ / จบงาน / เวลาที่ตั้ง */
+  absentReveal: AbsentReveal;
+  absentRevealAt: string | null;
+  /** พี่ที่ไม่ร่วมเล่น (app id) — ไม่ถูกสุ่มให้ และถูกย้ายน้องออกตอนปรับสมดุล */
+  excludedSeniors: number[];
+};
+
+export const DEFAULT_BUDDY_GAME: BuddyGameSettings = {
+  csOnJuniorCard: 'published',
+  seniorEarlyView: false,
+  absentReveal: 'off',
+  absentRevealAt: null,
+  excludedSeniors: [],
+};
+
+export function normalizeBuddyGameSettings(raw: unknown): BuddyGameSettings {
+  const d = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const at = typeof d.absentRevealAt === 'string' && !Number.isNaN(Date.parse(d.absentRevealAt)) ? new Date(d.absentRevealAt).toISOString() : null;
+  const absent: AbsentReveal = d.absentReveal === 'eventEnd' || d.absentReveal === 'custom' ? d.absentReveal : 'off';
+  return {
+    csOnJuniorCard: d.csOnJuniorCard === 'off' || d.csOnJuniorCard === 'always' ? d.csOnJuniorCard : 'published',
+    seniorEarlyView: d.seniorEarlyView === true,
+    absentReveal: absent === 'custom' && !at ? 'off' : absent,
+    absentRevealAt: at,
+    excludedSeniors: Array.isArray(d.excludedSeniors)
+      ? Array.from(new Set(d.excludedSeniors.map(Number).filter((n) => Number.isSafeInteger(n) && n > 0))).slice(0, 2000)
+      : [],
+  };
+}
+
+/** แสดงเลข CS บนบัตรน้องไหม */
+export const showCsOnCard = (s: BuddyGameSettings, matched: boolean, published: boolean) =>
+  matched && (s.csOnJuniorCard === 'always' || (s.csOnJuniorCard === 'published' && published));
+
+/** เวลาที่เฉลยพี่ที่ไม่มา (null = ไม่เฉลยอัตโนมัติ) */
+export function absentRevealTime(s: BuddyGameSettings, eventEndsAt: string | null): number | null {
+  if (s.absentReveal === 'custom') return s.absentRevealAt ? Date.parse(s.absentRevealAt) : null;
+  if (s.absentReveal === 'eventEnd') return eventEndsAt ? Date.parse(eventEndsAt) : null;
+  return null;
+}
+
+/* ───────────── ปรับสมดุลการจับคู่ ───────────── */
+
+export type RebalancePair = { matchId: number; juniorAppId: number; seniorAppId: number; found: boolean };
+export type RebalanceMove = { matchId: number; juniorAppId: number; fromSenior: number; toSenior: number; reason: 'not_playing' | 'balance' };
+export type RebalancePlan = {
+  moves: RebalanceMove[];
+  /** จำนวนน้องต่อพี่ (ก่อน/หลัง) — key = senior app id (เฉพาะพี่ที่เล่น) */
+  before: { zero: number; max: number; min: number };
+  after: { zero: number; max: number; min: number };
+  /** น้องของพี่ที่ไม่เล่นแต่ย้ายไม่ได้ (เจอกันแล้วและไม่อนุญาตให้ย้ายคู่ที่เจอแล้ว) */
+  stuck: number;
+};
+
+type Rng = (n: number) => number;
+
+const spread = (counts: Map<number, number>) => {
+  const v = [...counts.values()];
+  return v.length ? { zero: v.filter((x) => x === 0).length, max: Math.max(...v), min: Math.min(...v) } : { zero: 0, max: 0, min: 0 };
+};
+
+/**
+ * วางแผนย้ายน้องให้พี่ทุกคนที่เล่นได้น้องใกล้เคียงกัน (ต่างกันไม่เกิน 1)
+ * 1) น้องของพี่ที่ไม่เล่น → ย้ายให้พี่ที่มีน้องน้อยที่สุด
+ * 2) ย้ายจากพี่ที่มีมากที่สุดไปพี่ที่มีน้อยที่สุดจนสมดุล
+ * moveFound = false → ไม่ย้ายคู่ที่เจอกันแล้ว (สแกนบัตรพี่ถูกแล้ว)
+ */
+export function planRebalance(
+  pairs: readonly RebalancePair[],
+  playingSeniors: readonly number[],
+  { moveFound = false, rng = (n: number) => Math.floor(Math.random() * n) }: { moveFound?: boolean; rng?: Rng } = {}
+): RebalancePlan {
+  const playing = new Set(playingSeniors);
+  const counts = new Map<number, number>(playingSeniors.map((s) => [s, 0]));
+  const bySenior = new Map<number, RebalancePair[]>(playingSeniors.map((s) => [s, []]));
+  const orphans: RebalancePair[] = [];
+  for (const p of pairs) {
+    if (playing.has(p.seniorAppId)) {
+      counts.set(p.seniorAppId, (counts.get(p.seniorAppId) ?? 0) + 1);
+      bySenior.get(p.seniorAppId)!.push(p);
+    } else {
+      orphans.push(p);
+    }
+  }
+  const before = spread(counts);
+  const moves: RebalanceMove[] = [];
+  if (!playingSeniors.length) return { moves, before, after: before, stuck: orphans.length };
+
+  const pickRandom = <T,>(list: T[]) => list[rng(list.length)];
+  const lowest = () => {
+    const min = Math.min(...counts.values());
+    return pickRandom([...counts.entries()].filter(([, c]) => c === min).map(([s]) => s));
+  };
+
+  // 1) น้องของพี่ที่ไม่เล่น
+  let stuck = 0;
+  for (const p of orphans) {
+    if (p.found && !moveFound) {
+      stuck++;
+      continue;
+    }
+    const to = lowest();
+    moves.push({ matchId: p.matchId, juniorAppId: p.juniorAppId, fromSenior: p.seniorAppId, toSenior: to, reason: 'not_playing' });
+    counts.set(to, counts.get(to)! + 1);
+    bySenior.get(to)!.push({ ...p, seniorAppId: to });
+  }
+
+  // 2) สมดุล: ย้ายจากพี่ที่มีมากสุด (ที่ยังมีคู่ย้ายได้) ไปพี่ที่มีน้อยสุด
+  const locked = new Set<number>();
+  for (let guard = 0; guard < pairs.length * 2 + 10; guard++) {
+    const low = lowest();
+    const candidates = [...counts.entries()].filter(([s]) => !locked.has(s));
+    if (!candidates.length) break;
+    const max = Math.max(...candidates.map(([, c]) => c));
+    if (max - counts.get(low)! <= 1) break;
+    const high = pickRandom(candidates.filter(([, c]) => c === max).map(([s]) => s));
+    const movable = bySenior.get(high)!.filter((p) => moveFound || !p.found);
+    if (!movable.length) {
+      locked.add(high);
+      continue;
+    }
+    const p = pickRandom(movable);
+    bySenior.set(high, bySenior.get(high)!.filter((x) => x !== p));
+    bySenior.get(low)!.push({ ...p, seniorAppId: low });
+    counts.set(high, counts.get(high)! - 1);
+    counts.set(low, counts.get(low)! + 1);
+    // ถ้าน้องคนนี้ถูกย้ายมาแล้วในขั้นที่ 1 → แก้ปลายทางของการย้ายเดิม
+    const prev = moves.find((m) => m.matchId === p.matchId);
+    if (prev) prev.toSenior = low;
+    else moves.push({ matchId: p.matchId, juniorAppId: p.juniorAppId, fromSenior: high, toSenior: low, reason: 'balance' });
+  }
+  return { moves: moves.filter((m) => m.fromSenior !== m.toSenior), before, after: spread(counts), stuck };
+}

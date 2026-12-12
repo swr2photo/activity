@@ -1,0 +1,62 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { absentRevealTime, DEFAULT_BUDDY_GAME, normalizeBuddyGameSettings, planRebalance, showCsOnCard, type RebalancePair } from './buddyGameCore.ts';
+
+const seq = () => {
+  let i = 0;
+  return (n: number) => i++ % n;
+};
+
+test('normalizeBuddyGameSettings keeps safe values', () => {
+  assert.deepEqual(normalizeBuddyGameSettings(null), DEFAULT_BUDDY_GAME);
+  const s = normalizeBuddyGameSettings({ csOnJuniorCard: 'always', seniorEarlyView: true, absentReveal: 'custom', absentRevealAt: 'bad', excludedSeniors: [3, '3', -1, 'x', 7] });
+  assert.equal(s.csOnJuniorCard, 'always');
+  assert.equal(s.seniorEarlyView, true);
+  assert.equal(s.absentReveal, 'off', 'custom without a valid time is off');
+  assert.deepEqual(s.excludedSeniors, [3, 7]);
+});
+
+test('CS on card and absent reveal time rules', () => {
+  const s = { ...DEFAULT_BUDDY_GAME };
+  assert.equal(showCsOnCard(s, true, false), false);
+  assert.equal(showCsOnCard(s, true, true), true);
+  assert.equal(showCsOnCard({ ...s, csOnJuniorCard: 'always' }, true, false), true);
+  assert.equal(showCsOnCard({ ...s, csOnJuniorCard: 'off' }, true, true), false);
+  assert.equal(showCsOnCard({ ...s, csOnJuniorCard: 'always' }, false, false), false);
+  assert.equal(absentRevealTime(s, '2026-12-20T14:00:00Z'), null);
+  assert.equal(absentRevealTime({ ...s, absentReveal: 'eventEnd' }, '2026-12-20T14:00:00Z'), Date.parse('2026-12-20T14:00:00Z'));
+  assert.equal(absentRevealTime({ ...s, absentReveal: 'custom', absentRevealAt: '2026-12-21T01:00:00.000Z' }, null), Date.parse('2026-12-21T01:00:00Z'));
+});
+
+const pair = (matchId: number, seniorAppId: number, found = false): RebalancePair => ({ matchId, juniorAppId: 100 + matchId, seniorAppId, found });
+
+test('planRebalance gives seniors with none a junior from seniors with two', () => {
+  // พี่ 1,2,3 มีน้อง 2 คน / พี่ 4,5 ยังไม่มี
+  const pairs = [pair(1, 1), pair(2, 1), pair(3, 2), pair(4, 2), pair(5, 3), pair(6, 3)];
+  const plan = planRebalance(pairs, [1, 2, 3, 4, 5], { rng: seq() });
+  assert.equal(plan.before.zero, 2);
+  assert.equal(plan.after.zero, 0);
+  assert.ok(plan.after.max - plan.after.min <= 1);
+  assert.equal(plan.moves.length, 2);
+  assert.ok(plan.moves.every((m) => m.reason === 'balance' && [4, 5].includes(m.toSenior)));
+});
+
+test('planRebalance moves juniors away from seniors who do not play and keeps found pairs', () => {
+  // พี่ 9 ไม่เล่น — น้อง 2 คนของพี่ 9 (คนหนึ่งเจอกันแล้ว)
+  const pairs = [pair(1, 1), pair(2, 9), pair(3, 9, true), pair(4, 2)];
+  const plan = planRebalance(pairs, [1, 2, 3], { rng: seq() });
+  assert.equal(plan.stuck, 1, 'found pair stays unless moveFound');
+  const moved = plan.moves.find((m) => m.matchId === 2)!;
+  assert.equal(moved.reason, 'not_playing');
+  assert.equal(moved.toSenior, 3, 'goes to the senior with no junior');
+  const all = planRebalance(pairs, [1, 2, 3], { rng: seq(), moveFound: true });
+  assert.equal(all.stuck, 0);
+  assert.equal(all.moves.filter((m) => m.reason === 'not_playing').length, 2);
+});
+
+test('planRebalance never moves found pairs when not allowed', () => {
+  const pairs = [pair(1, 1, true), pair(2, 1, true), pair(3, 1, true)];
+  const plan = planRebalance(pairs, [1, 2], { rng: seq() });
+  assert.equal(plan.moves.length, 0);
+  assert.equal(plan.after.zero, 1);
+});

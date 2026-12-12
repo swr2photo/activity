@@ -16,6 +16,8 @@ import { parseContactsFromAnswer } from '@/lib/contactLinks';
 import type { SignupApplication, SignupForm } from '@/lib/signup';
 import { buddyRoleLabel, pairLabels } from '@/lib/signupBuddy';
 import { getEventCsNumbers, resolveEventPairKind } from '@/lib/eventMatch';
+import { getBuddyGameSettings } from '@/lib/buddyScanStore';
+import { showCsOnCard } from '@/lib/buddyGameCore';
 import { resolveUserPhotoMap, type AvatarLookupTarget } from '@/lib/userAvatarServer';
 
 const sign = (appId: number) => createHmac('sha256', getDynamicQrSecret()).update(`event-card:${appId}`).digest('base64url').slice(0, 22);
@@ -55,16 +57,8 @@ export async function getCardDesign(
   };
 }
 
-/** ข้อมูลบนบัตรของผู้สมัคร (null = ยังไม่มีบัตร เช่น ไม่เข้าร่วม/ยกเลิก/รออนุมัติ) */
-export async function buildCardHolder(
-  form: SignupForm,
-  app: SignupApplication,
-  design: CardDesign,
-  origin: string
-): Promise<CardHolder | null> {
-  if (!app.attending || app.status === 'cancelled' || app.status === 'rejected') return null;
-  if (design.requireApproved && app.status !== 'approved') return null;
-
+/** ชื่อเล่น + ช่องทางติดต่อบนบัตร (จากคำตอบในฟอร์ม) */
+function cardTextBits(form: SignupForm, app: SignupApplication, design: CardDesign): { nickname: string | null; contacts: CardContact[] } {
   const questions = form.form.questions;
   let nickname: string | null = null;
   if (design.nicknameQuestionId) {
@@ -75,7 +69,6 @@ export async function buildCardHolder(
     const q = qid ? questions.find((x) => x.id === qid) : undefined;
     if (q) nickname = formatAnswerForDisplay(q, app.answers[q.id], app.otherAnswers[q.id]) || null;
   }
-
   const contacts: CardContact[] = [];
   for (const id of design.contactQuestionIds) {
     const q = questions.find((x) => x.id === id);
@@ -94,6 +87,19 @@ export async function buildCardHolder(
     }
     if (contacts.length >= 2) break;
   }
+  return { nickname, contacts };
+}
+
+/** ข้อมูลบนบัตรของผู้สมัคร (null = ยังไม่มีบัตร เช่น ไม่เข้าร่วม/ยกเลิก/รออนุมัติ) */
+export async function buildCardHolder(
+  form: SignupForm,
+  app: SignupApplication,
+  design: CardDesign,
+  origin: string
+): Promise<CardHolder | null> {
+  if (!app.attending || app.status === 'cancelled' || app.status === 'rejected') return null;
+  if (design.requireApproved && app.status !== 'approved') return null;
+  const { nickname, contacts } = cardTextBits(form, app, design);
 
   const effectivePairKind =
     form.pairKind === 'raffle' ? 'raffle' : await resolveEventPairKind(form.eventKey);
@@ -115,13 +121,14 @@ export async function buildCardHolder(
     }
   }
 
-  // เลขคิวเฉลย CS บนบัตรน้อง: ลำดับทั้งงาน (CS01, CS02 …) ตรงกับที่พี่และแอดมินเห็น — เฉพาะเมื่อเผยแพร่ผลจับคู่แล้ว
+  // เลขคิวเฉลย CS บนบัตรน้อง: ลำดับทั้งงาน (CS01, CS02 …) ตรงกับที่พี่และแอดมินเห็น
+  // แสดงเมื่อไรตามค่าตั้งของงาน (ไม่แสดง / หลังประกาศผล / ทันทีที่จับคู่) — บัตรพี่ไม่แสดงเลข CS
   if (form.role === 'junior' && form.eventKey) {
-    const [r] = await getSql()`
-      select 1 from event_matches m
-      where m.event_key = ${form.eventKey} and m.junior_app_id = ${app.id} and m.published
-    `;
-    if (r) csIndex = (await getEventCsNumbers(form.eventKey)).get(app.id) ?? null;
+    const [[r], game] = await Promise.all([
+      getSql()`select published from event_matches m where m.event_key = ${form.eventKey} and m.junior_app_id = ${app.id}`,
+      getBuddyGameSettings(form.eventKey),
+    ]);
+    if (showCsOnCard(game, Boolean(r), Boolean(r?.published))) csIndex = (await getEventCsNumbers(form.eventKey)).get(app.id) ?? null;
   }
 
   const token = makeCardToken(app.id);
@@ -157,6 +164,89 @@ export async function resolveCardPhotoUrl(design: CardDesign, appId: number, tar
   if (!design.showPhoto) return null;
   const src = await resolveCardPhotoSource(target);
   return src ? `/api/card-photo/${makeCardToken(appId)}?v=${shortHash(src)}` : null;
+}
+
+/**
+ * บัตรของผู้สมัครทั้งฟอร์มในครั้งเดียว (สำหรับพิมพ์บัตร) — ใช้คิวรีรวม ไม่ใช่ทีละคน
+ * ignoreApproval = สร้างบัตรให้คนที่ยังรออนุมัติด้วย (แอดมินเลือกพิมพ์เองได้)
+ */
+export async function buildCardHoldersBatch(
+  form: SignupForm,
+  apps: SignupApplication[],
+  design: CardDesign,
+  origin: string,
+  { ignoreApproval = false, photoTargets }: { ignoreApproval?: boolean; photoTargets?: Map<number, PhotoTarget> } = {}
+): Promise<Map<number, CardHolder>> {
+  const usable = apps.filter(
+    (a) => a.attending && a.status !== 'cancelled' && a.status !== 'rejected' && (ignoreApproval || !design.requireApproved || a.status === 'approved')
+  );
+  const out = new Map<number, CardHolder>();
+  if (!usable.length) return out;
+  const ids = usable.map((a) => a.id);
+  const sql = getSql();
+  const effectivePairKind = form.pairKind === 'raffle' ? 'raffle' : await resolveEventPairKind(form.eventKey);
+  const labels = pairLabels(effectivePairKind);
+
+  const seniorCounts = new Map<number, number>();
+  const juniorPublished = new Set<number>();
+  if (form.eventKey && form.role === 'senior' && design.showPair) {
+    const rows = (await sql`
+      select senior_app_id, count(*)::int as n, bool_or(published) as p from event_matches
+      where event_key = ${form.eventKey} and senior_app_id = any(${ids}::bigint[]) group by senior_app_id
+    `) as Array<{ senior_app_id: number | string; n: number; p: boolean }>;
+    for (const r of rows) if (r.p && r.n) seniorCounts.set(Number(r.senior_app_id), Number(r.n));
+  }
+  // เลข CS บนบัตรน้อง ตามค่าตั้งของงาน
+  const juniorCs = new Set<number>();
+  if (form.eventKey && form.role === 'junior') {
+    const [rows, game] = await Promise.all([
+      sql`
+        select junior_app_id, published from event_matches where event_key = ${form.eventKey} and junior_app_id = any(${ids}::bigint[])
+      ` as unknown as Promise<Array<{ junior_app_id: number | string; published: boolean }>>,
+      getBuddyGameSettings(form.eventKey),
+    ]);
+    for (const r of rows) {
+      if (r.published) juniorPublished.add(Number(r.junior_app_id));
+      if (showCsOnCard(game, true, Boolean(r.published))) juniorCs.add(Number(r.junior_app_id));
+    }
+  }
+  const cs = form.role === 'junior' && form.eventKey && juniorCs.size ? await getEventCsNumbers(form.eventKey) : new Map<number, number>();
+
+  // รูปทั้งชุดในคำขอเดียว
+  const photos = new Map<number, string | null>();
+  if (design.showPhoto && photoTargets?.size) {
+    const map = await resolveUserPhotoMap(
+      usable.filter((a) => photoTargets.has(a.id)).map((a) => ({ key: String(a.id), ...photoTargets.get(a.id)! }))
+    ).catch(() => new Map<string, string | null>());
+    for (const a of usable) {
+      const src = map.get(String(a.id));
+      photos.set(a.id, src ? `/api/card-photo/${makeCardToken(a.id)}?v=${shortHash(src)}` : null);
+    }
+  }
+
+  for (const app of usable) {
+    const { nickname, contacts } = cardTextBits(form, app, design);
+    let pairLabel: string | null = null;
+    if (design.showPair && form.eventKey) {
+      if (form.role === 'senior' && seniorCounts.has(app.id)) pairLabel = `${labels.senior}ของน้อง ${seniorCounts.get(app.id)} คน`;
+      if (form.role === 'junior' && juniorPublished.has(app.id)) pairLabel = `มี${labels.senior}แล้ว — ตามหาให้เจอ!`;
+    }
+    const token = makeCardToken(app.id);
+    out.set(app.id, {
+      name: formatCardName(design.nameStyle, app.title, app.firstName, app.lastName),
+      nickname,
+      contacts,
+      studentId: app.studentId,
+      role: form.role,
+      roleLabel: buddyRoleLabel(form.role, effectivePairKind),
+      pairLabel,
+      verifyUrl: `${origin}/card/${token}`,
+      serial: `${form.slug.slice(0, 6).toUpperCase()}-${String(app.id).padStart(5, '0')}`,
+      csIndex: juniorCs.has(app.id) ? (cs.get(app.id) ?? null) : null,
+      photoUrl: photos.get(app.id) ?? null,
+    });
+  }
+  return out;
 }
 
 const PHOTO_HOSTS = [/^firebasestorage\.googleapis\.com$/, /^storage\.googleapis\.com$/, /^lh\d\.googleusercontent\.com$/];

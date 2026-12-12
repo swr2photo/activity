@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { CheckCircle2, Clock3, HeartHandshake, Info, Lightbulb, ListOrdered, Lock, ScanLine, Search, Sparkles } from 'lucide-react';
+import { CheckCircle2, Clock3, EyeOff, HeartHandshake, Info, Lightbulb, ListOrdered, Lock, ScanLine, Search, Sparkles } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { formatThai } from '@/lib/datetime';
 import { formatCsNo, pairLabels, type PairKind } from '@/lib/signupBuddy';
@@ -21,6 +21,10 @@ export type BuddyMatchData = {
   foundAt?: string | null;
   /** เลขคิวเฉลยของน้องทั้งงาน (มุมมองน้อง) — แสดงเป็น CS01, CS02 … */
   csNo?: number | null;
+  /** มุมมองพี่: ยังไม่ประกาศผลให้น้อง (แอดมินเปิดให้พี่ดูก่อน) */
+  early?: boolean;
+  /** มุมมองน้อง: เฉลยชื่อพี่เพราะพี่ไม่ได้มาวันงาน */
+  revealedForAbsence?: boolean;
   /** ค่าตั้งระบบสแกนตามหาพี่ของงานนี้ */
   scan?: { enabled: boolean; revealOnScan: boolean; checkInOnScan: boolean };
   senior?: {
@@ -183,6 +187,15 @@ export default function BuddyMatchCard({
             </div>
             {scan?.enabled && list.length > 0 && <ProgressRing done={found} total={list.length} />}
           </header>
+
+          {match.early && (
+            <div className="flex items-start gap-2.5 border-b border-amber-500/25 bg-amber-500/10 px-5 py-3 text-xs leading-relaxed text-amber-800 dark:text-amber-200 sm:px-6">
+              <EyeOff className="mt-0.5 h-4 w-4 shrink-0" />
+              <p>
+                <b>ยังไม่ประกาศผลให้{labels.junior}</b> — คุณเห็นรายชื่อก่อน เพื่อเตรียมตัวและเขียนคำใบ้ น้องยังไม่รู้ว่าได้ใคร อย่าเพิ่งทักหรือบอกใบ้นอกระบบนะ
+              </p>
+            </div>
+          )}
 
           <div className="p-4 sm:p-5">
             {list.length === 0 ? (
@@ -385,6 +398,12 @@ export default function BuddyMatchCard({
                 <div className="mt-4">
                   <ContactLinksBar contacts={senior.contacts} size="md" className="justify-center sm:justify-start" />
                 </div>
+              )}
+              {match.revealedForAbsence && (
+                <p className="mt-3 inline-flex items-start gap-1.5 rounded-xl bg-[var(--page-bg)] px-3 py-2 text-left text-xs leading-relaxed text-[var(--page-text-secondary)]">
+                  <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                  {labels.senior}ไม่ได้มาร่วมงานวันนี้ ระบบจึงเฉลยให้หลังจบงาน ทักไปทำความรู้จักกันได้เลย
+                </p>
               )}
             </div>
           </div>

@@ -2,7 +2,7 @@
  * จับคู่สายรหัส + คำใบ้ (ฝั่งเซิร์ฟเวอร์) — อ่านผู้เข้าร่วมจาก Neon แล้วใช้อัลกอริทึมใน eventMatchCore
  */
 import 'server-only';
-import { getBuddyScanSettings } from '@/lib/buddyScanStore';
+import { ensureBuddyTables, getBuddyGameSettings, getBuddyScanSettings } from '@/lib/buddyScanStore';
 import { randomBytes, randomInt } from 'crypto';
 import { getSql } from '@/lib/db';
 import { formatAnswerForDisplay, type SurveyQuestion } from '@/lib/surveyModel';
@@ -15,6 +15,7 @@ import {
 } from '@/lib/eventMatchCore';
 import { mapForm, type SignupForm } from '@/lib/signup';
 import { extractPersonExtras, mergeCsLocks, normalizePairKind, type PairKind } from '@/lib/signupBuddy';
+import { absentRevealTime, planRebalance } from '@/lib/buddyGameCore';
 import { resolveUserPhotoMap } from '@/lib/userAvatarServer';
 
 const ACTIVE = `status not in ('cancelled', 'rejected') and attending`;
@@ -101,12 +102,14 @@ export async function runMatch(
   filter: CohortFilter = {}
 ) {
   const sql = getSql();
-  const all = await loadParticipants(eventKey);
+  const [all, game] = await Promise.all([loadParticipants(eventKey), getBuddyGameSettings(eventKey)]);
+  const excluded = new Set(game.excludedSeniors);
   const juniors = pick(all.juniors, filter.juniorCohorts);
-  const seniors = pick(all.seniors, filter.seniorCohorts);
+  // พี่ที่แอดมินตั้งว่าไม่ร่วมเล่น ไม่ถูกสุ่มให้น้อง
+  const seniors = pick(all.seniors, filter.seniorCohorts).filter((s) => !excluded.has(s.appId));
   if (all.seniors.length === 0) throw new Error('ยังไม่มีรุ่นพี่ที่ตอบรับเข้าร่วม — จับคู่ไม่ได้');
   if (all.juniors.length === 0) throw new Error('ยังไม่มีน้องที่สมัครเข้าร่วม');
-  if (seniors.length === 0) throw new Error('ไม่มีรุ่นพี่ในชั้นปีที่เลือก — เลือกชั้นปีของพี่อย่างน้อย 1 ชั้นปี');
+  if (seniors.length === 0) throw new Error('ไม่มีรุ่นพี่ที่ร่วมเล่นในชั้นปีที่เลือก — เลือกชั้นปีของพี่ หรือเปิดสิทธิ์ให้พี่ร่วมเล่นก่อน');
   if (juniors.length === 0) throw new Error('ไม่มีน้องในรุ่นที่เลือก');
 
   const batchId = randomBytes(6).toString('hex');
@@ -377,14 +380,18 @@ export async function unlockCsNumbers(eventKey: string) {
 export async function getMyMatch(appId: number, role: string, eventKey: string | null) {
   if (!eventKey || (role !== 'junior' && role !== 'senior')) return null;
   const sql = getSql();
-  const [pairKind, scanSettings] = await Promise.all([resolveEventPairKind(eventKey), getBuddyScanSettings(eventKey)]);
+  const [pairKind, scanSettings, game] = await Promise.all([
+    resolveEventPairKind(eventKey),
+    getBuddyScanSettings(eventKey),
+    getBuddyGameSettings(eventKey),
+  ]);
   // ส่งเฉพาะค่าที่หน้าเว็บต้องใช้แสดงปุ่ม/คำอธิบาย
   const scan = { enabled: scanSettings.enabled, revealOnScan: scanSettings.revealOnScan, checkInOnScan: scanSettings.checkInOnScan };
 
   if (role === 'junior') {
     const [m] = await sql`
       select m.published, m.reveal_name_at, m.found_at, s.id as senior_app_id, s.firebase_uid, s.email,
-             s.title, s.first_name, s.last_name, s.student_id,
+             s.title, s.first_name, s.last_name, s.student_id, s.checked_in_at as senior_checked_in_at,
              s.answers, s.other_answers, s.form_id
       from event_matches m
       join signup_applications s on s.id = m.senior_app_id
@@ -393,7 +400,11 @@ export async function getMyMatch(appId: number, role: string, eventKey: string |
     if (!m || !m.published) return { role, pairKind, published: false } as const;
     const foundAt = m.found_at ? new Date(m.found_at).toISOString() : null;
     // เฉลยเมื่อถึงเวลา หรือเมื่อน้องสแกนบัตรพี่ถูกแล้ว (ถ้างานตั้งให้เฉลยทันที)
-    const revealed = !m.reveal_name_at || Date.now() >= Date.parse(m.reveal_name_at) || Boolean(foundAt && scanSettings.revealOnScan);
+    // พี่ที่ไม่ได้มาวันงาน (ไม่ได้เช็กอิน) → เฉลยให้น้องเมื่อถึงเวลาที่ตั้ง (จบงาน/เวลาที่กำหนด)
+    const absentAt = !m.senior_checked_in_at ? absentRevealTime(game, (await getEventTimes(eventKey)).endsAt) : null;
+    const revealedForAbsence = absentAt !== null && Date.now() >= absentAt;
+    const revealed =
+      !m.reveal_name_at || Date.now() >= Date.parse(m.reveal_name_at) || Boolean(foundAt && scanSettings.revealOnScan) || revealedForAbsence;
     const [formRows, photoMap] = await Promise.all([
       sql`select * from signup_forms where id = ${m.form_id}`,
       revealed
@@ -418,6 +429,8 @@ export async function getMyMatch(appId: number, role: string, eventKey: string |
       pairKind,
       published: true,
       revealAt: m.reveal_name_at ? new Date(m.reveal_name_at).toISOString() : null,
+      /** เฉลยเพราะพี่ไม่ได้มาวันงาน (แสดงข้อความอธิบายให้น้อง) */
+      revealedForAbsence: revealedForAbsence && !(m.reveal_name_at && Date.now() >= Date.parse(m.reveal_name_at)),
       foundAt,
       scan,
       csNo: (await getEventCsNumbers(eventKey)).get(appId) ?? null,
@@ -440,7 +453,9 @@ export async function getMyMatch(appId: number, role: string, eventKey: string |
     where m.event_key = ${eventKey} and m.senior_app_id = ${appId}
     order by j.student_id
   `) as Array<Record<string, any>>;
-  if (!rows.length || !rows[0].published) return { role, pairKind, published: false } as const;
+  // พี่ดูน้องได้ก่อนประกาศผลให้น้อง เมื่อแอดมินเปิด "พี่ดูน้องก่อน" (น้องยังไม่เห็นคำใบ้)
+  const early = rows.length > 0 && !rows[0].published;
+  if (!rows.length || (early && !game.seniorEarlyView)) return { role, pairKind, published: false } as const;
 
   const juniorFormIds = Array.from(new Set(rows.map((r) => String(r.form_id || '')).filter(Boolean)));
   const formsById = new Map<string, SignupForm>();
@@ -464,6 +479,8 @@ export async function getMyMatch(appId: number, role: string, eventKey: string |
     role,
     pairKind,
     published: true,
+    /** true = ยังไม่ประกาศผลให้น้อง (พี่เห็นก่อน) */
+    early,
     scan,
     juniors: rows.map((r) => {
       const jf = formsById.get(String(r.form_id || ''));
@@ -483,4 +500,145 @@ export async function getMyMatch(appId: number, role: string, eventKey: string |
       // เรียงตามคิวเฉลย (CS01 ก่อน) — พี่รู้ว่าน้องคนไหนจะถูกเรียกขึ้นก่อน
       .sort((a, b) => (a.csNo ?? Infinity) - (b.csNo ?? Infinity)),
   } as const;
+}
+
+/* ───────────── เกมพี่ฉลาก: เวลา, สถานะพี่, ปรับสมดุล ───────────── */
+
+/** เวลาเริ่ม/จบงาน (จากฟอร์มในงาน) — ไม่ได้ตั้งเวลาจบ → ใช้เวลาเริ่ม + 6 ชม. */
+export async function getEventTimes(eventKey: string): Promise<{ startsAt: string | null; endsAt: string | null }> {
+  const [r] = (await getSql()`
+    select min(event_starts_at) as s, max(event_ends_at) as e from signup_forms where event_key = ${eventKey}
+  `) as Array<{ s: string | null; e: string | null }>;
+  const startsAt = r?.s ? new Date(r.s).toISOString() : null;
+  const endsAt = r?.e ? new Date(r.e).toISOString() : startsAt ? new Date(Date.parse(startsAt) + 6 * 3600_000).toISOString() : null;
+  return { startsAt, endsAt };
+}
+
+export type SeniorPlayStatus = {
+  appId: number;
+  name: string;
+  studentId: string | null;
+  juniors: number;
+  found: number;
+  /** ช่องคำใบ้ที่กรอกแล้ว / ทั้งหมด */
+  cluesFilled: number;
+  cluesTotal: number;
+  checkedIn: boolean;
+  playing: boolean;
+};
+
+/** พี่ทุกคนในงาน: จำนวนน้อง, คำใบ้ที่กรอก, เช็กอินแล้วหรือยัง, ร่วมเล่นหรือไม่ */
+export async function listSeniorPlayStatus(eventKey: string): Promise<SeniorPlayStatus[]> {
+  const sql = getSql();
+  const [rows, counts, game] = await Promise.all([
+    sql.query(
+      `select a.id, a.student_id, a.title, a.first_name, a.last_name, a.answers, a.other_answers, a.checked_in_at, a.form_id
+       from signup_applications a join signup_forms f on f.id = a.form_id
+       where f.event_key = $1 and f.role = 'senior' and a.${ACTIVE}
+       order by a.student_id`,
+      [eventKey]
+    ).then(
+      (r) =>
+        r as Array<{
+          id: string;
+          student_id: string | null;
+          title: string | null;
+          first_name: string | null;
+          last_name: string | null;
+          answers: unknown;
+          other_answers: unknown;
+          checked_in_at: string | null;
+          form_id: string;
+        }>
+    ),
+    sql`
+      select senior_app_id, count(*)::int as n, count(found_at)::int as found from event_matches
+      where event_key = ${eventKey} group by senior_app_id
+    `.then((r) => r as Array<{ senior_app_id: string; n: number; found: number }>),
+    getBuddyGameSettings(eventKey),
+  ]);
+  const formIds = Array.from(new Set(rows.map((r) => String(r.form_id))));
+  const forms = new Map<string, SignupForm>();
+  if (formIds.length) {
+    for (const fr of (await sql`select * from signup_forms where id = any(${formIds}::uuid[])`) as Parameters<typeof mapForm>[0][]) {
+      forms.set(String(fr.id), mapForm(fr));
+    }
+  }
+  const byId = new Map(counts.map((c) => [Number(c.senior_app_id), c]));
+  const excluded = new Set(game.excludedSeniors);
+  return rows.map((r) => {
+    const f = forms.get(String(r.form_id));
+    const clueIds = f?.clueQuestionIds ?? [];
+    const answers = (r.answers && typeof r.answers === 'object' ? r.answers : {}) as Record<string, unknown>;
+    const other = (r.other_answers && typeof r.other_answers === 'object' ? r.other_answers : {}) as Record<string, unknown>;
+    const filled = clueIds.filter((id) => {
+      const v = answers[id];
+      return (Array.isArray(v) ? v.length > 0 : String(v ?? '').trim() !== '') || String(other[id] ?? '').trim() !== '';
+    }).length;
+    const c = byId.get(Number(r.id));
+    return {
+      appId: Number(r.id),
+      name: fullName(r.title, r.first_name, r.last_name),
+      studentId: r.student_id ? String(r.student_id) : null,
+      juniors: c?.n ?? 0,
+      found: c?.found ?? 0,
+      cluesFilled: filled,
+      cluesTotal: clueIds.length,
+      checkedIn: Boolean(r.checked_in_at),
+      playing: !excluded.has(Number(r.id)),
+    };
+  });
+}
+
+/**
+ * ปรับสมดุลคู่: ย้ายน้องออกจากพี่ที่ไม่ร่วมเล่น แล้วกระจายจากพี่ที่มีหลายคนไปพี่ที่ยังไม่มี/มีน้อย
+ * dryRun = ดูแผนก่อน (ไม่บันทึก) — moveFound = ย้ายคู่ที่เจอกันแล้วได้ด้วย (ปกติไม่ย้าย)
+ */
+export async function rebalanceMatches(eventKey: string, { dryRun = true, moveFound = false }: { dryRun?: boolean; moveFound?: boolean } = {}) {
+  const sql = getSql();
+  await ensureBuddyTables();
+  const [pairs, status] = await Promise.all([
+    sql`select id, junior_app_id, senior_app_id, found_at from event_matches where event_key = ${eventKey}`.then(
+      (r) => r as Array<{ id: string; junior_app_id: string; senior_app_id: string; found_at: string | null }>
+    ),
+    listSeniorPlayStatus(eventKey),
+  ]);
+  const playing = status.filter((s) => s.playing).map((s) => s.appId);
+  const plan = planRebalance(
+    pairs.map((p) => ({ matchId: Number(p.id), juniorAppId: Number(p.junior_app_id), seniorAppId: Number(p.senior_app_id), found: Boolean(p.found_at) })),
+    playing,
+    { moveFound, rng: (n) => randomInt(n) }
+  );
+  if (!dryRun && plan.moves.length) {
+    await sql.query(
+      `update event_matches m set senior_app_id = t.s, found_at = null
+       from unnest($1::bigint[], $2::bigint[]) as t(id, s)
+       where m.id = t.id and m.event_key = $3`,
+      [plan.moves.map((m) => m.matchId), plan.moves.map((m) => m.toSenior), eventKey]
+    );
+  }
+  const names = new Map(status.map((s) => [s.appId, `${s.name}${s.studentId ? ` (${s.studentId})` : ''}`]));
+  const juniorIds = plan.moves.map((m) => m.juniorAppId);
+  const juniorNames = new Map<number, string>();
+  if (juniorIds.length) {
+    const jr = (await sql`
+      select id, title, first_name, last_name, student_id from signup_applications where id = any(${juniorIds}::bigint[])
+    `) as Array<{ id: string; title: string | null; first_name: string | null; last_name: string | null; student_id: string | null }>;
+    for (const r of jr) {
+      juniorNames.set(Number(r.id), `${fullName(r.title, r.first_name, r.last_name)}${r.student_id ? ` (${r.student_id})` : ''}`);
+    }
+  }
+  return {
+    applied: !dryRun && plan.moves.length > 0,
+    before: plan.before,
+    after: plan.after,
+    stuck: plan.stuck,
+    playing: playing.length,
+    moves: plan.moves.map((m) => ({
+      ...m,
+      junior: juniorNames.get(m.juniorAppId) ?? String(m.juniorAppId),
+      from: names.get(m.fromSenior) ?? `พี่ #${m.fromSenior}`,
+      to: names.get(m.toSenior) ?? `พี่ #${m.toSenior}`,
+    })),
+  };
 }
