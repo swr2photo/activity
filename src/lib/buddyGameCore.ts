@@ -19,6 +19,10 @@ export type BuddyGameSettings = {
   excludedSeniors: number[];
   /** ชั้นปี (รหัส 2 หลักแรก) ของพี่ที่ร่วมเล่น เช่น ['68'] — ว่าง = ทุกชั้นปี; พี่ชั้นปีอื่นถือว่าไม่เล่น */
   playingCohorts: string[];
+  /** ให้พี่กดยืนยันเล่น/ไม่เล่นเองในหน้างาน — ปิด = ไม่ใช้คำตอบของพี่ (แอดมินเลือกเองทั้งหมด) */
+  seniorSelfChoice: boolean;
+  /** ปิดรับคำตอบของพี่เมื่อ (null = จนกว่าจะประกาศผล) */
+  selfChoiceUntil: string | null;
 };
 
 export const DEFAULT_BUDDY_GAME: BuddyGameSettings = {
@@ -28,6 +32,8 @@ export const DEFAULT_BUDDY_GAME: BuddyGameSettings = {
   absentRevealAt: null,
   excludedSeniors: [],
   playingCohorts: [],
+  seniorSelfChoice: true,
+  selfChoiceUntil: null,
 };
 
 export function normalizeBuddyGameSettings(raw: unknown): BuddyGameSettings {
@@ -45,6 +51,9 @@ export function normalizeBuddyGameSettings(raw: unknown): BuddyGameSettings {
     playingCohorts: Array.isArray(d.playingCohorts)
       ? Array.from(new Set(d.playingCohorts.map((c) => String(c).trim()).filter((c) => /^\d{2}$/.test(c)))).sort().slice(0, 20)
       : [],
+    seniorSelfChoice: d.seniorSelfChoice !== false,
+    selfChoiceUntil:
+      typeof d.selfChoiceUntil === 'string' && !Number.isNaN(Date.parse(d.selfChoiceUntil)) ? new Date(d.selfChoiceUntil).toISOString() : null,
   };
 }
 
@@ -56,6 +65,35 @@ export const seniorCohort = (studentId: string | null | undefined) =>
 export function isSeniorPlaying(s: Pick<BuddyGameSettings, 'excludedSeniors' | 'playingCohorts'>, appId: number, studentId: string | null | undefined) {
   if (s.excludedSeniors.includes(appId)) return false;
   return s.playingCohorts.length === 0 || s.playingCohorts.includes(seniorCohort(studentId));
+}
+
+/**
+ * ร่วมเล่นจริง = แอดมินให้เล่น (สวิตช์รายคน + ชั้นปี) และพี่ไม่ได้กด "ไม่เล่น" เอง
+ * choice: true = ยืนยันเล่น / false = ขอไม่เล่น / null = ยังไม่ตอบ (ถือว่าเล่น)
+ * คำตอบของพี่ใช้เฉพาะเมื่อเปิดเมนูให้พี่เลือกเอง
+ */
+export function isSeniorPlayingWithChoice(
+  s: Pick<BuddyGameSettings, 'excludedSeniors' | 'playingCohorts' | 'seniorSelfChoice'>,
+  appId: number,
+  studentId: string | null | undefined,
+  choice: boolean | null | undefined
+) {
+  if (!isSeniorPlaying(s, appId, studentId)) return false;
+  return !(s.seniorSelfChoice && choice === false);
+}
+
+/** ทำไมพี่เปลี่ยนคำตอบไม่ได้: off = แอดมินปิดเมนู · admin = แอดมินตั้งให้ไม่เล่น · published = ประกาศผลแล้ว · deadline = เลยเวลาที่ตั้ง */
+export type SelfChoiceLock = 'off' | 'admin' | 'published' | 'deadline';
+
+export function selfChoiceLock(
+  s: Pick<BuddyGameSettings, 'excludedSeniors' | 'playingCohorts' | 'seniorSelfChoice' | 'selfChoiceUntil'>,
+  ctx: { appId: number; studentId: string | null | undefined; published: boolean; now?: number }
+): SelfChoiceLock | null {
+  if (!s.seniorSelfChoice) return 'off';
+  if (!isSeniorPlaying(s, ctx.appId, ctx.studentId)) return 'admin';
+  if (ctx.published) return 'published';
+  if (s.selfChoiceUntil && (ctx.now ?? Date.now()) > Date.parse(s.selfChoiceUntil)) return 'deadline';
+  return null;
 }
 
 /** แสดงเลข CS บนบัตรน้องไหม */

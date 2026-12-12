@@ -38,6 +38,7 @@ import EventDetails, { eventWhenShort, hasEventDetails } from '@/components/even
 import LinkedActivityJourneyCard, { LinkedActivityPhaseBadge } from '@/components/event/LinkedActivityJourneyCard';
 import ContactLinksBar, { ContactAnswerLinks } from '@/components/event/ContactLinksBar';
 import BuddyMatchCard, { type BuddyMatchData } from '@/components/event/BuddyMatchCard';
+import BuddyPlayPanel, { type BuddyPlayState } from '@/components/event/BuddyPlayPanel';
 import {
   buildSignupTabs,
   pickDefaultSignupTab,
@@ -155,6 +156,8 @@ type Me = {
   specialCards?: Array<{ label: string; title: string; design: CardDesign; holder: CardHolder; checkedInAt: string | null }>;
   cardPending: boolean;
   linkedActivity?: LinkedActivitySummary | null;
+  /** เมนูยืนยันเล่น/ไม่เล่นของพี่ (null = ไม่แสดง) */
+  buddyPlay?: BuddyPlayState | null;
 };
 type Resp = {
   form: FormInfo;
@@ -558,6 +561,7 @@ export default function SignupClient({ slug }: { slug: string }) {
     return clueQuestions.filter((q) => Boolean(formatAnswerForDisplay(q, app.answers[q.id], app.otherAnswers[q.id]))).length;
   }, [app, clueQuestions]);
 
+  const buddyPlay = me?.buddyPlay ?? null;
   const tabCtx: SignupTabContext = useMemo(
     () => ({
       isAuthenticated: Boolean(user),
@@ -575,6 +579,7 @@ export default function SignupClient({ slug }: { slug: string }) {
       matchRole: me?.match?.role ?? null,
       matchPairKind: me?.match?.pairKind ?? form?.pairKind,
       matchJuniorsCount: me?.match?.juniors?.length ?? 0,
+      buddyPlay: buddyPlay ? { choice: buddyPlay.choice, lock: buddyPlay.lock } : null,
       showSeparateClueBox,
       clueStatus: me?.clueStatus ?? 'closed',
       clueFilledCount,
@@ -598,6 +603,7 @@ export default function SignupClient({ slug }: { slug: string }) {
       me?.match?.role,
       me?.match?.pairKind,
       me?.match?.juniors?.length,
+      buddyPlay,
       form?.pairKind,
       showSeparateClueBox,
       me?.clueStatus,
@@ -1110,6 +1116,21 @@ export default function SignupClient({ slug }: { slug: string }) {
                       <p className="whitespace-pre-line text-sm leading-relaxed">{form.confirmMessage}</p>
                     </Panel>
                   )}
+                </div>
+              )}
+
+              {/* แท็บ: ยืนยันการเล่น (พี่ฉลาก/พี่รหัส) */}
+              {user && hasActiveApp && !editing && app?.attending && me?.buddyPlay && (!useTabs || effectiveTab === 'play') && (
+                <div role="tabpanel" className="animate-fade-up">
+                  <BuddyPlayPanel
+                    slug={slug}
+                    pairKind={form.pairKind}
+                    state={me.buddyPlay}
+                    onSaved={(st) => {
+                      setData((d) => (d?.me ? { ...d, me: { ...d.me, buddyPlay: st } } : d));
+                      void load(true);
+                    }}
+                  />
                 </div>
               )}
 

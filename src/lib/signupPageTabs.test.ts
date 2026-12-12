@@ -106,3 +106,24 @@ test('buildSignupTabs สำหรับน้องฉลากและผู�
   );
   assert.equal(pickDefaultSignupTab(guestTabs, guestCtx), 'login');
 });
+
+test('buildSignupTabs: senior play menu tab, badges and default focus', () => {
+  const unanswered = { ...baseCtx, buddyPlay: { choice: null, lock: null } };
+  const tabs = buildSignupTabs(unanswered);
+  assert.deepEqual(
+    tabs.map((t) => t.id),
+    ['card', 'activity', 'play', 'match', 'clues', 'details', 'answers']
+  );
+  assert.equal(tabs.find((t) => t.id === 'play')?.badge, 'ยังไม่ตอบ');
+  assert.equal(pickDefaultSignupTab(tabs, unanswered), 'play');
+
+  const playing = { ...baseCtx, buddyPlay: { choice: true, lock: null } };
+  assert.equal(buildSignupTabs(playing).find((t) => t.id === 'play')?.badge, 'เล่น');
+  assert.equal(pickDefaultSignupTab(buildSignupTabs(playing), playing), 'card');
+
+  const adminOff = { ...baseCtx, buddyPlay: { choice: null, lock: 'admin' } };
+  assert.equal(buildSignupTabs(adminOff).find((t) => t.id === 'play')?.badge, 'ไม่ร่วมเล่น');
+  assert.equal(pickDefaultSignupTab(buildSignupTabs(adminOff), adminOff), 'card');
+
+  assert.ok(!buildSignupTabs({ ...baseCtx, buddyPlay: null }).some((t) => t.id === 'play'));
+});

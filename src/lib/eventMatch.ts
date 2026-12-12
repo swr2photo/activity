@@ -2,7 +2,15 @@
  * จับคู่สายรหัส + คำใบ้ (ฝั่งเซิร์ฟเวอร์) — อ่านผู้เข้าร่วมจาก Neon แล้วใช้อัลกอริทึมใน eventMatchCore
  */
 import 'server-only';
-import { ensureBuddyTables, getBuddyGameSettings, getBuddyScanSettings, getSeniorTracks, saveBuddyGameSettings } from '@/lib/buddyScanStore';
+import {
+  ensureBuddyTables,
+  getBuddyGameSettings,
+  getBuddyScanSettings,
+  getSeniorChoice,
+  getSeniorChoices,
+  getSeniorTracks,
+  saveBuddyGameSettings,
+} from '@/lib/buddyScanStore';
 import { randomBytes, randomInt } from 'crypto';
 import { getSql } from '@/lib/db';
 import { formatAnswerForDisplay, type SurveyQuestion } from '@/lib/surveyModel';
@@ -15,7 +23,7 @@ import {
 } from '@/lib/eventMatchCore';
 import { mapForm, type SignupForm } from '@/lib/signup';
 import { extractPersonExtras, mergeCsLocks, normalizePairKind, type PairKind } from '@/lib/signupBuddy';
-import { absentRevealTime, isSeniorPlaying, planRebalance, seniorCohort } from '@/lib/buddyGameCore';
+import { absentRevealTime, isSeniorPlayingWithChoice, planRebalance, selfChoiceLock, seniorCohort, type SelfChoiceLock } from '@/lib/buddyGameCore';
 import { resolveUserPhotoMap } from '@/lib/userAvatarServer';
 
 const ACTIVE = `status not in ('cancelled', 'rejected') and attending`;
@@ -133,7 +141,7 @@ export async function runMatch(
   opts: { avoidPrevious?: boolean } = {}
 ) {
   const sql = getSql();
-  const [all, loadedGame] = await Promise.all([loadParticipants(eventKey), getBuddyGameSettings(eventKey)]);
+  const [all, loadedGame, choices] = await Promise.all([loadParticipants(eventKey), getBuddyGameSettings(eventKey), getSeniorChoices(eventKey)]);
   let game = loadedGame;
   // เลือกชั้นปีพี่ตอนสุ่ม → จำเป็นค่าตั้ง "ชั้นปีที่ร่วมเล่น" ด้วย (ปรับสมดุลภายหลังจะไม่ดึงพี่ชั้นปีอื่นเข้ามา)
   const chosen = (filter.seniorCohorts ?? []).filter((c) => /^\d{2}$/.test(c));
@@ -141,8 +149,8 @@ export async function runMatch(
     game = await saveBuddyGameSettings(eventKey, { ...game, playingCohorts: chosen });
   }
   const juniors = pick(all.juniors, filter.juniorCohorts);
-  // พี่ที่แอดมินตั้งว่าไม่ร่วมเล่น ไม่ถูกสุ่มให้น้อง
-  const seniors = pick(all.seniors, filter.seniorCohorts).filter((s) => isSeniorPlaying(game, s.appId, s.studentId));
+  // พี่ที่แอดมินตั้งว่าไม่ร่วมเล่น หรือกด "ไม่เล่น" เอง ไม่ถูกสุ่มให้น้อง
+  const seniors = pick(all.seniors, filter.seniorCohorts).filter((s) => isSeniorPlayingWithChoice(game, s.appId, s.studentId, choices.get(s.appId)));
   if (all.seniors.length === 0) throw new Error('ยังไม่มีรุ่นพี่ที่ตอบรับเข้าร่วม — จับคู่ไม่ได้');
   if (all.juniors.length === 0) throw new Error('ยังไม่มีน้องที่สมัครเข้าร่วม');
   if (seniors.length === 0) throw new Error('ไม่มีรุ่นพี่ที่ร่วมเล่นในชั้นปีที่เลือก — เลือกชั้นปีของพี่ หรือเปิดสิทธิ์ให้พี่ร่วมเล่นก่อน');
@@ -417,6 +425,38 @@ export async function unlockCsNumbers(eventKey: string) {
   return getCsLockStatus(eventKey);
 }
 
+/** สถานะเมนู "ยืนยันการเล่น" ของพี่คนหนึ่ง (หน้างานฝั่งพี่) */
+export type SeniorPlayState = {
+  choice: boolean | null;
+  decidedAt: string | null;
+  /** null = เปลี่ยนคำตอบได้ */
+  lock: SelfChoiceLock | null;
+  deadline: string | null;
+  /** น้องที่ได้อยู่ตอนนี้ (ก่อนประกาศผลไม่บอกว่าใคร) */
+  juniors: number;
+  playingCohorts: string[];
+};
+
+export async function getSeniorPlayState(eventKey: string, app: { id: number; studentId: string | null }): Promise<SeniorPlayState> {
+  const sql = getSql();
+  const [game, mine, [m]] = await Promise.all([
+    getBuddyGameSettings(eventKey),
+    getSeniorChoice(eventKey, app.id),
+    sql`
+      select bool_or(published) as published, count(*) filter (where senior_app_id = ${app.id})::int as juniors
+      from event_matches where event_key = ${eventKey}
+    `.then((r) => r as Array<{ published: boolean | null; juniors: number }>),
+  ]);
+  return {
+    choice: mine ? mine.playing : null,
+    decidedAt: mine?.decidedAt ?? null,
+    lock: selfChoiceLock(game, { appId: app.id, studentId: app.studentId, published: Boolean(m?.published) }),
+    deadline: game.selfChoiceUntil,
+    juniors: Number(m?.juniors ?? 0),
+    playingCohorts: game.playingCohorts,
+  };
+}
+
 export async function getMyMatch(appId: number, role: string, eventKey: string | null) {
   if (!eventKey || (role !== 'junior' && role !== 'senior')) return null;
   const sql = getSql();
@@ -569,12 +609,14 @@ export type SeniorPlayStatus = {
   cohort: string;
   /** สาขาที่แอดมินตั้งไว้ (เช่น ICT) — null = ไม่ได้ตั้ง */
   track: string | null;
+  /** คำตอบของพี่เอง: true = ยืนยันเล่น / false = ขอไม่เล่น / null = ยังไม่ตอบ */
+  selfChoice: boolean | null;
 };
 
 /** พี่ทุกคนในงาน: จำนวนน้อง, คำใบ้ที่กรอก, เช็กอินแล้วหรือยัง, ร่วมเล่นหรือไม่ */
 export async function listSeniorPlayStatus(eventKey: string): Promise<SeniorPlayStatus[]> {
   const sql = getSql();
-  const [rows, counts, game, tracks] = await Promise.all([
+  const [rows, counts, game, tracks, choices] = await Promise.all([
     sql.query(
       `select a.id, a.student_id, a.title, a.first_name, a.last_name, a.answers, a.other_answers, a.checked_in_at, a.form_id
        from signup_applications a join signup_forms f on f.id = a.form_id
@@ -601,6 +643,7 @@ export async function listSeniorPlayStatus(eventKey: string): Promise<SeniorPlay
     `.then((r) => r as Array<{ senior_app_id: string; n: number; found: number }>),
     getBuddyGameSettings(eventKey),
     getSeniorTracks(eventKey),
+    getSeniorChoices(eventKey),
   ]);
   const formIds = Array.from(new Set(rows.map((r) => String(r.form_id))));
   const forms = new Map<string, SignupForm>();
@@ -630,9 +673,10 @@ export async function listSeniorPlayStatus(eventKey: string): Promise<SeniorPlay
       cluesFilled: filled,
       cluesTotal: clueIds.length,
       checkedIn: Boolean(r.checked_in_at),
-      playing: isSeniorPlaying(game, Number(r.id), r.student_id ? String(r.student_id) : null),
+      playing: isSeniorPlayingWithChoice(game, Number(r.id), r.student_id ? String(r.student_id) : null, choices.get(Number(r.id))),
       cohort: seniorCohort(r.student_id ? String(r.student_id) : null),
       track: (r.student_id && tracks[String(r.student_id)]) || null,
+      selfChoice: choices.has(Number(r.id)) ? choices.get(Number(r.id))! : null,
     };
   });
 }

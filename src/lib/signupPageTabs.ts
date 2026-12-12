@@ -7,6 +7,7 @@ export type SignupTabId =
   | 'card'
   | 'activity'
   | 'match'
+  | 'play'
   | 'clues'
   | 'details'
   | 'answers';
@@ -37,6 +38,8 @@ export type SignupTabContext = {
   matchRole?: 'junior' | 'senior' | null;
   matchPairKind?: PairKind;
   matchJuniorsCount?: number;
+  /** เมนูยืนยันเล่น/ไม่เล่นของพี่ (null = ไม่แสดง) — lock: เหตุที่เปลี่ยนคำตอบไม่ได้ */
+  buddyPlay?: { choice: boolean | null; lock: string | null } | null;
   showSeparateClueBox: boolean;
   clueStatus?: ClueWindowStatus;
   clueFilledCount: number;
@@ -97,6 +100,21 @@ export function buildSignupTabs(ctx: SignupTabContext): SignupTabItem[] {
         badge: pb.text,
         badgeTone: pb.tone,
       });
+    }
+
+    if (ctx.buddyPlay) {
+      const { choice, lock } = ctx.buddyPlay;
+      const badge: { text?: string; tone?: SignupTabBadgeTone } =
+        lock === 'admin'
+          ? { text: 'ไม่ร่วมเล่น', tone: 'neutral' }
+          : choice === true
+            ? { text: 'เล่น', tone: 'emerald' }
+            : choice === false
+              ? { text: 'ไม่เล่น', tone: 'neutral' }
+              : lock
+                ? {}
+                : { text: 'ยังไม่ตอบ', tone: 'amber' };
+      tabs.push({ id: 'play', label: 'ยืนยันการเล่น', badge: badge.text, badgeTone: badge.tone });
     }
 
     if (ctx.hasMatchPublished) {
@@ -161,6 +179,11 @@ export function pickDefaultSignupTab(
     tabs.some((t) => t.id === 'activity')
   ) {
     return 'activity';
+  }
+
+  // พี่ยังไม่ได้ตอบว่าจะเล่นไหม (และยังตอบได้) → เปิดแท็บยืนยันการเล่นก่อน
+  if (ctx.buddyPlay && !ctx.buddyPlay.lock && ctx.buddyPlay.choice === null && tabs.some((t) => t.id === 'play')) {
+    return 'play';
   }
 
   // ถ้าช่วงกรอกคำใบ้เปิดอยู่และรุ่นพี่ยังไม่ได้กรอก ให้เปิดแท็บคำใบ้ขึ้นมาก่อน

@@ -6,10 +6,12 @@ import {
   countTracks,
   DEFAULT_BUDDY_GAME,
   isSeniorPlaying,
+  isSeniorPlayingWithChoice,
   normalizeBuddyGameSettings,
   normalizeSeniorTracks,
   parseStudentIds,
   planRebalance,
+  selfChoiceLock,
   showCsOnCard,
   type RebalancePair,
 } from './buddyGameCore.ts';
@@ -95,4 +97,25 @@ test('senior tracks: parse pasted IDs, set, replace and clear', () => {
   t = applySeniorTrack(t, '', ['6810210999'], false);
   assert.equal(t['6810210999'], undefined);
   assert.deepEqual(normalizeSeniorTracks({ abc: 'ICT', '6810210111': '  ', '6810210222': 'x'.repeat(40) }), { '6810210222': 'x'.repeat(24) });
+});
+
+test('senior self choice: skip removes from play only while the menu is on; locks', () => {
+  const g = normalizeBuddyGameSettings({ playingCohorts: ['68'], excludedSeniors: [5] });
+  assert.equal(g.seniorSelfChoice, true);
+  assert.equal(isSeniorPlayingWithChoice(g, 1, '6810210001', null), true);
+  assert.equal(isSeniorPlayingWithChoice(g, 1, '6810210001', true), true);
+  assert.equal(isSeniorPlayingWithChoice(g, 1, '6810210001', false), false);
+  assert.equal(isSeniorPlayingWithChoice(g, 1, '6710210001', true), false);
+  const off = { ...g, seniorSelfChoice: false };
+  assert.equal(isSeniorPlayingWithChoice(off, 1, '6810210001', false), true);
+
+  const at = Date.parse('2026-12-15T00:00:00Z');
+  assert.equal(selfChoiceLock(g, { appId: 1, studentId: '6810210001', published: false, now: at }), null);
+  assert.equal(selfChoiceLock(off, { appId: 1, studentId: '6810210001', published: false }), 'off');
+  assert.equal(selfChoiceLock(g, { appId: 5, studentId: '6810210005', published: false }), 'admin');
+  assert.equal(selfChoiceLock(g, { appId: 1, studentId: '6710210001', published: false }), 'admin');
+  assert.equal(selfChoiceLock(g, { appId: 1, studentId: '6810210001', published: true }), 'published');
+  const dl = normalizeBuddyGameSettings({ selfChoiceUntil: '2026-12-14T00:00:00Z' });
+  assert.equal(selfChoiceLock(dl, { appId: 1, studentId: '6810210001', published: false, now: at }), 'deadline');
+  assert.equal(normalizeBuddyGameSettings({ seniorSelfChoice: false, selfChoiceUntil: 'nope' }).selfChoiceUntil, null);
 });

@@ -80,6 +80,65 @@ export async function saveBuddyGameSettings(eventKey: string, raw: unknown): Pro
   return game;
 }
 
+/* ───────────── คำตอบของพี่: เล่น / ไม่เล่น (กดเองในหน้างาน) ───────────── */
+
+let playTable: Promise<void> | null = null;
+
+/** ตาราง event_senior_play — ตรวจ catalog ก่อน (ไม่ล็อกตาราง) แล้วค่อยสร้างครั้งแรกที่มีคนตอบ */
+function ensureSeniorPlayTable(): Promise<void> {
+  playTable ??= (async () => {
+    const sql = getSql();
+    const [row] = (await sql`select count(*)::int as n from information_schema.tables where table_name = 'event_senior_play'`) as Array<{ n: number }>;
+    if (Number(row?.n) > 0) return;
+    await sql`
+      create table if not exists event_senior_play (
+        event_key  text not null,
+        app_id     bigint not null,
+        playing    boolean not null,
+        decided_at timestamptz not null default now(),
+        primary key (event_key, app_id)
+      )`;
+  })().catch((err) => {
+    playTable = null;
+    throw err;
+  });
+  return playTable;
+}
+
+/** app id ของพี่ → true (ยืนยันเล่น) / false (ขอไม่เล่น) — ยังไม่มีตาราง = ยังไม่มีใครตอบ */
+export async function getSeniorChoices(eventKey: string): Promise<Map<number, boolean>> {
+  try {
+    const rows = (await getSql()`select app_id, playing from event_senior_play where event_key = ${eventKey}`) as Array<{
+      app_id: string;
+      playing: boolean;
+    }>;
+    return new Map(rows.map((r) => [Number(r.app_id), Boolean(r.playing)]));
+  } catch {
+    return new Map();
+  }
+}
+
+export async function getSeniorChoice(eventKey: string, appId: number): Promise<{ playing: boolean; decidedAt: string } | null> {
+  try {
+    const [r] = (await getSql()`select playing, decided_at from event_senior_play where event_key = ${eventKey} and app_id = ${appId}`) as Array<{
+      playing: boolean;
+      decided_at: string;
+    }>;
+    return r ? { playing: Boolean(r.playing), decidedAt: new Date(r.decided_at).toISOString() } : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function setSeniorChoice(eventKey: string, appId: number, playing: boolean) {
+  await ensureSeniorPlayTable();
+  await getSql()`
+    insert into event_senior_play (event_key, app_id, playing, decided_at)
+    values (${eventKey}, ${appId}, ${playing}, now())
+    on conflict (event_key, app_id) do update set playing = excluded.playing, decided_at = now()
+  `;
+}
+
 /** สาขาของพี่ (รหัสนักศึกษา → สาขา) — เก็บในคีย์ seniorTracks แยกจากค่าตั้งเกมและการสแกน */
 export async function getSeniorTracks(eventKey: string): Promise<SeniorTracks> {
   await ensureBuddyTables();

@@ -16,7 +16,7 @@ import {
   validateClueAnswers,
 } from '@/lib/signup';
 import { buildDemoMatch } from '@/lib/signupBuddy';
-import { getMyMatch } from '@/lib/eventMatch';
+import { getMyMatch, getSeniorPlayState } from '@/lib/eventMatch';
 import { resolveUserPhotoMap, sanitizeAccountPhotoUrl } from '@/lib/userAvatarServer';
 import { buildCardHolder, getCardDesign, resolveCardPhotoUrl } from '@/lib/eventCard';
 import { buildSpecialHolder, getEventBaseDesign, listMySpecialCards, specialCardDesign, specialPhotoUrls } from '@/lib/specialCards';
@@ -152,6 +152,14 @@ export async function GET(req: NextRequest, { params }: Ctx) {
             })().catch(() => [])
           : [];
 
+      // เมนู "ยืนยันการเล่น" ของพี่ (ซ่อนเมื่อแอดมินปิดเมนู)
+      const buddyPlay =
+        form.role === 'senior' && form.eventKey && active && active.attending && active.status !== 'rejected'
+          ? await getSeniorPlayState(form.eventKey, { id: active.id, studentId: active.studentId ?? null })
+              .then((st) => (st.lock === 'off' ? null : st))
+              .catch(() => null)
+          : null;
+
       const clueEligible = canStudentSubmitClues(form.clueWindow, effectiveSid);
       const clueStatus = computeClueWindowStatus(form.clueWindow, form.clueQuestionIds, Date.now(), effectiveSid);
       me = {
@@ -168,6 +176,7 @@ export async function GET(req: NextRequest, { params }: Ctx) {
         specialCards,
         cardPending: Boolean(active && active.attending && cardCfg?.enabled && !card),
         linkedActivity,
+        buddyPlay,
       };
     }
 

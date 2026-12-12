@@ -33,6 +33,8 @@ type SeniorRow = {
   cohort: string;
   /** สาขาที่ตั้งไว้ (เช่น ICT) */
   track?: string | null;
+  /** คำตอบของพี่เอง: true = ยืนยันเล่น / false = ขอไม่เล่น / null = ยังไม่ตอบ */
+  selfChoice?: boolean | null;
 };
 type LogEntry = {
   id: number;
@@ -70,7 +72,7 @@ type Plan = {
   playing: number;
   moves: Array<{ matchId: number; junior: string; from: string; to: string; reason: 'not_playing' | 'balance' }>;
 };
-type Filter = 'all' | 'noClue' | 'noJunior' | 'notPlaying' | 'absent';
+type Filter = 'all' | 'noClue' | 'noJunior' | 'notPlaying' | 'absent' | 'selfSkip' | 'noAnswer';
 
 const when = (iso: string | null) =>
   iso ? formatThai(new Date(iso), { day: 'numeric', month: 'short', year: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—';
@@ -236,7 +238,9 @@ export default function BuddyGameSettings({
 
   // ร่วมเล่น = ไม่ถูกปิดสวิตช์ และอยู่ในชั้นปีที่เปิดให้เล่น (ตามค่าที่กำลังแก้)
   const cohortAllowed = (c: string) => draft.playingCohorts.length === 0 || draft.playingCohorts.includes(c);
-  const seniors = snap.seniors.map((s) => ({ ...s, playing: !excluded.has(s.appId) && cohortAllowed(s.cohort) }));
+  // พี่ที่กด "ไม่เล่น" เอง ไม่ร่วมเล่น (เฉพาะเมื่อเปิดให้พี่เลือกเอง)
+  const selfSkip = (s: SeniorRow) => draft.seniorSelfChoice && s.selfChoice === false;
+  const seniors = snap.seniors.map((s) => ({ ...s, playing: !excluded.has(s.appId) && cohortAllowed(s.cohort) && !selfSkip(s) }));
   const cohortsPresent = Array.from(new Set(snap.seniors.map((s) => s.cohort))).sort((a, b) => (a || '99').localeCompare(b || '99'));
   const playing = seniors.filter((s) => s.playing);
   const counts = {
@@ -245,6 +249,9 @@ export default function BuddyGameSettings({
     noJunior: playing.filter((s) => s.juniors === 0).length,
     notPlaying: seniors.length - playing.length,
     absent: seniors.filter((s) => !s.checkedIn).length,
+    selfPlay: seniors.filter((s) => s.selfChoice === true).length,
+    selfSkip: seniors.filter((s) => s.selfChoice === false).length,
+    noAnswer: seniors.filter((s) => s.selfChoice == null && !excluded.has(s.appId) && cohortAllowed(s.cohort)).length,
   };
   const orphanJuniors = seniors.filter((s) => !s.playing).reduce((n, s) => n + s.juniors, 0);
   const perSenior = playing.map((s) => s.juniors);
@@ -255,6 +262,8 @@ export default function BuddyGameSettings({
     if (filter === 'noJunior' && !(s.playing && s.juniors === 0)) return false;
     if (filter === 'notPlaying' && s.playing) return false;
     if (filter === 'absent' && s.checkedIn) return false;
+    if (filter === 'selfSkip' && s.selfChoice !== false) return false;
+    if (filter === 'noAnswer' && !(s.selfChoice == null && !excluded.has(s.appId) && cohortAllowed(s.cohort))) return false;
     if (trackFilter && s.track !== trackFilter) return false;
     return !needle || s.name.toLowerCase().includes(needle) || (s.studentId ?? '').includes(needle) || (s.track ?? '').toLowerCase().includes(needle);
   });
@@ -281,6 +290,40 @@ export default function BuddyGameSettings({
               ]}
             />
           </Field>
+
+          <ToggleRow
+            title={`ให้${seniorLabel}กดยืนยันเล่น / ไม่เล่นเอง`}
+            description={`มีเมนู “ยืนยันการเล่น” ในหน้างานของ${seniorLabel} — คนที่กดไม่เล่นจะไม่ถูกสุ่มให้ และถูกย้าย${juniorLabel}ออกตอนปรับสมดุล · ปิด = ไม่ใช้คำตอบของพี่ (แอดมินเลือกเองทั้งหมด)`}
+            checked={draft.seniorSelfChoice}
+            onChange={(v) => set('seniorSelfChoice', v)}
+          />
+          {draft.seniorSelfChoice && (
+            <Field
+              label={`ปิดรับคำตอบของ${seniorLabel}เมื่อ (ไม่บังคับ)`}
+              hint={
+                draft.selfChoiceUntil
+                  ? `เปลี่ยนคำตอบได้ถึง ${when(draft.selfChoiceUntil)} หรือจนกว่าจะประกาศผล`
+                  : 'ไม่ตั้ง = เปลี่ยนได้จนกว่าจะประกาศผลจับคู่'
+              }
+            >
+              <div className="flex flex-wrap items-center gap-2">
+                <Input
+                  type="datetime-local"
+                  className="h-10 max-w-xs"
+                  value={toLocalInput(draft.selfChoiceUntil)}
+                  onChange={(e) => set('selfChoiceUntil', fromLocalInput(e.target.value))}
+                />
+                {draft.selfChoiceUntil && (
+                  <Button size="sm" variant="ghost" onClick={() => set('selfChoiceUntil', null)}>
+                    ไม่จำกัด
+                  </Button>
+                )}
+              </div>
+              <p className="mt-2 text-xs font-semibold">
+                คำตอบตอนนี้: เล่น {counts.selfPlay} · ไม่เล่น {counts.selfSkip} · ยังไม่ตอบ {counts.noAnswer} คน
+              </p>
+            </Field>
+          )}
 
           <ToggleRow
             title={`ให้${seniorLabel}ดูว่าได้${juniorLabel}คนไหน ก่อนประกาศผล`}
@@ -440,6 +483,12 @@ export default function BuddyGameSettings({
                 ['noJunior', `ไม่มี${juniorLabel}`, counts.noJunior],
                 ['notPlaying', 'ไม่เล่น', counts.notPlaying],
                 ['absent', 'ยังไม่เช็กอิน', counts.absent],
+                ...(draft.seniorSelfChoice
+                  ? ([
+                      ['selfSkip', 'ขอไม่เล่น', counts.selfSkip],
+                      ['noAnswer', 'ยังไม่ตอบ', counts.noAnswer],
+                    ] as const)
+                  : []),
               ] as const
             ).map(([value, label, n]) => (
               <button
@@ -492,6 +541,12 @@ export default function BuddyGameSettings({
                   <p className={cn('truncate text-sm font-semibold', !s.playing && 'line-through decoration-muted-foreground/60')}>{s.name}</p>
                   <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px]">
                     {s.studentId && <span className="font-mono text-muted-foreground">{s.studentId}</span>}
+                    {draft.seniorSelfChoice && s.selfChoice === true && (
+                      <span className="rounded-md bg-emerald-500/12 px-1.5 py-0.5 font-semibold text-emerald-700 dark:text-emerald-300">ยืนยันเล่น</span>
+                    )}
+                    {draft.seniorSelfChoice && s.selfChoice === false && (
+                      <span className="rounded-md bg-rose-500/12 px-1.5 py-0.5 font-semibold text-rose-700 dark:text-rose-300">ขอไม่เล่น</span>
+                    )}
                     {s.track && (
                       <span className="rounded-md bg-sky-500/12 px-1.5 py-0.5 font-semibold text-sky-700 dark:text-sky-300">{s.track}</span>
                     )}
@@ -527,8 +582,13 @@ export default function BuddyGameSettings({
                   </div>
                 </div>
                 <label className="flex shrink-0 items-center gap-2 text-xs font-semibold text-muted-foreground">
-                  {s.playing ? 'เล่น' : 'ไม่เล่น'}
-                  <Switch checked={s.playing} onCheckedChange={(v) => setPlaying([s.appId], v)} aria-label={`${s.name} ร่วมเล่น`} />
+                  {s.playing ? 'เล่น' : selfSkip(s) ? 'ขอไม่เล่นเอง' : 'ไม่เล่น'}
+                  <Switch
+                    checked={s.playing}
+                    disabled={selfSkip(s)}
+                    onCheckedChange={(v) => setPlaying([s.appId], v)}
+                    aria-label={`${s.name} ร่วมเล่น`}
+                  />
                 </label>
               </li>
             ))
