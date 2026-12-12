@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { absentRevealTime, DEFAULT_BUDDY_GAME, normalizeBuddyGameSettings, planRebalance, showCsOnCard, type RebalancePair } from './buddyGameCore.ts';
+import { absentRevealTime, DEFAULT_BUDDY_GAME, isSeniorPlaying, normalizeBuddyGameSettings, planRebalance, showCsOnCard, type RebalancePair } from './buddyGameCore.ts';
 
 const seq = () => {
   let i = 0;
@@ -59,4 +59,14 @@ test('planRebalance never moves found pairs when not allowed', () => {
   const plan = planRebalance(pairs, [1, 2], { rng: seq() });
   assert.equal(plan.moves.length, 0);
   assert.equal(plan.after.zero, 1);
+});
+
+test('playing cohorts limit which seniors play', () => {
+  const s = normalizeBuddyGameSettings({ playingCohorts: ['68', 'x', 68], excludedSeniors: [5] });
+  assert.deepEqual(s.playingCohorts, ['68']);
+  assert.equal(isSeniorPlaying(s, 1, '6810210001'), true);
+  assert.equal(isSeniorPlaying(s, 2, '6710210001'), false);
+  assert.equal(isSeniorPlaying(s, 3, null), false, 'no student id = not in any cohort');
+  assert.equal(isSeniorPlaying(s, 5, '6810210005'), false, 'excluded wins');
+  assert.equal(isSeniorPlaying(DEFAULT_BUDDY_GAME, 2, '6710210001'), true, 'no cohort setting = everyone');
 });

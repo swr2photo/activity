@@ -2,7 +2,7 @@
  * จับคู่สายรหัส + คำใบ้ (ฝั่งเซิร์ฟเวอร์) — อ่านผู้เข้าร่วมจาก Neon แล้วใช้อัลกอริทึมใน eventMatchCore
  */
 import 'server-only';
-import { ensureBuddyTables, getBuddyGameSettings, getBuddyScanSettings } from '@/lib/buddyScanStore';
+import { ensureBuddyTables, getBuddyGameSettings, getBuddyScanSettings, saveBuddyGameSettings } from '@/lib/buddyScanStore';
 import { randomBytes, randomInt } from 'crypto';
 import { getSql } from '@/lib/db';
 import { formatAnswerForDisplay, type SurveyQuestion } from '@/lib/surveyModel';
@@ -15,7 +15,7 @@ import {
 } from '@/lib/eventMatchCore';
 import { mapForm, type SignupForm } from '@/lib/signup';
 import { extractPersonExtras, mergeCsLocks, normalizePairKind, type PairKind } from '@/lib/signupBuddy';
-import { absentRevealTime, planRebalance } from '@/lib/buddyGameCore';
+import { absentRevealTime, isSeniorPlaying, planRebalance, seniorCohort } from '@/lib/buddyGameCore';
 import { resolveUserPhotoMap } from '@/lib/userAvatarServer';
 
 const ACTIVE = `status not in ('cancelled', 'rejected') and attending`;
@@ -102,11 +102,16 @@ export async function runMatch(
   filter: CohortFilter = {}
 ) {
   const sql = getSql();
-  const [all, game] = await Promise.all([loadParticipants(eventKey), getBuddyGameSettings(eventKey)]);
-  const excluded = new Set(game.excludedSeniors);
+  const [all, loadedGame] = await Promise.all([loadParticipants(eventKey), getBuddyGameSettings(eventKey)]);
+  let game = loadedGame;
+  // เลือกชั้นปีพี่ตอนสุ่ม → จำเป็นค่าตั้ง "ชั้นปีที่ร่วมเล่น" ด้วย (ปรับสมดุลภายหลังจะไม่ดึงพี่ชั้นปีอื่นเข้ามา)
+  const chosen = (filter.seniorCohorts ?? []).filter((c) => /^\d{2}$/.test(c));
+  if (chosen.length && JSON.stringify([...chosen].sort()) !== JSON.stringify(game.playingCohorts)) {
+    game = await saveBuddyGameSettings(eventKey, { ...game, playingCohorts: chosen });
+  }
   const juniors = pick(all.juniors, filter.juniorCohorts);
   // พี่ที่แอดมินตั้งว่าไม่ร่วมเล่น ไม่ถูกสุ่มให้น้อง
-  const seniors = pick(all.seniors, filter.seniorCohorts).filter((s) => !excluded.has(s.appId));
+  const seniors = pick(all.seniors, filter.seniorCohorts).filter((s) => isSeniorPlaying(game, s.appId, s.studentId));
   if (all.seniors.length === 0) throw new Error('ยังไม่มีรุ่นพี่ที่ตอบรับเข้าร่วม — จับคู่ไม่ได้');
   if (all.juniors.length === 0) throw new Error('ยังไม่มีน้องที่สมัครเข้าร่วม');
   if (seniors.length === 0) throw new Error('ไม่มีรุ่นพี่ที่ร่วมเล่นในชั้นปีที่เลือก — เลือกชั้นปีของพี่ หรือเปิดสิทธิ์ให้พี่ร่วมเล่นก่อน');
@@ -525,6 +530,8 @@ export type SeniorPlayStatus = {
   cluesTotal: number;
   checkedIn: boolean;
   playing: boolean;
+  /** ชั้นปี (2 หลักแรกของรหัส) — '' = ไม่มีรหัส */
+  cohort: string;
 };
 
 /** พี่ทุกคนในงาน: จำนวนน้อง, คำใบ้ที่กรอก, เช็กอินแล้วหรือยัง, ร่วมเล่นหรือไม่ */
@@ -565,7 +572,7 @@ export async function listSeniorPlayStatus(eventKey: string): Promise<SeniorPlay
     }
   }
   const byId = new Map(counts.map((c) => [Number(c.senior_app_id), c]));
-  const excluded = new Set(game.excludedSeniors);
+  // (ร่วมเล่น = ไม่ถูกตั้งว่าไม่เล่น และอยู่ในชั้นปีที่เปิดให้เล่น)
   return rows.map((r) => {
     const f = forms.get(String(r.form_id));
     const clueIds = f?.clueQuestionIds ?? [];
@@ -585,7 +592,8 @@ export async function listSeniorPlayStatus(eventKey: string): Promise<SeniorPlay
       cluesFilled: filled,
       cluesTotal: clueIds.length,
       checkedIn: Boolean(r.checked_in_at),
-      playing: !excluded.has(Number(r.id)),
+      playing: isSeniorPlaying(game, Number(r.id), r.student_id ? String(r.student_id) : null),
+      cohort: seniorCohort(r.student_id ? String(r.student_id) : null),
     };
   });
 }

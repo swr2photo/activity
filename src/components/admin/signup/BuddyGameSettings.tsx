@@ -7,7 +7,7 @@
  * - ปรับสมดุล: ย้ายน้องออกจากพี่ที่ไม่เล่น และกระจายจากพี่ที่มีหลายคนไปพี่ที่ยังไม่มี (ดูแผนก่อนยืนยัน)
  */
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ArrowRight, CheckCircle2, Gamepad2, Lightbulb, Save, Scale, Search, UserX } from 'lucide-react';
+import { ArrowRight, CheckCircle2, Gamepad2, History, Lightbulb, RotateCcw, Save, Scale, Search, UserX } from 'lucide-react';
 import { enqueueSnackbar } from '@/lib/toast';
 import { formatThai } from '@/lib/datetime';
 import { cn } from '@/lib/utils';
@@ -29,8 +29,35 @@ type SeniorRow = {
   cluesTotal: number;
   checkedIn: boolean;
   playing: boolean;
+  /** ชั้นปี (2 หลักแรกของรหัส) — '' = ไม่มีรหัส */
+  cohort: string;
 };
-type Snapshot = { settings: Settings; seniors: SeniorRow[]; times: { startsAt: string | null; endsAt: string | null } };
+type LogEntry = {
+  id: number;
+  action: string;
+  actor: string | null;
+  summary: string | null;
+  changed: number;
+  createdAt: string;
+  undoneAt: string | null;
+};
+type Snapshot = {
+  settings: Settings;
+  seniors: SeniorRow[];
+  times: { startsAt: string | null; endsAt: string | null };
+  log?: LogEntry[];
+};
+const ACTION_LABEL: Record<string, string> = {
+  run_all: 'สุ่มใหม่ทั้งหมด',
+  run_unmatched: 'สุ่มเติม',
+  clear: 'ล้างผลจับคู่',
+  edit: 'แก้ไขคู่',
+  delete: 'ลบคู่',
+  rebalance: 'ปรับสมดุล',
+  restore: 'คืนคู่เดิม',
+  undo: 'ย้อนกลับ',
+  import: 'นำเข้า',
+};
 type Spread = { zero: number; max: number; min: number };
 type Plan = {
   applied: boolean;
@@ -135,7 +162,7 @@ export default function BuddyGameSettings({
     setPlanning(true);
     try {
       const r = await api<Snapshot & { plan: Plan }>(base, { method: 'POST', body: JSON.stringify({ apply: doApply, moveFound }) });
-      setSnap((s) => (s ? { ...s, seniors: r.seniors, times: r.times } : s));
+      setSnap((s) => (s ? { ...s, seniors: r.seniors, times: r.times, log: r.log } : s));
       if (doApply) {
         setPlan(null);
         enqueueSnackbar(r.plan.moves.length ? `ย้าย${juniorLabel}แล้ว ${r.plan.moves.length} คน` : 'สมดุลอยู่แล้ว ไม่ต้องย้าย', { variant: 'success' });
@@ -150,9 +177,38 @@ export default function BuddyGameSettings({
     }
   };
 
+  const undo = async (e: LogEntry) => {
+    const ok = await confirm({
+      title: `ย้อนกลับรายการ #${e.id}?`,
+      description: `คืนคู่ของ${juniorLabel} ${e.changed} คนให้เป็นเหมือนก่อน "${ACTION_LABEL[e.action] ?? e.action}"${
+        published ? ` — ประกาศผลแล้ว ${juniorLabel}จะเห็นคำใบ้ของ${seniorLabel}คนเดิมทันที` : ''
+      }`,
+      confirmText: 'ย้อนกลับ',
+    });
+    if (!ok) return;
+    setPlanning(true);
+    try {
+      const r = await api<Snapshot & { undone: { restored: number; skipped: number } }>(base, { method: 'POST', body: JSON.stringify({ undo: e.id }) });
+      setSnap((s) => (s ? { ...s, seniors: r.seniors, times: r.times, log: r.log } : s));
+      setPlan(null);
+      enqueueSnackbar(
+        `ย้อนกลับแล้ว — คืนคู่ ${r.undone.restored} คน${r.undone.skipped ? ` (ข้าม ${r.undone.skipped} คนที่ยกเลิกการสมัครแล้ว)` : ''}`,
+        { variant: 'success' }
+      );
+      onChanged();
+    } catch (err) {
+      enqueueSnackbar(err instanceof Error ? err.message : 'ย้อนกลับไม่สำเร็จ', { variant: 'error' });
+    } finally {
+      setPlanning(false);
+    }
+  };
+
   if (!snap) return <Skeleton className="h-72 rounded-2xl" />;
 
-  const seniors = snap.seniors.map((s) => ({ ...s, playing: !excluded.has(s.appId) }));
+  // ร่วมเล่น = ไม่ถูกปิดสวิตช์ และอยู่ในชั้นปีที่เปิดให้เล่น (ตามค่าที่กำลังแก้)
+  const cohortAllowed = (c: string) => draft.playingCohorts.length === 0 || draft.playingCohorts.includes(c);
+  const seniors = snap.seniors.map((s) => ({ ...s, playing: !excluded.has(s.appId) && cohortAllowed(s.cohort) }));
+  const cohortsPresent = Array.from(new Set(snap.seniors.map((s) => s.cohort))).sort((a, b) => (a || '99').localeCompare(b || '99'));
   const playing = seniors.filter((s) => s.playing);
   const counts = {
     all: seniors.length,
@@ -242,6 +298,40 @@ export default function BuddyGameSettings({
         title={`${seniorLabel}ที่ร่วมเล่น (${playing.length}/${seniors.length} คน)`}
         description={`ปิดสวิตช์คนที่ไม่เล่น ระบบจะไม่สุ่ม${juniorLabel}ให้ และย้าย${juniorLabel}ที่มีอยู่ไปให้คนอื่นตอนปรับสมดุล`}
       >
+        <div className="mb-4 rounded-xl border border-border bg-muted/30 p-3">
+          <p className="text-xs font-bold">ชั้นปี{seniorLabel}ที่ร่วมเล่น</p>
+          <p className="mt-0.5 text-[11px] text-muted-foreground">
+            เลือกชั้นปีที่เล่น — ชั้นปีอื่นถือว่าไม่เล่นทั้งหมด (ไม่ถูกสุ่ม/ปรับสมดุลให้) · ไม่เลือกเลย = ทุกชั้นปี
+          </p>
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            {cohortsPresent.map((c) => {
+              const on = draft.playingCohorts.includes(c);
+              const n = snap.seniors.filter((x) => x.cohort === c).length;
+              return (
+                <button
+                  key={c || 'none'}
+                  type="button"
+                  disabled={!c}
+                  title={c ? undefined : 'พี่ที่ไม่มีรหัสนักศึกษาเลือกตามชั้นปีไม่ได้ — ใช้สวิตช์รายคน'}
+                  onClick={() =>
+                    set('playingCohorts', on ? draft.playingCohorts.filter((x) => x !== c) : [...draft.playingCohorts, c].sort())
+                  }
+                  className={cn(
+                    'rounded-full border px-3 py-1 text-xs font-semibold transition-colors',
+                    on ? 'border-primary bg-primary text-primary-foreground' : 'border-border bg-background text-muted-foreground hover:text-foreground',
+                    !c && 'cursor-not-allowed opacity-60'
+                  )}
+                >
+                  {c ? `รหัส ${c}` : 'ไม่มีรหัส'} · {n} คน
+                </button>
+              );
+            })}
+          </div>
+          <p className="mt-2 text-[11px] font-semibold">
+            {draft.playingCohorts.length ? `เล่นเฉพาะรหัส ${draft.playingCohorts.join(', ')}` : 'ทุกชั้นปีร่วมเล่น'}
+          </p>
+        </div>
+
         <div className="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
           {(
             [
@@ -452,6 +542,43 @@ export default function BuddyGameSettings({
           <p className="mt-2 text-[11px] text-muted-foreground">ระบบสุ่มว่าใครย้ายไปหาใคร (สุ่มแบบเข้ารหัส) — ดูแผนกี่ครั้งก็ได้ ยังไม่บันทึกจนกว่าจะกดยืนยัน</p>
         </Group>
       )}
+
+      <Group
+        icon={<History className="h-5 w-5" />}
+        title="ประวัติการเปลี่ยนคู่"
+        description="ทุกครั้งที่สุ่ม ล้าง แก้ไข ลบ หรือปรับสมดุล ระบบเก็บคู่ก่อน/หลังไว้ — กดย้อนกลับเพื่อคืนคู่เดิม (ย้อนจากรายการล่าสุดก่อน)"
+      >
+        {!snap.log?.length ? (
+          <p className="rounded-xl bg-muted/40 py-6 text-center text-sm text-muted-foreground">ยังไม่มีประวัติ (เริ่มบันทึกตั้งแต่เวอร์ชันนี้)</p>
+        ) : (
+          <ul className="divide-y divide-border rounded-xl border border-border">
+            {snap.log.map((e) => (
+              <li key={e.id} className={cn('flex flex-wrap items-center gap-3 px-3 py-2.5 text-sm', e.undoneAt && 'opacity-60')}>
+                <div className="min-w-0 flex-1">
+                  <p className="font-semibold">
+                    #{e.id} {ACTION_LABEL[e.action] ?? e.action}
+                    <span className="ml-2 text-xs font-normal text-muted-foreground">
+                      {juniorLabel} {e.changed} คน
+                    </span>
+                  </p>
+                  <p className="truncate text-[11px] text-muted-foreground">
+                    {when(e.createdAt)}
+                    {e.actor ? ` · ${e.actor}` : ''}
+                    {e.summary ? ` · ${e.summary}` : ''}
+                    {e.undoneAt ? ` · ย้อนกลับแล้ว ${when(e.undoneAt)}` : ''}
+                  </p>
+                </div>
+                {!e.undoneAt && e.action !== 'undo' && (
+                  <Button size="sm" variant="outline" disabled={planning} onClick={() => void undo(e)}>
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    ย้อนกลับ
+                  </Button>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </Group>
     </>
   );
 }

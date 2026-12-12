@@ -17,6 +17,8 @@ export type BuddyGameSettings = {
   absentRevealAt: string | null;
   /** พี่ที่ไม่ร่วมเล่น (app id) — ไม่ถูกสุ่มให้ และถูกย้ายน้องออกตอนปรับสมดุล */
   excludedSeniors: number[];
+  /** ชั้นปี (รหัส 2 หลักแรก) ของพี่ที่ร่วมเล่น เช่น ['68'] — ว่าง = ทุกชั้นปี; พี่ชั้นปีอื่นถือว่าไม่เล่น */
+  playingCohorts: string[];
 };
 
 export const DEFAULT_BUDDY_GAME: BuddyGameSettings = {
@@ -25,6 +27,7 @@ export const DEFAULT_BUDDY_GAME: BuddyGameSettings = {
   absentReveal: 'off',
   absentRevealAt: null,
   excludedSeniors: [],
+  playingCohorts: [],
 };
 
 export function normalizeBuddyGameSettings(raw: unknown): BuddyGameSettings {
@@ -39,7 +42,20 @@ export function normalizeBuddyGameSettings(raw: unknown): BuddyGameSettings {
     excludedSeniors: Array.isArray(d.excludedSeniors)
       ? Array.from(new Set(d.excludedSeniors.map(Number).filter((n) => Number.isSafeInteger(n) && n > 0))).slice(0, 2000)
       : [],
+    playingCohorts: Array.isArray(d.playingCohorts)
+      ? Array.from(new Set(d.playingCohorts.map((c) => String(c).trim()).filter((c) => /^\d{2}$/.test(c)))).sort().slice(0, 20)
+      : [],
   };
+}
+
+/** ชั้นปีจากรหัสนักศึกษา (2 หลักแรก) — ไม่มีรหัส = '' */
+export const seniorCohort = (studentId: string | null | undefined) =>
+  studentId && /^\d{2}/.test(String(studentId)) ? String(studentId).slice(0, 2) : '';
+
+/** พี่คนนี้ร่วมเล่นไหม: ไม่ถูกตั้งว่าไม่เล่น และอยู่ในชั้นปีที่เปิดให้เล่น (ถ้าตั้งไว้) */
+export function isSeniorPlaying(s: Pick<BuddyGameSettings, 'excludedSeniors' | 'playingCohorts'>, appId: number, studentId: string | null | undefined) {
+  if (s.excludedSeniors.includes(appId)) return false;
+  return s.playingCohorts.length === 0 || s.playingCohorts.includes(seniorCohort(studentId));
 }
 
 /** แสดงเลข CS บนบัตรน้องไหม */

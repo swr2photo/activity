@@ -5,6 +5,7 @@ import { deletePair, getMatchSummary, listPairs, updatePairSenior } from '@/lib/
 import { slugifyEventKey } from '@/lib/signup';
 import { publishEventForms } from '@/lib/realtime';
 import { triggerEventSheetAutoSync } from '@/lib/googleSheetsSync';
+import { trackMatchChange } from '@/lib/matchLog';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -28,7 +29,7 @@ const idsOf = async (params: Ctx['params']) => {
 /** PATCH { seniorAppId } — แก้ไขคู่: ย้ายน้องไปพี่อีกคน */
 export async function PATCH(req: NextRequest, { params }: Ctx) {
   try {
-    await verifyAdminToken(req, { requiredPermission: 'manage_signup_forms' });
+    const admin = await verifyAdminToken(req, { requiredPermission: 'manage_signup_forms' });
     const { key, matchId } = await idsOf(params);
     if (!key || !matchId) return NextResponse.json({ error: 'ไม่พบงานหรือคู่จับคู่' }, { status: 404 });
     const b = (await req.json().catch(() => ({}))) as Record<string, unknown>;
@@ -36,7 +37,9 @@ export async function PATCH(req: NextRequest, { params }: Ctx) {
     if (!Number.isInteger(seniorAppId) || seniorAppId <= 0) {
       return NextResponse.json({ error: 'กรุณาเลือกพี่คนใหม่' }, { status: 422 });
     }
-    await updatePairSenior(key, matchId, seniorAppId);
+    await trackMatchChange(key, { action: 'edit', actor: admin.email, summary: 'แก้ไขคู่ (ย้ายน้องไปพี่อีกคน)' }, () =>
+      updatePairSenior(key, matchId, seniorAppId)
+    );
     await publishEventForms(key);
     after(() => triggerEventSheetAutoSync(key));
     const [summary, pairs] = await Promise.all([getMatchSummary(key), listPairs(key)]);
@@ -49,10 +52,10 @@ export async function PATCH(req: NextRequest, { params }: Ctx) {
 /** DELETE — ลบคู่รายคู่ (น้องกลับไปสถานะยังไม่มีพี่) */
 export async function DELETE(req: NextRequest, { params }: Ctx) {
   try {
-    await verifyAdminToken(req, { requiredPermission: 'manage_signup_forms' });
+    const admin = await verifyAdminToken(req, { requiredPermission: 'manage_signup_forms' });
     const { key, matchId } = await idsOf(params);
     if (!key || !matchId) return NextResponse.json({ error: 'ไม่พบงานหรือคู่จับคู่' }, { status: 404 });
-    await deletePair(key, matchId);
+    await trackMatchChange(key, { action: 'delete', actor: admin.email, summary: 'ลบคู่' }, () => deletePair(key, matchId));
     await publishEventForms(key);
     after(() => triggerEventSheetAutoSync(key));
     const [summary, pairs] = await Promise.all([getMatchSummary(key), listPairs(key)]);
