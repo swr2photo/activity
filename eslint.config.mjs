@@ -8,7 +8,7 @@ export default [
   // ignore บางโฟลเดอร์ตอน lint
   {
     // functions/ มี eslint config ของตัวเอง (CommonJS)
-    ignores: ['.next/**', 'node_modules/**', 'dist/**', 'out/**', 'functions/**', 'next-env.d.ts'],
+    ignores: ['.next/**', 'node_modules/**', 'dist/**', 'out/**', 'functions/**', 'next-env.d.ts', 'public/vendor/**'],
   },
 
   // กติกาพื้นฐาน JS + TS

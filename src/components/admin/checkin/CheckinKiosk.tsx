@@ -13,7 +13,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { CheckCircle2, Clock3, History, LogOut, QrCode, ScanLine, ShieldCheck, Smartphone, SwitchCamera, Volume2, XCircle } from 'lucide-react';
 import { adminFetchJson } from '@/lib/adminApiClient';
 import { useRealtimeSignal } from '@/lib/useRealtimeSignal';
-import { makeQrDecoder } from '@/lib/qrDecode';
+import { createScanEngine, scanVideoConstraints, startScanLoop, type ScanEngine } from '@/lib/scan/scanEngine';
 import { beep } from '@/lib/beep';
 import { formatThai } from '@/lib/datetime';
 import { cn } from '@/lib/utils';
@@ -145,62 +145,63 @@ export default function CheckinKiosk({
   );
 
   // ── กล้อง (ค่าเริ่มต้นกล้องหน้า: ผู้เข้าร่วมหันหน้าเข้าจอ) ──
+  // ตัวอ่านทำงานใน Web Worker (ไม่ถ่วงภาพกล้อง) + อ่านบาร์โค้ดบัตรนักศึกษาได้ทุกเครื่อง
   const videoRef = useRef<HTMLVideoElement>(null);
-  const streamRef = useRef<MediaStream | null>(null);
-  const loopRef = useRef<number | undefined>(undefined);
   const [facing, setFacing] = useState<'user' | 'environment'>('user');
   const [camError, setCamError] = useState('');
+  const [engineKind, setEngineKind] = useState<ScanEngine['kind'] | null>(null);
+  const submitRef = useRef(submit);
+  useEffect(() => {
+    submitRef.current = submit;
+  }, [submit]);
+  // หลังแสดงผลแต่ละครั้ง พักอ่านสั้น ๆ กันสแกนบัตรเดิมซ้ำทันที
+  const pauseUntil = useRef(0);
 
   useEffect(() => {
     let stopped = false;
-    const stop = () => {
-      window.clearTimeout(loopRef.current);
-      streamRef.current?.getTracks().forEach((t) => t.stop());
-      streamRef.current = null;
-    };
+    let stream: MediaStream | null = null;
+    let stopLoop: (() => void) | null = null;
+    let engine: ScanEngine | null = null;
     (async () => {
       if (!navigator.mediaDevices?.getUserMedia) {
         setCamError('เบราว์เซอร์นี้เปิดกล้องไม่ได้ (ต้องใช้ HTTPS)');
         return;
       }
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          audio: false,
-          video: { facingMode: { ideal: facing }, width: { ideal: 1280 }, height: { ideal: 720 } },
-        });
-        if (stopped) {
-          stream.getTracks().forEach((t) => t.stop());
-          return;
-        }
-        streamRef.current = stream;
+        // เปิดกล้องกับเตรียมตัวอ่านพร้อมกัน — ภาพขึ้นเร็ว
+        const [s, eng] = await Promise.all([
+          navigator.mediaDevices.getUserMedia({ audio: false, video: scanVideoConstraints({ facing }) }),
+          createScanEngine({ barcodes: true }),
+        ]);
+        stream = s;
+        engine = eng;
+        if (stopped) return;
         const video = videoRef.current!;
-        video.srcObject = stream;
+        video.srcObject = s;
         video.setAttribute('playsinline', 'true');
         await video.play();
         setCamError('');
-        const decode = await makeQrDecoder({ barcodes: true });
-        const tick = async () => {
-          if (!streamRef.current) return;
-          try {
-            if (!busyRef.current && video.readyState >= 2) {
-              const text = await decode(video);
-              if (text) await submit(text);
-            }
-          } catch {
-            /* เฟรมเสีย ข้าม */
-          }
-          if (streamRef.current) loopRef.current = window.setTimeout(tick, 150);
-        };
-        void tick();
+        setEngineKind(eng.kind);
+        stopLoop = startScanLoop(
+          video,
+          eng,
+          async (text) => {
+            pauseUntil.current = Date.now() + 1200;
+            await submitRef.current(text);
+          },
+          { isPaused: () => busyRef.current || Date.now() < pauseUntil.current }
+        );
       } catch (e) {
-        setCamError(e instanceof Error && e.name === 'NotAllowedError' ? 'ไม่ได้รับอนุญาตให้ใช้กล้อง' : 'เปิดกล้องไม่สำเร็จ');
+        if (!stopped) setCamError(e instanceof Error && e.name === 'NotAllowedError' ? 'ไม่ได้รับอนุญาตให้ใช้กล้อง' : 'เปิดกล้องไม่สำเร็จ');
       }
     })();
     return () => {
       stopped = true;
-      stop();
+      stopLoop?.();
+      engine?.dispose();
+      stream?.getTracks().forEach((t) => t.stop());
     };
-  }, [facing, submit]);
+  }, [facing]);
 
   // ── จอไม่ดับระหว่างเปิดตู้ ──
   useEffect(() => {
@@ -275,10 +276,10 @@ export default function CheckinKiosk({
         </div>
       </header>
 
-      <main className="relative z-10 grid min-h-0 flex-1 gap-4 px-4 pb-3 sm:px-8 lg:grid-cols-[minmax(0,1.3fr)_minmax(300px,0.85fr)]">
+      <main className="relative z-10 grid min-h-0 flex-1 gap-4 overflow-y-auto px-4 pb-3 sm:px-8 landscape:lg:grid-cols-[minmax(0,1.3fr)_minmax(300px,0.85fr)] portrait:content-start portrait:gap-3">
         {/* กล้อง + คำแนะนำ + ผลสแกน */}
-        <section className="relative flex min-h-[440px] flex-col items-center justify-center gap-5 overflow-hidden rounded-[2rem] border p-5 shadow-xl backdrop-blur-xl sm:p-8" style={card}>
-          <div className="relative w-[min(82vw,440px,50vh)] lg:w-[min(38vw,460px,50vh)]">
+        <section className="relative flex min-h-[440px] flex-col items-center justify-center gap-5 overflow-hidden rounded-[2rem] border p-5 shadow-xl backdrop-blur-xl sm:p-8 portrait:min-h-0 portrait:gap-3 portrait:p-4" style={card}>
+          <div className="relative w-[min(82vw,440px,50vh)] landscape:lg:w-[min(38vw,460px,50vh)] portrait:w-[min(84vw,40vh)]">
             <div
               className="relative aspect-square overflow-hidden rounded-[2rem] bg-slate-900 shadow-2xl transition-[box-shadow] duration-300"
               style={{ boxShadow: `0 0 0 6px ${ringColor}, 0 24px 60px -20px ${ringColor}99` }}
@@ -337,9 +338,9 @@ export default function CheckinKiosk({
           </div>
 
           <div className="text-center">
-            <p className="text-2xl font-extrabold sm:text-3xl">ยื่น QR บนบัตรเข้างานให้กล้อง</p>
+            <p className="text-2xl font-extrabold sm:text-3xl portrait:text-xl">ยื่น QR หรือบาร์โค้ดบัตรนักศึกษาให้กล้อง</p>
             <p className="mt-1 text-sm" style={{ color: theme.muted }}>
-              หรือบาร์โค้ดบนบัตรนักศึกษา — ถือนิ่ง ๆ ห่างจากกล้องประมาณหนึ่งฝ่ามือ
+              ถือบัตรนิ่ง ๆ ให้อยู่กลางกรอบ ห่างจากกล้องประมาณหนึ่งฝ่ามือ — บาร์โค้ดให้หันแนวนอน
             </p>
           </div>
           <ol className="grid w-full max-w-xl grid-cols-3 gap-2 text-center text-xs font-semibold sm:text-sm">
@@ -348,7 +349,7 @@ export default function CheckinKiosk({
               { icon: QrCode, t: 'ยื่น QR ให้กล้อง' },
               { icon: Volume2, t: 'ได้ยินเสียง = สำเร็จ' },
             ].map(({ icon: Icon, t }, i) => (
-              <li key={t} className="flex flex-col items-center gap-1.5 rounded-2xl border bg-white/60 px-2 py-3" style={{ borderColor: theme.border }}>
+              <li key={t} className="flex flex-col items-center gap-1.5 rounded-2xl border bg-white/60 px-2 py-3 portrait:py-2" style={{ borderColor: theme.border }}>
                 <span className="flex h-8 w-8 items-center justify-center rounded-full text-white" style={{ background: i === 1 ? theme.accent : theme.accent2 }}>
                   <Icon className="h-4 w-4" />
                 </span>
@@ -359,14 +360,14 @@ export default function CheckinKiosk({
         </section>
 
         {/* ตัวนับ + รายการล่าสุด */}
-        <aside className="flex min-h-0 flex-col gap-4">
-          <div className="rounded-[1.75rem] border p-5 shadow-lg backdrop-blur-xl" style={card}>
+        <aside className="flex min-h-0 flex-col gap-4 portrait:grid portrait:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)] portrait:gap-3">
+          <div className="rounded-[1.75rem] border p-5 shadow-lg backdrop-blur-xl portrait:p-4" style={card}>
             <div className="flex items-end justify-between gap-3">
               <div>
                 <p className="text-sm font-bold" style={{ color: theme.muted }}>
                   เช็กอินแล้ว
                 </p>
-                <p className="mt-1 text-5xl font-extrabold tabular-nums leading-none">
+                <p className="mt-1 text-5xl font-extrabold tabular-nums leading-none portrait:text-4xl">
                   {checkedIn}
                   <span className="text-xl font-semibold" style={{ color: theme.muted }}>
                     {' '}
@@ -386,7 +387,7 @@ export default function CheckinKiosk({
             </div>
           </div>
 
-          <div className="flex min-h-0 flex-1 flex-col rounded-[1.75rem] border p-5 shadow-lg backdrop-blur-xl" style={card}>
+          <div className="flex min-h-0 flex-1 flex-col rounded-[1.75rem] border p-5 shadow-lg backdrop-blur-xl portrait:max-h-[22vh] portrait:p-4" style={card}>
             <h2 className="mb-3 flex items-center gap-2 text-sm font-bold">
               <History className="h-4 w-4" style={{ color: theme.accent }} />
               เช็กอินล่าสุด
@@ -443,6 +444,15 @@ export default function CheckinKiosk({
             สลับกล้อง
           </button>
           <ThemePicker choice={themeChoice} onChange={setThemeChoice} theme={theme} />
+          {engineKind && (
+            <span
+              className={cn('rounded-full border px-2.5 py-1 text-[11px] font-semibold shadow-sm backdrop-blur-md', engineKind === 'jsqr' && 'text-rose-600')}
+              style={card}
+              title="ตัวอ่าน QR/บาร์โค้ดที่เครื่องนี้ใช้"
+            >
+              {engineKind === 'native' ? 'ตัวอ่าน: ในเบราว์เซอร์ · QR + บาร์โค้ด' : engineKind === 'wasm' ? 'ตัวอ่าน: ZXing · QR + บาร์โค้ด' : 'ตัวอ่าน: QR อย่างเดียว'}
+            </span>
+          )}
         </div>
         <button
           type="button"

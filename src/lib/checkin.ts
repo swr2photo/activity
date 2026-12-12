@@ -12,6 +12,7 @@ import { after } from 'next/server';
 import { getSql } from '@/lib/db';
 import { getCardDesign, verifyCardToken } from '@/lib/eventCard';
 import { loadSpecialCard, verifySpecialCardToken } from '@/lib/specialCards';
+import { extractStudentId } from '@/lib/scan/studentCode';
 import { ROLE_LABEL } from '@/lib/eventCardDesign';
 import { publishRealtime, RealtimeChannel } from '@/lib/realtime';
 import { getAdminDb, FieldValue, isFirebaseAdminConfigured } from '@/lib/firebaseAdmin';
@@ -53,8 +54,6 @@ export type ParsedCode =
   | { kind: 'student'; studentId: string }
   | { kind: 'invalid' };
 
-const STUDENT_ID_RE = /^\d{8,12}$/;
-
 /** แปลงข้อความที่สแกนได้ → บัตร / รหัสนักศึกษา */
 export function parseScanCode(raw: string): ParsedCode {
   const text = String(raw || '').trim();
@@ -68,10 +67,9 @@ export function parseScanCode(raw: string): ParsedCode {
   const specialId = verifySpecialCardToken(token);
   if (specialId) return { kind: 'special', id: specialId };
 
-  const email = /^(\d{8,12})@psu\.ac\.th$/i.exec(text);
-  if (email) return { kind: 'student', studentId: email[1] };
-  const digits = text.replace(/[\s-]/g, '');
-  if (STUDENT_ID_RE.test(digits)) return { kind: 'student', studentId: digits };
+  // บาร์โค้ดบัตรนักศึกษา / พิมพ์รหัส — ทำความสะอาดที่เซิร์ฟเวอร์ (Code 39 *…*, ขีด, ตัวนำหน้า, เลข 0 เติมหน้า ฯลฯ)
+  const studentId = extractStudentId(text);
+  if (studentId) return { kind: 'student', studentId };
   return { kind: 'invalid' };
 }
 
@@ -160,7 +158,7 @@ export async function scanCheckIn(
 ): Promise<CheckinResult> {
   const parsed = parseScanCode(code);
   if (parsed.kind === 'invalid') {
-    return { kind: 'not_found', message: 'อ่าน QR ไม่ได้ หรือไม่ใช่บัตรเข้างานของระบบนี้' };
+    return { kind: 'not_found', message: 'อ่านได้ แต่ไม่ใช่บัตรเข้างานหรือรหัสนักศึกษาของระบบนี้' };
   }
 
   if (parsed.kind === 'special') return scanSpecialCard(parsed.id, scope, actor);

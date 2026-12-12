@@ -21,6 +21,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { adminFetchJson } from '@/lib/adminApiClient';
+import { createScanEngine, scanVideoConstraints, startScanLoop, type ScanEngine } from '@/lib/scan/scanEngine';
 import { formatThai } from '@/lib/datetime';
 import { useRealtimeSignal } from '@/lib/useRealtimeSignal';
 import { cn } from '@/lib/utils';
@@ -64,11 +65,6 @@ type Summary = {
 };
 type LogEntry = ScanResult & { id: number; code: string; at: number };
 
-type BarcodeDetectorLike = { detect: (src: CanvasImageSource) => Promise<Array<{ rawValue: string }>> };
-type BarcodeDetectorCtor = {
-  new (opts?: { formats?: string[] }): BarcodeDetectorLike;
-  getSupportedFormats?: () => Promise<string[]>;
-};
 
 const SCOPE_KEY = 'admin:checkin:scope';
 
@@ -82,7 +78,7 @@ function eventDisplayTitle(titles: string[], eventKey: string): string {
     while (i < prefix.length && i < t.length && prefix[i] === t[i]) i++;
     prefix = prefix.slice(0, i);
   }
-  prefix = prefix.replace(/[\s(\[{\-–—:·|/]+$/u, '').trim();
+  prefix = prefix.replace(/[\s([{–—:·|/-]+$/u, '').trim();
   return prefix.length >= 4 ? prefix : titles[0];
 }
 const SOUND_KEY = 'admin:checkin:sound';
@@ -299,17 +295,24 @@ export default function CheckinScannerPanel() {
 
   // ── กล้อง ──
   const videoRef = useRef<HTMLVideoElement>(null);
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
-  const loopRef = useRef<number | undefined>(undefined);
+  const loopStopRef = useRef<(() => void) | null>(null);
+  const scanEngineRef = useRef<ScanEngine | null>(null);
+  const submitRef = useRef(submit);
+  useEffect(() => {
+    submitRef.current = submit;
+  }, [submit]);
   const [cameraOn, setCameraOn] = useState(false);
   const [cameraError, setCameraError] = useState('');
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   const [deviceId, setDeviceId] = useState<string>('');
-  const [engine, setEngine] = useState<'native' | 'jsqr' | ''>('');
+  const [engine, setEngine] = useState<ScanEngine['kind'] | ''>('');
 
   const stopCamera = useCallback(() => {
-    window.clearTimeout(loopRef.current);
+    loopStopRef.current?.();
+    loopStopRef.current = null;
+    scanEngineRef.current?.dispose();
+    scanEngineRef.current = null;
     streamRef.current?.getTracks().forEach((t) => t.stop());
     streamRef.current = null;
     if (videoRef.current) videoRef.current.srcObject = null;
@@ -325,12 +328,14 @@ export default function CheckinScannerPanel() {
         return;
       }
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          audio: false,
-          video: preferredId
-            ? { deviceId: { exact: preferredId }, width: { ideal: 1280 }, height: { ideal: 720 } }
-            : { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
-        });
+        const [stream, scanEngine] = await Promise.all([
+          navigator.mediaDevices.getUserMedia({
+            audio: false,
+            video: scanVideoConstraints(preferredId ? { deviceId: preferredId } : { facing: 'environment' }),
+          }),
+          createScanEngine({ barcodes: true }),
+        ]);
+        scanEngineRef.current = scanEngine;
         streamRef.current = stream;
         const video = videoRef.current!;
         video.srcObject = stream;
@@ -342,48 +347,12 @@ export default function CheckinScannerPanel() {
         setDevices(list);
         setDeviceId(stream.getVideoTracks()[0]?.getSettings().deviceId || preferredId || '');
 
-        // ตัวอ่าน: BarcodeDetector (เร็ว รองรับบาร์โค้ดบัตรนักศึกษา) → สำรองด้วย jsQR (QR อย่างเดียว)
-        const BD = (window as unknown as { BarcodeDetector?: BarcodeDetectorCtor }).BarcodeDetector;
-        let detector: BarcodeDetectorLike | null = null;
-        if (BD) {
-          try {
-            const supported = (await BD.getSupportedFormats?.()) ?? ['qr_code'];
-            const wanted = ['qr_code', 'code_128', 'code_39', 'ean_13', 'codabar'].filter((f) => supported.includes(f));
-            if (wanted.includes('qr_code')) detector = new BD({ formats: wanted });
-          } catch {
-            detector = null;
-          }
-        }
-        const jsQR = detector ? null : (await import('jsqr')).default;
-        setEngine(detector ? 'native' : 'jsqr');
-
-        const canvas = (canvasRef.current ??= document.createElement('canvas'));
-        const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
-
-        const tick = async () => {
-          if (!streamRef.current) return;
-          try {
-            if (!busyRef.current && video.readyState >= 2 && video.videoWidth) {
-              let text: string | null = null;
-              if (detector) {
-                const codes = await detector.detect(video);
-                text = codes[0]?.rawValue ?? null;
-              } else if (jsQR) {
-                const scale = Math.min(1, 720 / video.videoWidth);
-                canvas.width = Math.round(video.videoWidth * scale);
-                canvas.height = Math.round(video.videoHeight * scale);
-                ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-                const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
-                text = jsQR(img.data, img.width, img.height, { inversionAttempts: 'dontInvert' })?.data ?? null;
-              }
-              if (text) await submit(text);
-            }
-          } catch {
-            /* เฟรมเสีย ข้ามไป */
-          }
-          loopRef.current = window.setTimeout(tick, detector ? 120 : 180);
-        };
-        void tick();
+        // ตัวอ่านกลาง: BarcodeDetector → ZXing WASM ใน Worker (อ่านบาร์โค้ดบัตรนักศึกษาได้ทุกเครื่อง) → jsQR
+        setEngine(scanEngine.kind);
+        loopStopRef.current = startScanLoop(video, scanEngine, (text) => submitRef.current(text), {
+          isPaused: () => busyRef.current,
+          intervalMs: 90,
+        });
       } catch (e) {
         stopCamera();
         const name = e instanceof Error ? e.name : '';
@@ -396,7 +365,7 @@ export default function CheckinScannerPanel() {
         );
       }
     },
-    [stopCamera, submit]
+    [stopCamera]
   );
 
   useEffect(() => stopCamera, [stopCamera]);
@@ -559,7 +528,7 @@ export default function CheckinScannerPanel() {
                   />
                   <span className="absolute bottom-3 left-3 rounded-full bg-black/60 px-2.5 py-1 text-[11px] text-white">
                     {busy ? 'กำลังตรวจสอบ…' : 'วางบัตรให้อยู่ในกรอบ'}
-                    {engine === 'jsqr' && ' · QR เท่านั้น'}
+                    {engine === 'jsqr' && ' · QR เท่านั้น (เบราว์เซอร์นี้อ่านบาร์โค้ดไม่ได้)'}
                   </span>
                 </div>
               ) : (
