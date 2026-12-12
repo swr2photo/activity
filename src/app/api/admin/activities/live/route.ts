@@ -15,6 +15,8 @@ export async function GET(req: NextRequest) {
   try {
     const admin = await verifyAdminToken(req);
     const code = (req.nextUrl.searchParams.get('code') || '').trim().toUpperCase().slice(0, 40);
+    // จอ QR ของกิจกรรมย่อย → นับ/แสดงเฉพาะคนที่เช็กอินกิจกรรมย่อยนั้น
+    const session = (req.nextUrl.searchParams.get('session') || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64);
     if (!code) return NextResponse.json({ error: 'ไม่พบรหัสกิจกรรม' }, { status: 400 });
     const sql = getSql();
     const [act] = (await sql`
@@ -24,14 +26,26 @@ export async function GET(req: NextRequest) {
     if (!canAccessDepartment(admin, act.department)) {
       return NextResponse.json({ error: 'ไม่มีสิทธิ์ดูกิจกรรมนี้' }, { status: 403 });
     }
-    const [[c], recent] = await Promise.all([
-      sql`select count(*)::int as n from activity_records where upper(activity_code) = ${code}`,
-      sql`
-        select id, name_title, first_name, last_name, student_id, session_name, updated_at
-        from activity_records where upper(activity_code) = ${code}
-        order by updated_at desc limit 10
-      `,
-    ]);
+    const [[c], recent] = session
+      ? await Promise.all([
+          sql`
+            select count(*)::int as n from activity_records
+            where upper(activity_code) = ${code} and ${session} = any(checked_in_sessions)
+          `,
+          sql`
+            select id, name_title, first_name, last_name, student_id, session_name, updated_at
+            from activity_records where upper(activity_code) = ${code} and ${session} = any(checked_in_sessions)
+            order by updated_at desc limit 10
+          `,
+        ])
+      : await Promise.all([
+          sql`select count(*)::int as n from activity_records where upper(activity_code) = ${code}`,
+          sql`
+            select id, name_title, first_name, last_name, student_id, session_name, updated_at
+            from activity_records where upper(activity_code) = ${code}
+            order by updated_at desc limit 10
+          `,
+        ]);
     return NextResponse.json(
       {
         total: Number((c as { n: number }).n) || 0,

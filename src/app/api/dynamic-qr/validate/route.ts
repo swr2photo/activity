@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSql, isDbConfigured } from '@/lib/db';
 import {
+  cleanQrScope,
   getDynamicQrSecret,
   makeDynamicQrClaim,
   verifyDynamicQrClaim,
@@ -18,6 +19,8 @@ export async function GET(req: NextRequest) {
     const code = (req.nextUrl.searchParams.get('code') || '').trim();
     const dt = (req.nextUrl.searchParams.get('dt') || '').trim();
     const claimIn = (req.nextUrl.searchParams.get('claim') || '').trim();
+    /** QR ของกิจกรรมย่อย (token ผูกกับกิจกรรมย่อยนั้น) */
+    const scope = cleanQrScope(req.nextUrl.searchParams.get('s'));
 
     if (!code || !dt) {
       return NextResponse.json({ valid: false, reason: 'missing_params' }, { status: 400 });
@@ -48,9 +51,9 @@ export async function GET(req: NextRequest) {
 
     const activityCode = String(activity.activity_code || code).trim().toUpperCase();
     const secret = getDynamicQrSecret();
-    const hmacOk = verifyDynamicQrToken(secret, activityCode, dt);
-    const legacyOk = dt === activity.dynamic_token || dt === activity.previous_dynamic_token;
-    const claimOk = claimIn ? verifyDynamicQrClaim(secret, activityCode, dt, claimIn) : false;
+    const hmacOk = verifyDynamicQrToken(secret, activityCode, dt, Date.now(), scope);
+    const legacyOk = !scope && (dt === activity.dynamic_token || dt === activity.previous_dynamic_token);
+    const claimOk = claimIn ? verifyDynamicQrClaim(secret, activityCode, dt, claimIn, Date.now(), scope) : false;
 
     const valid = hmacOk || Boolean(legacyOk) || claimOk;
     if (!valid) {
@@ -68,7 +71,7 @@ export async function GET(req: NextRequest) {
       });
     }
 
-    const issued = makeDynamicQrClaim(secret, activityCode, dt);
+    const issued = makeDynamicQrClaim(secret, activityCode, dt, Date.now(), undefined, scope);
     return NextResponse.json({
       valid: true,
       reason,

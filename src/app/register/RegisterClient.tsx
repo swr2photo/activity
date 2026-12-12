@@ -39,7 +39,7 @@ import { getLoginProvidersHint } from '@/lib/loginProviders';
 import { AuthProviderButtons } from '@/components/auth/AuthProviderButtons';
 import FullPageError from '@/components/common/FullPageError';
 import QrScanDialog from '@/components/common/QrScanDialog';
-import { parseVenueQr, venueQrMatches } from '@/lib/venueQr';
+import { parseVenueQr, venueQrHref, venueQrMatches } from '@/lib/venueQr';
 import { useRealtimeSignal } from '@/lib/useRealtimeSignal';
 import { missingSessions, missingSessionsMessage, requiredSurveySessions } from '@/lib/surveyAccess';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
@@ -94,7 +94,7 @@ const ProfileEditDialog = dynamic(() => import('@/components/profile/ProfileEdit
   loading: () => null,
 });
 
-const SurveyForm = dynamic(() => import('@/components/activity/SurveyForm'), {
+const SurveyPopup = dynamic(() => import('@/components/activity/SurveyPopup'), {
   ssr: false,
   loading: () => (
     <div className="flex items-center justify-center py-8">
@@ -131,7 +131,11 @@ const formatDateTime = (d: any) => {
 
 type StatusKind = 'active' | 'upcoming' | 'full' | 'ended' | 'inactive';
 
-function computeActivityStatus(activity: ServerActivityDetail): {
+function computeActivityStatus(
+  activity: ServerActivityDetail,
+  /** id กิจกรรมย่อยจาก QR ของกิจกรรมย่อย */
+  sessionScope = ''
+): {
   status: StatusKind;
   message: string;
   activeSession?: { id: string; name: string; endDateTime?: any };
@@ -146,6 +150,23 @@ function computeActivityStatus(activity: ServerActivityDetail): {
   }
 
   if (Array.isArray(activity.sessions) && activity.sessions.length > 0) {
+    // สแกน QR ของกิจกรรมย่อย → สถานะของกิจกรรมย่อยนั้นเท่านั้น
+    const scoped = sessionScope ? activity.sessions.find((s) => String(s.id) === sessionScope) : undefined;
+    if (scoped) {
+      const sStart = toDateSafe(scoped.startDateTime);
+      const sEnd = toDateSafe(scoped.endDateTime);
+      if (sStart && sEnd && now >= sStart && now <= sEnd) {
+        return { status: 'active', message: `กำลังเปิดเช็กอิน: ${scoped.name}`, activeSession: scoped };
+      }
+      if (sStart && now < sStart) {
+        return {
+          status: 'upcoming',
+          message: `กิจกรรมย่อย "${scoped.name}" จะเปิดเช็กอินในวันที่ ${formatDateTime(scoped.startDateTime)}`,
+          nextSession: scoped,
+        };
+      }
+      return { status: 'ended', message: `กิจกรรมย่อย "${scoped.name}" ปิดเช็กอินแล้ว` };
+    }
     const sorted = [...activity.sessions].sort((a, b) => {
       const ta = toDateSafe(a.startDateTime)?.getTime() ?? 0;
       const tb = toDateSafe(b.startDateTime)?.getTime() ?? 0;
@@ -202,12 +223,15 @@ function computeActivityStatus(activity: ServerActivityDetail): {
 interface RegisterClientProps {
   activityCode: string;
   initialDt: string;
+  /** id กิจกรรมย่อยจาก QR ของกิจกรรมย่อย (?s=) */
+  initialSession?: string;
   initialActivity: ServerActivityDetail | null;
 }
 
 export default function RegisterClient({
   activityCode,
   initialDt,
+  initialSession = '',
   initialActivity,
 }: RegisterClientProps) {
   const { user, userData, loading: authLoading, login, loginWithGoogle, logout, refreshUserData } = useAuth();
@@ -224,6 +248,8 @@ export default function RegisterClient({
   const [qrExpireMeta, setQrExpireMeta] = useState<DynamicQrExpiredContext | null>(null);
   /** รหัสเวลา (dt) จากการสแกน QR หน้าจอจุดลงทะเบียนในหน้านี้ (แทนการให้ผู้ใช้ออกไปสแกนใหม่) */
   const [scannedDt, setScannedDt] = useState('');
+  /** กิจกรรมย่อยของ QR ที่สแกน (ว่าง = QR ของทั้งกิจกรรม) */
+  const [sessionScope, setSessionScope] = useState(initialSession);
   const [venueScanOpen, setVenueScanOpen] = useState(false);
 
   // Registration & survey state
@@ -442,8 +468,9 @@ export default function RegisterClient({
           stored && stored.dt === dt && stored.claim
             ? `&claim=${encodeURIComponent(stored.claim)}`
             : '';
+        const scopeParam = sessionScope ? `&s=${encodeURIComponent(sessionScope)}` : '';
         const res = await fetch(
-          `/api/dynamic-qr/validate?code=${encodeURIComponent(activity.activityCode)}&dt=${encodeURIComponent(dt)}${claimParam}`,
+          `/api/dynamic-qr/validate?code=${encodeURIComponent(activity.activityCode)}&dt=${encodeURIComponent(dt)}${claimParam}${scopeParam}`,
           { cache: 'no-store' }
         );
         const data = await res.json();
@@ -472,7 +499,7 @@ export default function RegisterClient({
     return () => {
       cancelled = true;
     };
-  }, [activity?.activityCode, activity?.dynamicQREnabled, activity?.location, activity?.onsiteRegistrationPoint, initialDt, scannedDt]);
+  }, [activity?.activityCode, activity?.dynamicQREnabled, activity?.location, activity?.onsiteRegistrationPoint, initialDt, scannedDt, sessionScope]);
 
   /** สแกน QR หน้าจอจุดลงทะเบียนในหน้านี้ → ใช้รหัสเวลาใหม่ตรวจซ้ำทันที (ไม่ต้องออกจากหน้า) */
   const onVenueScan = useCallback(
@@ -482,13 +509,16 @@ export default function RegisterClient({
       if (!activity) return null;
       if (!venueQrMatches(qr, { activityCode: activity.activityCode, customCode: activity.customCode })) {
         // QR ของกิจกรรมอื่น → ไปหน้ากิจกรรมนั้น (เส้นทางภายในเว็บนี้เท่านั้น)
-        window.location.assign(new URL(`/r/${encodeURIComponent(qr.code)}?dt=${encodeURIComponent(qr.dt)}`, window.location.origin).href);
+        window.location.assign(venueQrHref(qr, window.location.origin));
         return null;
       }
       // เก็บรหัสใหม่ไว้ใน URL ด้วย (รีเฟรชหน้าแล้วไม่กลับไปใช้รหัสเก่าที่หมดอายุ)
       const u = new URL(window.location.href);
       u.searchParams.set('dt', qr.dt);
+      if (qr.s) u.searchParams.set('s', qr.s);
+      else u.searchParams.delete('s');
       window.history.replaceState(window.history.state, '', u);
+      setSessionScope(qr.s ?? '');
       setScannedDt(qr.dt);
       setVenueScanOpen(false);
       return null;
@@ -551,7 +581,7 @@ export default function RegisterClient({
     void checkUserRegistration();
   }, [checkUserRegistration]);
 
-  const statusInfo = useMemo(() => (activity ? computeActivityStatus(activity) : null), [activity]);
+  const statusInfo = useMemo(() => (activity ? computeActivityStatus(activity, sessionScope) : null), [activity, sessionScope]);
 
   const surveyWindow = useMemo(() => {
     const cfg = activity?.surveyConfig;
@@ -756,6 +786,7 @@ export default function RegisterClient({
           userCode: userCodeInput.trim(),
           dt: dtToken || undefined,
           claim: qrClaim || undefined,
+          s: sessionScope || undefined,
           profileOverride: userData
             ? {
                 studentId: userData.studentId || '',
@@ -1087,8 +1118,9 @@ export default function RegisterClient({
                 </div>
 
                 {canDoSurvey && activity.surveyConfig && user && (
-                  <div className="rounded-2xl border border-amber-500/30 bg-amber-500/5 p-3">
-                    <SurveyForm
+                  <div>
+                    <SurveyPopup
+                      activityName={activity.activityName}
                       activityCode={activity.activityCode}
                       activityDocId={activity.id}
                       surveyConfig={activity.surveyConfig}
@@ -1233,7 +1265,8 @@ export default function RegisterClient({
                   </Alert>
                 )}
                 {canDoSurvey && activity.surveyConfig && (
-                  <SurveyForm
+                  <SurveyPopup
+                    activityName={activity.activityName}
                     activityCode={activity.activityCode}
                     activityDocId={activity.id}
                     surveyConfig={activity.surveyConfig}

@@ -86,4 +86,27 @@ describe('dynamicQrToken', () => {
     assert.equal(verifyDynamicQrClaim(secret, code, 'other-token-xxx', claim, now), false);
     assert.equal(verifyDynamicQrClaim(secret, 'OTHERCODE', dt, claim, now), false);
   });
+
+  it('sub-activity QR tokens and claims are bound to their sub-activity', () => {
+    const secret = 'unit-test-secret-1234567890';
+    const code = 'ACT01';
+    const now = 1_700_000_000_000;
+    const idx = getWindowIndex(now);
+    const whole = makeDynamicQrToken(secret, code, idx);
+    const a = makeDynamicQrToken(secret, code, idx, 'sessA');
+    const b = makeDynamicQrToken(secret, code, idx, 'sessB');
+    assert.notEqual(a, whole);
+    assert.notEqual(a, b);
+    // whole-activity token unchanged (old QR screens keep working)
+    assert.equal(currentDynamicQrToken(secret, code, now).token, whole);
+    assert.equal(currentDynamicQrToken(secret, code, now, 'sessA').token, a);
+    assert.equal(verifyDynamicQrToken(secret, code, a, now, 'sessA'), true);
+    assert.equal(verifyDynamicQrToken(secret, code, a, now, 'sessB'), false);
+    assert.equal(verifyDynamicQrToken(secret, code, a, now), false);
+    assert.equal(verifyDynamicQrToken(secret, code, whole, now, 'sessA'), false);
+    const { claim } = makeDynamicQrClaim(secret, code, a, now, undefined, 'sessA');
+    assert.equal(verifyDynamicQrClaim(secret, code, a, claim, now, 'sessA'), true);
+    assert.equal(verifyDynamicQrClaim(secret, code, a, claim, now, 'sessB'), false);
+    assert.equal(verifyDynamicQrClaim(secret, code, a, claim, now), false);
+  });
 });

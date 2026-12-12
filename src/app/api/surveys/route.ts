@@ -6,6 +6,7 @@ import { getSurveyWindowStatus } from '@/lib/surveyWindow';
 import { findCheckedInLinkedSignupForActivity, notifyLinkedSignupsOnSurveySubmit } from '@/lib/eventActivityLink';
 import { missingSessions, missingSessionsMessage, requiredSurveySessions } from '@/lib/surveyAccess';
 import { notifySurveyDone } from '@/lib/userNotify';
+import { getMaxFiles, isOwnSurveyFile, normalizeQuestionType, type SurveyQuestion } from '@/lib/surveyModel';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -71,6 +72,20 @@ export async function POST(req: NextRequest) {
           { error: 'ขณะนี้ยังไม่เปิดให้ทำแบบประเมิน หรือหมดเวลาทำแบบประเมินแล้ว' },
           { status: 403 }
         );
+      }
+    }
+
+    // คำถามอัปโหลดไฟล์: ต้องเป็นไฟล์ที่ผู้ใช้คนนี้อัปโหลดให้กิจกรรมนี้เท่านั้น (กันอ้างไฟล์ของคนอื่น)
+    const cfgQuestions = Array.isArray((act.survey_config as Record<string, unknown> | null)?.questions)
+      ? ((act.survey_config as { questions: SurveyQuestion[] }).questions)
+      : [];
+    for (const q of cfgQuestions) {
+      if (normalizeQuestionType(q.type) !== 'file_upload') continue;
+      const v = (body.answers as Record<string, unknown>)[q.id];
+      if (v === undefined || v === null || v === '') continue;
+      const files = Array.isArray(v) ? v.map(String) : [String(v)];
+      if (files.length > getMaxFiles(q) || files.some((f) => !isOwnSurveyFile(f, activityCode, authUser.uid))) {
+        return NextResponse.json({ error: `ไฟล์ของคำถาม "${q.question}" ไม่ถูกต้อง — ลบแล้วอัปโหลดใหม่` }, { status: 400 });
       }
     }
 

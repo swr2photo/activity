@@ -4,10 +4,13 @@
 import React, { useEffect, useLayoutEffect, useRef, useState, useCallback, startTransition } from 'react';
 import Link from 'next/link';
 import dynamic from 'next/dynamic';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import {
+  Bell,
   FlaskConical,
   Home,
+  ScanLine,
+  UserRound,
   Shield,
   ShieldCheck,
   LogIn,
@@ -47,6 +50,8 @@ import { cn } from '@/lib/utils';
 import { optimizeAvatarUrl } from '@/utils/avatar';
 import type { IconMotion } from '@/components/icons/MotionIcon';
 import NotificationCenter from '@/components/notifications/NotificationCenter';
+import { useNotifications } from '@/lib/notify';
+import { resolveScanTarget } from '@/lib/scanTarget';
 import { useUserNotifications } from '@/lib/useUserNotifications';
 import { useLoginProviders } from '@/lib/useLoginProviders';
 import { getLoginProvidersHint } from '@/lib/loginProviders';
@@ -63,6 +68,11 @@ import {
 } from '@/lib/lastLoginAccount';
 
 const ProfileEditDialog = dynamic(() => import('./profile/ProfileEditDialog'), {
+  ssr: false,
+  loading: () => null,
+});
+
+const QrScanDialog = dynamic(() => import('./common/QrScanDialog'), {
   ssr: false,
   loading: () => null,
 });
@@ -115,6 +125,37 @@ const NavZoneDivider = ({ className }: { className?: string }) => (
   />
 );
 
+type NavLinkItem = {
+  label: string;
+  path: string;
+  icon: typeof Home;
+  activeIcon: typeof Home;
+  motion: IconMotion;
+  match: (p: string) => boolean;
+};
+
+function MobileNavLink({ link, active }: { link: NavLinkItem; active: boolean }) {
+  const Icon = active ? link.activeIcon : link.icon;
+  return (
+    <Link
+      href={link.path}
+      aria-current={active ? 'page' : undefined}
+      className={cn(
+        'motion-trigger flex min-w-0 flex-col items-center gap-0.5 pb-0.5 no-underline transition-colors',
+        active ? 'text-primary' : 'text-muted-foreground'
+      )}
+    >
+      <span
+        key={active ? 'on' : 'off'}
+        className={cn('inline-flex rounded-xl px-3.5 py-1 transition-colors duration-300', active && 'animate-pop-in bg-primary/12')}
+      >
+        <Icon className={cn('mi h-5 w-5', `mi-${link.motion}`)} />
+      </span>
+      <span className={cn('max-w-full truncate text-[0.62rem] font-extrabold', active ? 'opacity-100' : 'opacity-70')}>{link.label}</span>
+    </Link>
+  );
+}
+
 const Navbar: React.FC = () => {
   const pathname = usePathname();
   const [isTabletOrMobile, setIsTabletOrMobile] = useState(false);
@@ -147,6 +188,20 @@ const Navbar: React.FC = () => {
   })
     ? lastLoginAccount
     : null;
+  const router = useRouter();
+  // ปุ่มสแกน QR กิจกรรม (กลาง navbar) + หน้าต่างแจ้งเตือนที่เปิดจากเมนู "ฉัน" บนมือถือ
+  const [scanOpen, setScanOpen] = useState(false);
+  const [notifOpen, setNotifOpen] = useState(false);
+  const { history: sessionNotices } = useNotifications();
+  const unreadTotal = sessionNotices.filter((n) => !n.read).length + (user ? myNotifs.unread : 0);
+  const onNavScan = (text: string): string | null => {
+    const target = resolveScanTarget(text, window.location.origin);
+    if ('error' in target) return target.error;
+    setScanOpen(false);
+    const u = new URL(target.href);
+    router.push(`${u.pathname}${u.search}`);
+    return null;
+  };
   const [logoutDialogOpen, setLogoutDialogOpen] = useState(false);
   const [profileDialogOpen, setProfileDialogOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -206,14 +261,7 @@ const Navbar: React.FC = () => {
     }
   }, [user?.uid, refreshUserData]);
 
-  const navLinks: {
-    label: string;
-    path: string;
-    icon: typeof Home;
-    activeIcon: typeof Home;
-    motion: IconMotion;
-    match: (p: string) => boolean;
-  }[] = [
+  const navLinks: NavLinkItem[] = [
     { label: 'หน้าแรก', path: '/', icon: Home, activeIcon: Home, motion: 'pop', match: (p: string) => p === '/' },
     {
       label: 'กิจกรรม',
@@ -232,30 +280,6 @@ const Navbar: React.FC = () => {
       motion: 'wiggle',
       match: (p: string) => p.startsWith('/signup') || p.startsWith('/card/'),
     },
-    ...(user
-      ? [
-          {
-            label: 'ประวัติ',
-            path: '/my-history',
-            icon: History,
-            activeIcon: History,
-            motion: 'spin-back' as IconMotion,
-            match: (p: string) => p.startsWith('/my-history'),
-          },
-        ]
-      : []),
-    ...(currentAdmin
-      ? [
-          {
-            label: 'Admin',
-            path: '/admin',
-            icon: Shield,
-            activeIcon: Shield,
-            motion: 'pulse' as IconMotion,
-            match: (p: string) => p.startsWith('/admin'),
-          },
-        ]
-      : []),
   ];
 
   // ตัวไฮไลต์เลื่อนตามเมนูที่เลือก (วัดตำแหน่งจริงของลิงก์)
@@ -338,11 +362,18 @@ const Navbar: React.FC = () => {
         >
           {isTabletOrMobile ? (
             <>
-              <Avatar className="h-7 w-7">
-                <AvatarImage src={getAvatarSrc()} alt="" referrerPolicy="no-referrer" />
-                <AvatarFallback className="text-xs">{!getAvatarSrc() && getAvatarLetter()}</AvatarFallback>
-              </Avatar>
-              <span className="text-[0.65rem] font-extrabold opacity-70">โปรไฟล์</span>
+              <span className="relative">
+                <Avatar className="h-7 w-7">
+                  <AvatarImage src={getAvatarSrc()} alt="" referrerPolicy="no-referrer" />
+                  <AvatarFallback className="text-xs">{!getAvatarSrc() && getAvatarLetter()}</AvatarFallback>
+                </Avatar>
+                {unreadTotal > 0 && (
+                  <span className="absolute -right-1.5 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full border-2 border-[var(--page-card-solid)] bg-rose-500 px-1 text-[9px] font-bold tabular-nums text-white">
+                    {unreadTotal > 9 ? '9+' : unreadTotal}
+                  </span>
+                )}
+              </span>
+              <span className="text-[0.62rem] font-extrabold opacity-70">ฉัน</span>
             </>
           ) : (
             <>
@@ -391,12 +422,36 @@ const Navbar: React.FC = () => {
           </div>
         </div>
 
-        <DropdownMenuItem asChild className="mt-1 cursor-pointer py-3">
+        {isTabletOrMobile && (
+          <DropdownMenuItem
+            onClick={() => {
+              setMenuOpen(false);
+              // เปิดหน้าต่างแจ้งเตือนหลังเมนูปิดแล้ว (กันเมนูสองอันชนกัน)
+              window.setTimeout(() => setNotifOpen(true), 120);
+            }}
+            className="mt-1 cursor-pointer py-3"
+          >
+            <Bell className="h-4 w-4" />
+            <span className="flex-1 font-medium">การแจ้งเตือน</span>
+            {unreadTotal > 0 && (
+              <span className="rounded-full bg-rose-500 px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-white">{unreadTotal}</span>
+            )}
+          </DropdownMenuItem>
+        )}
+        <DropdownMenuItem asChild className={cn('cursor-pointer py-3', !isTabletOrMobile && 'mt-1')}>
           <Link href="/my-history" className="flex items-center gap-2">
             <History className="h-4 w-4" />
             <span className="font-medium">ประวัติการลงทะเบียน</span>
           </Link>
         </DropdownMenuItem>
+        {currentAdmin && (
+          <DropdownMenuItem asChild className="cursor-pointer py-3">
+            <Link href="/admin" className="flex items-center gap-2">
+              <Shield className="h-4 w-4 text-primary" />
+              <span className="font-medium">ระบบผู้ดูแล (Admin)</span>
+            </Link>
+          </DropdownMenuItem>
+        )}
         <DropdownMenuItem onClick={openProfileDialog} className="cursor-pointer py-3">
           <Settings className="h-4 w-4" />
           <span className="font-medium">ตั้งค่าโปรไฟล์</span>
@@ -414,15 +469,11 @@ const Navbar: React.FC = () => {
             <span className="text-xs text-muted-foreground">Authenticator / Email OTP</span>
           </div>
         </DropdownMenuItem>
-        {isTabletOrMobile && (
-          <>
-            <DropdownMenuSeparator />
-            <div className="space-y-1.5 px-3 py-2.5">
-              <span className="block text-sm font-medium">ธีม</span>
-              <ThemeToggle variant="segmented" showLabels className="flex w-full" />
-            </div>
-          </>
-        )}
+        <DropdownMenuSeparator />
+        <div className="space-y-1.5 px-3 py-2.5">
+          <span className="block text-sm font-medium">ธีม</span>
+          <ThemeToggle variant="segmented" showLabels className="flex w-full" />
+        </div>
         <DropdownMenuSeparator />
         <DropdownMenuItem
           onClick={() => {
@@ -553,9 +604,49 @@ const Navbar: React.FC = () => {
                         : 'border-[var(--page-border)] bg-[color-mix(in_srgb,var(--page-bg)_70%,transparent)]'
                     )}
                   >
-                    <ThemeToggle className={cn(overHero && 'text-white/85 hover:bg-white/15 hover:text-white')} />
+                    {/* เข้าสู่ระบบแล้ว: ธีมอยู่ในเมนูโปรไฟล์ / Admin มีทางลัดแยก */}
+                    {!user && <ThemeToggle className={cn(overHero && 'text-white/85 hover:bg-white/15 hover:text-white')} />}
+                    {currentAdmin && (
+                      <TooltipProvider>
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <Link
+                              href="/admin"
+                              aria-label="ระบบผู้ดูแล"
+                              aria-current={pathname?.startsWith('/admin') ? 'page' : undefined}
+                              className={cn(
+                                'flex h-9 w-9 items-center justify-center rounded-xl transition-colors',
+                                pathname?.startsWith('/admin')
+                                  ? 'bg-primary/12 text-primary'
+                                  : overHero
+                                    ? 'text-white/85 hover:bg-white/15 hover:text-white'
+                                    : 'text-muted-foreground hover:bg-accent hover:text-foreground'
+                              )}
+                            >
+                              <Shield className="h-[18px] w-[18px]" />
+                            </Link>
+                          </TooltipTrigger>
+                          <TooltipContent>ระบบผู้ดูแล</TooltipContent>
+                        </Tooltip>
+                      </TooltipProvider>
+                    )}
                     <NotificationCenter {...feedProps} className={cn('h-9 w-9', overHero && 'text-white/85 hover:bg-white/15 hover:text-white')} />
                   </div>
+
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => setScanOpen(true)}
+                    className={cn(
+                      'motion-trigger h-10 gap-1.5 rounded-xl px-3.5 font-bold',
+                      overHero
+                        ? 'border-white/25 bg-white/10 text-white backdrop-blur-md hover:bg-white/20 hover:text-white'
+                        : 'border-primary/30 text-primary hover:bg-primary/[0.07] hover:text-primary'
+                    )}
+                  >
+                    <ScanLine className="mi mi-pop h-4 w-4" />
+                    สแกน QR
+                  </Button>
 
                   {authLoading ? (
                     <div
@@ -582,103 +673,83 @@ const Navbar: React.FC = () => {
               </>
             )}
 
-            {/* ========== Mobile bottom bar ========== */}
+            {/* ========== Mobile / iPad bottom bar: 5 ช่อง — สแกนอยู่กลาง ========== */}
             {isTabletOrMobile && (
-              <div className="flex w-full items-stretch gap-2">
-                {/* Zone B — Primary navigation */}
-                <nav
-                  aria-label="เมนูหลัก"
-                  className={cn(
-                    'flex min-w-0 flex-1 items-center justify-around rounded-2xl border px-1 py-1.5',
-                    'border-[var(--page-border)]',
-                    'bg-[color-mix(in_srgb,var(--page-bg)_65%,transparent)]'
-                  )}
-                >
-                  {navLinks.map((link) => {
-                    const isActive = link.match(pathname || '');
-                    const Icon = isActive ? link.activeIcon : link.icon;
-                    return (
-                      <Link
-                        key={link.label}
-                        href={link.path}
-                        aria-current={isActive ? 'page' : undefined}
-                        className={cn(
-                          'motion-trigger relative flex min-w-0 flex-1 flex-col items-center gap-0.5 rounded-xl px-1 py-1 no-underline transition-colors',
-                          isActive ? 'text-primary' : 'text-muted-foreground'
-                        )}
-                      >
-                        <span
-                          key={isActive ? 'on' : 'off'}
-                          className={cn(
-                            'inline-flex rounded-xl px-3 py-1 transition-colors duration-300',
-                            isActive && 'animate-pop-in bg-primary/12'
-                          )}
-                        >
-                          <Icon className={cn('mi h-5 w-5', `mi-${link.motion}`, isActive && 'text-primary')} />
-                        </span>
-                        <span
-                          className={cn(
-                            'max-w-full truncate text-[0.62rem] font-extrabold',
-                            isActive ? 'opacity-100' : 'opacity-70'
-                          )}
-                        >
-                          {link.label}
-                        </span>
-                      </Link>
-                    );
-                  })}
-                </nav>
+              <nav aria-label="เมนูหลัก" className="mx-auto grid w-full max-w-lg grid-cols-5 items-end">
+                {navLinks.slice(0, 2).map((link) => (
+                  <MobileNavLink key={link.label} link={link} active={link.match(pathname || '')} />
+                ))}
 
-                {/* Zone C — Tools / account */}
-                <div
-                  className={cn(
-                    'flex shrink-0 items-center justify-around gap-1 rounded-2xl border px-2 py-1.5',
-                    'border-[var(--page-border)]',
-                    'bg-[color-mix(in_srgb,var(--page-bg)_65%,transparent)]'
-                  )}
-                  aria-label="เครื่องมือและบัญชี"
-                >
-                  {/* เข้าสู่ระบบแล้ว → ปุ่มธีมย้ายไปอยู่ในเมนูโปรไฟล์ (ผู้ที่ยังไม่เข้าสู่ระบบยังเห็นปุ่มนี้) */}
-                  {!user && !authLoading && (
-                    <div className="flex flex-col items-center gap-0.5 px-1">
-                      <ThemeToggle />
-                      <span className="text-[0.62rem] font-extrabold text-muted-foreground opacity-70">
-                        ธีม
-                      </span>
-                    </div>
-                  )}
-
-                  <div className="flex flex-col items-center gap-0.5 px-1">
-                    <NotificationCenter {...feedProps} className="h-8 w-8" side="top" align="center" />
-                    <span className="text-[0.62rem] font-extrabold text-muted-foreground opacity-70">
-                      แจ้งเตือน
+                <div className="flex justify-center">
+                  <button
+                    type="button"
+                    onClick={() => setScanOpen(true)}
+                    aria-label="สแกน QR กิจกรรม"
+                    className="motion-trigger group -mt-6 flex flex-col items-center gap-1"
+                  >
+                    <span className="flex h-14 w-14 items-center justify-center rounded-[1.15rem] bg-primary text-primary-foreground shadow-[0_10px_24px_-10px_color-mix(in_srgb,var(--primary)_80%,transparent)] ring-4 ring-[var(--page-card-solid)] transition-transform group-active:scale-95">
+                      <ScanLine className="mi mi-pop h-6 w-6" />
                     </span>
-                  </div>
+                    <span className="text-[0.62rem] font-extrabold text-primary">สแกน</span>
+                  </button>
+                </div>
 
-                  <span aria-hidden className="h-8 w-px bg-[var(--page-border)]" />
+                {navLinks.slice(2).map((link) => (
+                  <MobileNavLink key={link.label} link={link} active={link.match(pathname || '')} />
+                ))}
 
+                <div className="relative flex justify-center pb-0.5">
                   {authLoading ? (
-                    <div className="flex flex-col items-center gap-0.5 px-1.5" aria-hidden>
-                      <div className="h-8 w-8 animate-pulse rounded-full bg-muted" />
-                      <span className="text-[0.62rem] font-extrabold text-muted-foreground opacity-40">
-                        …
-                      </span>
+                    <div className="flex flex-col items-center gap-0.5" aria-hidden>
+                      <div className="h-7 w-7 animate-pulse rounded-full bg-muted" />
+                      <span className="text-[0.62rem] font-extrabold text-muted-foreground opacity-40">…</span>
                     </div>
                   ) : user ? (
                     profileMenu
                   ) : (
-                    <button
-                      type="button"
-                      onClick={() => setLoginOpen(true)}
-                      disabled={loginBusy}
-                      className="motion-trigger flex cursor-pointer flex-col items-center gap-0.5 px-1.5 text-muted-foreground disabled:opacity-50"
-                    >
-                      <LogIn className="mi mi-nudge h-5 w-5" />
-                      <span className="text-[0.62rem] font-extrabold opacity-70">เข้าสู่ระบบ</span>
-                    </button>
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <button type="button" className="motion-trigger relative flex flex-col items-center gap-0.5 text-muted-foreground">
+                          <span className="relative flex h-7 w-7 items-center justify-center">
+                            <UserRound className="h-5 w-5" />
+                            {unreadTotal > 0 && <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full border-2 border-[var(--page-card-solid)] bg-rose-500" />}
+                          </span>
+                          <span className="text-[0.62rem] font-extrabold opacity-70">บัญชี</span>
+                        </button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent side="top" align="end" className="min-w-[250px] rounded-xl">
+                        <div className="px-3 pb-2 pt-3">
+                          <Button className="h-11 w-full rounded-xl font-bold" disabled={loginBusy} onClick={() => setLoginOpen(true)}>
+                            <LogIn className="h-4 w-4" />
+                            เข้าสู่ระบบ
+                          </Button>
+                        </div>
+                        <DropdownMenuItem onClick={() => window.setTimeout(() => setNotifOpen(true), 120)} className="cursor-pointer py-3">
+                          <Bell className="h-4 w-4" />
+                          <span className="flex-1 font-medium">การแจ้งเตือน</span>
+                          {unreadTotal > 0 && (
+                            <span className="rounded-full bg-rose-500 px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-white">{unreadTotal}</span>
+                          )}
+                        </DropdownMenuItem>
+                        <DropdownMenuSeparator />
+                        <div className="space-y-1.5 px-3 py-2.5">
+                          <span className="block text-sm font-medium">ธีม</span>
+                          <ThemeToggle variant="segmented" showLabels className="flex w-full" />
+                        </div>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
                   )}
+                  {/* หน้าต่างแจ้งเตือน (เปิดจากเมนูบัญชี) — ยึดตำแหน่งกับช่องนี้ */}
+                  <NotificationCenter
+                    {...feedProps}
+                    open={notifOpen}
+                    onOpenChange={setNotifOpen}
+                    triggerHidden
+                    side="top"
+                    align="end"
+                  />
                 </div>
-              </div>
+              </nav>
             )}
           </div>
         </div>
@@ -843,6 +914,16 @@ const Navbar: React.FC = () => {
           userData={userData}
           onSave={handleSaveProfile}
         />
+
+        {scanOpen && (
+          <QrScanDialog
+            open={scanOpen}
+            onOpenChange={setScanOpen}
+            title="สแกน QR กิจกรรม"
+            description="สแกน QR ลงทะเบียนที่จอหน้างาน หรือ QR ของกิจกรรม/ฟอร์มสมัคร ระบบจะพาไปหน้านั้นให้"
+            onScan={onNavScan}
+          />
+        )}
 
         {user && <TwoFactorGuard suppressPrompt={profileDialogOpen} />}
       </header>

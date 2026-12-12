@@ -8,6 +8,7 @@ import { notifyActivityRegistered } from '@/lib/userNotify';
 import { publishRealtime, RealtimeChannel } from '@/lib/realtime';
 import { checkActivityEligibilityForUser } from '@/lib/activityAccessServer';
 import {
+  cleanQrScope,
   getDynamicQrSecret,
   verifyDynamicQrClaim,
   verifyDynamicQrToken,
@@ -29,6 +30,8 @@ export const dynamic = 'force-dynamic';
 type RegisterBody = {
   activityCode: string;
   activityDocId?: string;
+  /** id กิจกรรมย่อยจาก QR ของกิจกรรมย่อย */
+  s?: string;
   location?: { latitude: number; longitude: number; accuracy?: number } | null;
   /** ตรวจตำแหน่งแบบหลายค่า + รหัสรอบตรวจ (ดู /api/register/geo-challenge) */
   geo?: { challenge?: string; samples?: unknown; clientNow?: number; tz?: string } | null;
@@ -69,6 +72,12 @@ const ERROR_MESSAGES: Record<string, { status: number; message: string }> = {
   ALREADY_REGISTERED: { status: 409, message: 'คุณได้ลงทะเบียนกิจกรรม/รอบนี้ไปแล้ว' },
   SINGLE_USER_TAKEN: { status: 409, message: 'กิจกรรมนี้อนุญาตให้ลงทะเบียนได้เพียงผู้ใช้เดียว และมีผู้ลงทะเบียนแล้ว' },
   INVALID_DYNAMIC_QR: { status: 400, message: 'QR Code หมดอายุหรือไม่ถูกต้อง กรุณาสแกนใหม่ที่หน้างาน' },
+  SESSION_NOT_FOUND: { status: 404, message: 'ไม่พบกิจกรรมย่อยของ QR นี้ — อาจถูกลบหรือแก้ไขแล้ว กรุณาสแกนใหม่ที่หน้างาน' },
+  SESSION_NOT_OPEN: { status: 400, message: 'กิจกรรมย่อยของ QR นี้ยังไม่เปิดหรือปิดเช็กอินแล้ว' },
+  SESSION_QR_REQUIRED: {
+    status: 400,
+    message: 'ตอนนี้มีกิจกรรมย่อยเปิดพร้อมกันหลายจุด — กรุณาสแกน QR ของกิจกรรมย่อยที่จุดนั้นโดยตรง',
+  },
   OUT_OF_RANGE: { status: 400, message: 'ตำแหน่งของคุณอยู่นอกรัศมีเช็กอินที่กำหนด' },
   LOCATION_REQUIRED: { status: 400, message: 'กรุณาเปิด GPS เพื่อยืนยันตำแหน่งก่อนลงทะเบียน' },
   LOCATION_STALE: { status: 400, message: 'ข้อมูลตำแหน่งหมดอายุ — กรุณารีเฟรชหน้าแล้วกดตรวจตำแหน่งใหม่' },
@@ -218,16 +227,19 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    // QR ของกิจกรรมย่อย (?s=<id>) → เช็กอินกิจกรรมย่อยนั้นโดยตรง (token ของ QR ผูกกับกิจกรรมย่อย)
+    const qrScope = cleanQrScope(body?.s);
+
     // ตรวจ Dynamic QR ฝั่งเซิร์ฟเวอร์
     if (act.dynamic_qr_enabled === true) {
       const dt = String(body?.dt || '').trim();
       const claimIn = String(body?.claim || '').trim();
       const secret = getDynamicQrSecret();
-      const hmacOk = dt ? verifyDynamicQrToken(secret, activityCode, dt) : false;
+      const hmacOk = dt ? verifyDynamicQrToken(secret, activityCode, dt, Date.now(), qrScope) : false;
       const legacyOk =
-        Boolean(dt) && (dt === act.dynamic_token || dt === act.previous_dynamic_token);
+        !qrScope && Boolean(dt) && (dt === act.dynamic_token || dt === act.previous_dynamic_token);
       const claimOk =
-        dt && claimIn ? verifyDynamicQrClaim(secret, activityCode, dt, claimIn) : false;
+        dt && claimIn ? verifyDynamicQrClaim(secret, activityCode, dt, claimIn, Date.now(), qrScope) : false;
       if (!hmacOk && !legacyOk && !claimOk) {
         throw new Error('INVALID_DYNAMIC_QR');
       }
@@ -240,14 +252,27 @@ export async function POST(req: NextRequest) {
     let sessionId: string | undefined;
     let sessionName: string | undefined;
     let inWindow = false;
-    const sessions = Array.isArray(act.sessions) ? act.sessions : [];
+    type SessionRow = { id?: unknown; name?: unknown; startDateTime?: unknown; endDateTime?: unknown };
+    const sessions: SessionRow[] = Array.isArray(act.sessions) ? act.sessions : [];
 
     if (sessions.length > 0) {
-      const activeSession = sessions.find((s: any) => {
+      const isOpen = (s: SessionRow) => {
         const sStart = toDateSafe(s.startDateTime);
         const sEnd = toDateSafe(s.endDateTime);
-        return sStart && sEnd && now >= sStart && now <= sEnd;
-      });
+        return Boolean(sStart && sEnd && now >= sStart && now <= sEnd);
+      };
+      let activeSession: SessionRow | undefined;
+      if (qrScope) {
+        // สแกน QR ของกิจกรรมย่อย → ใช้กิจกรรมย่อยนั้นเท่านั้น
+        activeSession = sessions.find((s) => String(s?.id ?? '') === qrScope);
+        if (!activeSession) throw new Error('SESSION_NOT_FOUND');
+        if (!isOpen(activeSession)) throw new Error('SESSION_NOT_OPEN');
+      } else {
+        const open = sessions.filter(isOpen);
+        // กิจกรรมย่อยเปิดพร้อมกันหลายจุด → ต้องสแกน QR ของจุดนั้น (ไม่เดาให้)
+        if (open.length > 1) throw new Error('SESSION_QR_REQUIRED');
+        activeSession = open[0];
+      }
       if (activeSession) {
         inWindow = true;
         sessionId = String(activeSession.id || '');

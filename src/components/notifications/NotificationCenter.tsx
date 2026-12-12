@@ -53,6 +53,11 @@ type Props = {
   className?: string;
   align?: "start" | "end" | "center";
   side?: "top" | "bottom";
+  /** เปิด/ปิดจากภายนอก (เช่น เมนู "ฉัน" บนมือถือ) */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  /** ซ่อนปุ่มกระดิ่ง (ใช้เป็นจุดยึดตำแหน่งหน้าต่างอย่างเดียว) */
+  triggerHidden?: boolean;
 };
 
 /** ศูนย์แจ้งเตือน — ดูย้อนหลังทุกข้อความที่เคยแสดงในแถบสถานะ (+ รายการจากระบบ) */
@@ -65,6 +70,9 @@ export default function NotificationCenter({
   className,
   align = "end",
   side,
+  open,
+  onOpenChange,
+  triggerHidden = false,
 }: Props) {
   const { history } = useNotifications();
   const [tab, setTab] = useState<"session" | "feed">(feed ? "feed" : "session");
@@ -73,7 +81,9 @@ export default function NotificationCenter({
 
   return (
     <DropdownMenu
+      {...(open !== undefined ? { open } : {})}
       onOpenChange={(open) => {
+        onOpenChange?.(open);
         if (open) {
           // มีแจ้งเตือนใหม่จากระบบ (หรือยังไม่มีประวัติในหน้านี้) → เปิดแท็บ "จากระบบ" ให้เลย
           if (feed && (feedUnread > 0 || history.length === 0)) setTab("feed");
@@ -88,7 +98,9 @@ export default function NotificationCenter({
         <button
           type="button"
           aria-label={total > 0 ? `การแจ้งเตือน ${total} รายการใหม่` : "การแจ้งเตือน"}
+          {...(triggerHidden ? { tabIndex: -1, "aria-hidden": true } : {})}
           className={cn(
+            triggerHidden && "pointer-events-none absolute inset-0 h-full w-full opacity-0",
             "motion-trigger relative flex shrink-0 items-center justify-center rounded-xl text-muted-foreground transition-colors hover:bg-accent hover:text-foreground",
             variant === "compact" ? "h-7 gap-1.5 px-2 text-xs font-semibold" : "h-10 w-10",
             className

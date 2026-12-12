@@ -5,13 +5,15 @@
  * - กิจกรรมที่เปิด Dynamic QR: QR เปลี่ยนตามรอบเวลา (กันถ่ายรูปส่งต่อ)
  * - กิจกรรมทั่วไป: QR ลิงก์ลงทะเบียนแบบคงที่
  * - ธีมสว่าง 2D เลือกได้ (อัตโนมัติตามเทศกาล / คริสต์มาส / ปีใหม่ ฯลฯ) และใช้รูปพื้นหลังที่ตั้งไว้ในกิจกรรมได้
- * - รายชื่อผู้ลงทะเบียนล่าสุดแบบสด (ชื่อ/รหัสถูกปิดบังที่เซิร์ฟเวอร์ — PDPA)
+ * - รายชื่อผู้ลงทะเบียนล่าสุดแบบสด (ชื่อ/รหัสถูกปิดบังที่เซิร์ฟเวอร์ — PDPA) — ซ่อนได้
+ * - กิจกรรมย่อย: เลือกเปิด QR แยกของแต่ละกิจกรรมย่อย (?session=<id>) — token ผูกกับกิจกรรมย่อยนั้น
+ *   สแกนแล้วเช็กอินกิจกรรมย่อยนั้นโดยตรง ใช้ได้แม้กิจกรรมย่อยเปิดพร้อมกันหลายจุด
  */
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { useParams, useRouter } from 'next/navigation';
+import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import QRCode from 'qrcode';
-import { ArrowLeft, CheckCircle2, Clock3, History, Maximize2, ScanLine, ShieldCheck, Users } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, Clock3, Eye, EyeOff, History, Layers, Maximize2, ScanLine, ShieldCheck, Users } from 'lucide-react';
 import { adminAuth } from '@/lib/firebaseAdminClient';
 import type { Activity } from '@/lib/adminFirebase';
 import { DYNAMIC_QR_WINDOW_SECONDS } from '@/lib/dynamicQrConstants';
@@ -26,7 +28,13 @@ import type { KioskTheme } from '@/components/kiosk/kioskThemes';
 type Live = {
   total: number;
   capacity: number;
-  recent: Array<{ id: string; name: string; studentId: string | null; session: string | null; at: string }>;
+  recent: Array<{
+    id: string;
+    name: string;
+    studentId: string | null;
+    session: string | null;
+    at: string;
+  }>;
 };
 
 /** ต้องตรงกับ RealtimeChannel.activityRecords ฝั่งเซิร์ฟเวอร์ */
@@ -48,17 +56,44 @@ function Pill({ theme, onClick, children }: { theme: KioskTheme; onClick: () => 
       type="button"
       onClick={onClick}
       className="inline-flex items-center gap-1.5 rounded-full border px-3.5 py-2 text-sm font-semibold shadow-sm backdrop-blur-md transition hover:brightness-95"
-      style={{ background: theme.surface, borderColor: theme.border, color: theme.text }}
+      style={{
+        background: theme.surface,
+        borderColor: theme.border,
+        color: theme.text,
+      }}
     >
       {children}
     </button>
   );
 }
 
+const HIDE_NAMES_KEY = 'qr-screen-hide-names';
+
 export default function DynamicQrPage() {
+  return (
+    <Suspense fallback={null}>
+      <DynamicQrScreen />
+    </Suspense>
+  );
+}
+
+function DynamicQrScreen() {
   const { code } = useParams();
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const sessionId = (searchParams.get('session') || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64);
   const [themeChoice, setThemeChoice, theme] = useKioskTheme();
+  // ซ่อนรายชื่อผู้ลงทะเบียนล่าสุดบนจอ (จำค่าไว้ในเครื่อง)
+  const [hideNames, setHideNames] = useState(() => typeof window !== 'undefined' && window.localStorage.getItem(HIDE_NAMES_KEY) === '1');
+  const toggleNames = () =>
+    setHideNames((v) => {
+      try {
+        window.localStorage.setItem(HIDE_NAMES_KEY, v ? '0' : '1');
+      } catch {
+        /* โหมดส่วนตัว */
+      }
+      return !v;
+    });
 
   // ใช้ auth ฝั่งแอดมิน (แยก instance จากฝั่งนักศึกษา)
   const [user, setUser] = useState<User | null>(null);
@@ -92,6 +127,18 @@ export default function DynamicQrPage() {
 
   const activityCode = String(activity?.activityCode || code || '').toUpperCase();
   const dynamicOn = Boolean(activity?.dynamicQREnabled);
+  const sessions = activity?.sessions ?? [];
+  const session = sessionId ? (sessions.find((x) => String(x.id) === sessionId) ?? null) : null;
+  const sessionRef = useRef(sessionId);
+  useEffect(() => {
+    sessionRef.current = sessionId;
+  }, [sessionId]);
+  const pickSession = (id: string) => {
+    const u = new URL(window.location.href);
+    if (id) u.searchParams.set('session', id);
+    else u.searchParams.delete('session');
+    router.replace(`${u.pathname}${u.search}`);
+  };
 
   // ── โหลดกิจกรรม (ทุก 30 วิ เผื่อแอดมินแก้ตั้งค่า) ──
   useEffect(() => {
@@ -132,7 +179,8 @@ export default function DynamicQrPage() {
     if (!u || !activityCode) return;
     try {
       const idToken = await u.getIdToken();
-      const res = await fetch(`/api/admin/activities/live?code=${encodeURIComponent(activityCode)}`, {
+      const sq = sessionId ? `&session=${encodeURIComponent(sessionId)}` : '';
+      const res = await fetch(`/api/admin/activities/live?code=${encodeURIComponent(activityCode)}${sq}`, {
         headers: { Authorization: `Bearer ${idToken}` },
         cache: 'no-store',
       });
@@ -140,7 +188,7 @@ export default function DynamicQrPage() {
     } catch {
       /* ใช้ข้อมูลเดิม */
     }
-  }, [activityCode]);
+  }, [activityCode, sessionId]);
   useEffect(() => {
     if (!user || !activity) return;
     const id = window.setTimeout(() => void loadLive(), 0);
@@ -160,7 +208,13 @@ export default function DynamicQrPage() {
 
   // ── QR ──
   const renderQr = useCallback(async (url: string) => {
-    setQrSrc(await QRCode.toDataURL(url, { width: 640, margin: 2, color: { dark: '#0f172a', light: '#ffffff' } }));
+    setQrSrc(
+      await QRCode.toDataURL(url, {
+        width: 640,
+        margin: 2,
+        color: { dark: '#0f172a', light: '#ffffff' },
+      })
+    );
   }, []);
 
   const fetchAndRenderToken = useCallback(async () => {
@@ -171,7 +225,8 @@ export default function DynamicQrPage() {
     try {
       const idToken = await currentUser.getIdToken();
       const actCode = String(activityRef.current.activityCode || code || '');
-      const res = await fetch(`/api/dynamic-qr/current?code=${encodeURIComponent(actCode)}`, {
+      const scope = sessionRef.current;
+      const res = await fetch(`/api/dynamic-qr/current?code=${encodeURIComponent(actCode)}${scope ? `&session=${encodeURIComponent(scope)}` : ''}`, {
         headers: { Authorization: `Bearer ${idToken}` },
         cache: 'no-store',
       });
@@ -179,9 +234,11 @@ export default function DynamicQrPage() {
       if (!res.ok) throw new Error(data?.error || 'โหลด Dynamic QR ไม่สำเร็จ');
       const token = String(data.token || '');
       const shortCode = String(data.customCode || activityRef.current.customCode || code || '');
-      if (token !== lastTokenRef.current) {
-        await renderQr(`${window.location.origin}/r/${encodeURIComponent(shortCode)}?dt=${encodeURIComponent(token)}`);
-        lastTokenRef.current = token;
+      const key = `${scope}|${token}`;
+      if (key !== lastTokenRef.current) {
+        const sq = scope ? `&s=${encodeURIComponent(scope)}` : '';
+        await renderQr(`${window.location.origin}/r/${encodeURIComponent(shortCode)}?dt=${encodeURIComponent(token)}${sq}`);
+        lastTokenRef.current = key;
       }
       const expiresIn = Math.max(1, Number(data.expiresIn) || WINDOW_SECONDS);
       setTimeRemaining(expiresIn);
@@ -207,7 +264,8 @@ export default function DynamicQrPage() {
       // QR คงที่: ลิงก์ลงทะเบียน (ใช้รหัสสั้นถ้ามี)
       const short = String(activity.customCode || activity.activityCode || code || '');
       lastTokenRef.current = '';
-      const id = window.setTimeout(() => void renderQr(`${window.location.origin}/r/${encodeURIComponent(short.toUpperCase())}`), 0);
+      const sq = sessionId ? `?s=${encodeURIComponent(sessionId)}` : '';
+      const id = window.setTimeout(() => void renderQr(`${window.location.origin}/r/${encodeURIComponent(short.toUpperCase())}${sq}`), 0);
       return () => window.clearTimeout(id);
     }
     const first = window.setTimeout(() => fetchTokenRef.current(), 0);
@@ -218,7 +276,7 @@ export default function DynamicQrPage() {
       if (timerRef.current) clearInterval(timerRef.current);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activity?.activityCode, activity?.customCode, dynamicOn, user?.uid]);
+  }, [activity?.activityCode, activity?.customCode, dynamicOn, user?.uid, sessionId]);
 
   const toggleFullScreen = () => {
     if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => undefined);
@@ -226,7 +284,10 @@ export default function DynamicQrPage() {
   };
 
   const bgUrl = (activity as (Activity & { dynamicQrBgUrl?: string }) | null)?.dynamicQrBgUrl ?? null;
-  const card = { background: theme.surface, borderColor: theme.border } as React.CSSProperties;
+  const card = {
+    background: theme.surface,
+    borderColor: theme.border,
+  } as React.CSSProperties;
 
   if (authLoading || (user && !loaded)) {
     return (
@@ -271,11 +332,44 @@ export default function DynamicQrPage() {
           <ArrowLeft className="h-4 w-4" />
           กลับ
         </Pill>
+        {sessions.length > 0 && (
+          <label
+            className="inline-flex max-w-full items-center gap-2 rounded-full border px-3.5 py-1.5 text-sm font-semibold shadow-sm backdrop-blur-md"
+            style={{
+              background: theme.surface,
+              borderColor: theme.border,
+              color: theme.text,
+            }}
+          >
+            <Layers className="h-4 w-4 shrink-0" style={{ color: theme.accent }} />
+            <span className="sr-only">เลือก QR ของกิจกรรมย่อย</span>
+            <select
+              value={session ? sessionId : ''}
+              onChange={(e) => pickSession(e.target.value)}
+              className="min-w-0 max-w-[16rem] cursor-pointer truncate bg-transparent py-0.5 font-semibold outline-none"
+            >
+              <option value="">QR ทั้งกิจกรรม (ตามเวลา)</option>
+              {sessions.map((x) => (
+                <option key={x.id} value={String(x.id)}>
+                  กิจกรรมย่อย: {x.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         <div className="flex-1" />
+        <Pill theme={theme} onClick={toggleNames}>
+          {hideNames ? <Eye className="h-4 w-4" /> : <EyeOff className="h-4 w-4" />}
+          {hideNames ? 'แสดงรายชื่อ' : 'ซ่อนรายชื่อ'}
+        </Pill>
         <div className="rounded-2xl border px-4 py-1.5 text-right shadow-sm backdrop-blur-md" style={card}>
           <p className="text-2xl font-extrabold tabular-nums leading-none">{formatThai(new Date(now), { hour: '2-digit', minute: '2-digit' })}</p>
           <p className="mt-0.5 text-[11px]" style={{ color: theme.muted }}>
-            {formatThai(new Date(now), { weekday: 'long', day: 'numeric', month: 'long' })}
+            {formatThai(new Date(now), {
+              weekday: 'long',
+              day: 'numeric',
+              month: 'long',
+            })}
           </p>
         </div>
         <Pill theme={theme} onClick={toggleFullScreen}>
@@ -284,20 +378,47 @@ export default function DynamicQrPage() {
         </Pill>
       </header>
 
-      <main className="relative z-10 grid flex-1 items-center gap-5 px-4 py-5 sm:px-8 lg:grid-cols-[minmax(0,1.25fr)_minmax(300px,0.8fr)]">
+      <main
+        className={cn(
+          'relative z-10 grid flex-1 items-center gap-5 px-4 py-5 sm:px-8',
+          hideNames ? 'lg:grid-cols-[minmax(0,1.4fr)_minmax(260px,0.55fr)]' : 'lg:grid-cols-[minmax(0,1.25fr)_minmax(300px,0.8fr)]'
+        )}
+      >
         {/* QR */}
-        <section className="mx-auto flex w-full max-w-[680px] flex-col items-center rounded-[2rem] border px-6 py-7 text-center shadow-xl backdrop-blur-xl sm:px-10" style={card}>
+        <section
+          className="mx-auto flex w-full max-w-[680px] flex-col items-center rounded-[2rem] border px-6 py-7 text-center shadow-xl backdrop-blur-xl sm:px-10"
+          style={card}
+        >
           <p className="text-xs font-bold uppercase tracking-[0.22em]" style={{ color: theme.accent }}>
             ลงทะเบียนเข้าร่วมกิจกรรม{theme.greeting ? ` · ${theme.greeting}` : ''}
           </p>
           <h1 className="mt-2 text-2xl font-extrabold leading-tight sm:text-[2.1rem]">{activity.activityName}</h1>
+          {session ? (
+            <p
+              className="mt-2 inline-flex max-w-full items-center gap-2 rounded-full px-4 py-1.5 text-base font-extrabold sm:text-lg"
+              style={{ background: `${theme.accent}1f`, color: theme.accent }}
+            >
+              <Layers className="h-5 w-5 shrink-0" />
+              <span className="truncate">{session.name}</span>
+            </p>
+          ) : sessionId ? (
+            <p className="mt-2 text-sm font-semibold text-rose-600">ไม่พบกิจกรรมย่อยนี้ — อาจถูกลบแล้ว เลือกใหม่ที่มุมบนซ้าย</p>
+          ) : null}
           <p className="mt-1 font-mono text-xs font-semibold tracking-widest" style={{ color: theme.muted }}>
             {activity.activityCode}
+            {session?.startDateTime && session?.endDateTime && (
+              <span className="ml-2 font-sans tracking-normal">
+                · {hhmm(new Date(session.startDateTime as unknown as string).toISOString())}–
+                {hhmm(new Date(session.endDateTime as unknown as string).toISOString())} น.
+              </span>
+            )}
           </p>
 
           <div
             className="relative mt-5 w-[min(400px,72vw)] rounded-[1.75rem] bg-white p-3 sm:p-4"
-            style={{ boxShadow: `0 0 0 5px ${urgent ? '#f43f5e' : theme.accent}, 0 26px 60px -24px ${theme.accent}aa` }}
+            style={{
+              boxShadow: `0 0 0 5px ${urgent ? '#f43f5e' : theme.accent}, 0 26px 60px -24px ${theme.accent}aa`,
+            }}
           >
             {qrSrc ? (
               // eslint-disable-next-line @next/next/no-img-element
@@ -311,12 +432,15 @@ export default function DynamicQrPage() {
 
           <p className="mt-5 flex items-center gap-2 text-xl font-extrabold sm:text-2xl">
             <ScanLine className="h-6 w-6" style={{ color: theme.accent }} />
-            สแกนด้วยกล้องมือถือเพื่อลงทะเบียน
+            {session ? `สแกนเพื่อเช็กอิน ${session.name}` : 'สแกนด้วยกล้องมือถือเพื่อลงทะเบียน'}
           </p>
 
           {dynamicOn ? (
             <div
-              className={cn('mt-3 flex items-center gap-3 rounded-full border px-4 py-1.5 transition-colors', urgent ? 'border-rose-300 bg-rose-50' : 'bg-white/70')}
+              className={cn(
+                'mt-3 flex items-center gap-3 rounded-full border px-4 py-1.5 transition-colors',
+                urgent ? 'border-rose-300 bg-rose-50' : 'bg-white/70'
+              )}
               style={urgent ? undefined : { borderColor: theme.border }}
             >
               <span className="relative inline-flex h-8 w-8 items-center justify-center">
@@ -342,20 +466,24 @@ export default function DynamicQrPage() {
             </div>
           ) : (
             <p className="mt-2 text-sm" style={{ color: theme.muted }}>
-              หรือเข้า <span className="font-mono font-semibold">/r/{String(activity.customCode || activity.activityCode).toUpperCase()}</span>
+              หรือเข้า{' '}
+              <span className="font-mono font-semibold">
+                /r/
+                {String(activity.customCode || activity.activityCode).toUpperCase()}
+              </span>
             </p>
           )}
           {tokenError && <p className="mt-2 text-sm font-semibold text-rose-600">{tokenError}</p>}
         </section>
 
         {/* ตัวนับ + รายชื่อล่าสุด */}
-        <aside className="flex min-h-0 flex-col gap-4 lg:h-full lg:max-h-[calc(100vh-150px)]">
+        <aside className={cn('flex min-h-0 flex-col gap-4', hideNames ? 'justify-center' : 'lg:h-full lg:max-h-[calc(100vh-150px)]')}>
           <div className="rounded-[1.75rem] border p-5 shadow-lg backdrop-blur-xl" style={card}>
             <div className="flex items-end justify-between gap-3">
               <div>
                 <p className="flex items-center gap-1.5 text-sm font-bold" style={{ color: theme.muted }}>
                   <Users className="h-4 w-4" />
-                  ลงทะเบียนแล้ว
+                  {session ? `เช็กอิน${session.name}แล้ว` : 'ลงทะเบียนแล้ว'}
                 </p>
                 <p className="mt-1 text-5xl font-extrabold tabular-nums leading-none">
                   {total}
@@ -375,52 +503,63 @@ export default function DynamicQrPage() {
             </div>
             {capacity > 0 && (
               <div className="mt-4 h-3 overflow-hidden rounded-full bg-slate-900/[0.07]">
-                <div className="h-full rounded-full transition-[width] duration-700" style={{ width: `${pct}%`, background: `linear-gradient(90deg, ${theme.accent}, ${theme.accent2})` }} />
+                <div
+                  className="h-full rounded-full transition-[width] duration-700"
+                  style={{
+                    width: `${pct}%`,
+                    background: `linear-gradient(90deg, ${theme.accent}, ${theme.accent2})`,
+                  }}
+                />
               </div>
             )}
           </div>
 
-          <div className="flex min-h-[220px] flex-1 flex-col rounded-[1.75rem] border p-5 shadow-lg backdrop-blur-xl" style={card}>
-            <h2 className="mb-3 flex items-center gap-2 text-sm font-bold">
-              <History className="h-4 w-4" style={{ color: theme.accent }} />
-              ลงทะเบียนล่าสุด
-            </h2>
-            {live?.recent.length ? (
-              <ul className="min-h-0 flex-1 space-y-2 overflow-hidden">
-                {live.recent.slice(0, 8).map((r, i) => (
-                  <li
-                    key={`${r.id}-${r.at}`}
-                    style={{ animationDelay: `${i * 40}ms`, borderColor: theme.border }}
-                    className="flex animate-fade-up items-center gap-3 rounded-2xl border bg-white/70 px-3.5 py-2.5"
-                  >
-                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-emerald-500/12 text-emerald-600">
-                      <CheckCircle2 className="h-5 w-5" />
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate font-bold">{r.name || 'ผู้เข้าร่วม'}</p>
-                      <p className="truncate text-xs" style={{ color: theme.muted }}>
-                        {r.studentId ?? ''}
-                        {r.studentId && r.session ? ' · ' : ''}
-                        {r.session ?? ''}
-                      </p>
-                    </div>
-                    <span className="flex items-center gap-1 text-xs tabular-nums" style={{ color: theme.muted }}>
-                      <Clock3 className="h-3 w-3" />
-                      {hhmm(r.at)}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="flex flex-1 items-center justify-center text-sm" style={{ color: theme.muted }}>
-                ยังไม่มีผู้ลงทะเบียน — เป็นคนแรกเลย!
+          {!hideNames && (
+            <div className="flex min-h-[220px] flex-1 flex-col rounded-[1.75rem] border p-5 shadow-lg backdrop-blur-xl" style={card}>
+              <h2 className="mb-3 flex items-center gap-2 text-sm font-bold">
+                <History className="h-4 w-4" style={{ color: theme.accent }} />
+                ลงทะเบียนล่าสุด
+              </h2>
+              {live?.recent.length ? (
+                <ul className="min-h-0 flex-1 space-y-2 overflow-hidden">
+                  {live.recent.slice(0, 8).map((r, i) => (
+                    <li
+                      key={`${r.id}-${r.at}`}
+                      style={{
+                        animationDelay: `${i * 40}ms`,
+                        borderColor: theme.border,
+                      }}
+                      className="flex animate-fade-up items-center gap-3 rounded-2xl border bg-white/70 px-3.5 py-2.5"
+                    >
+                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-emerald-500/12 text-emerald-600">
+                        <CheckCircle2 className="h-5 w-5" />
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate font-bold">{r.name || 'ผู้เข้าร่วม'}</p>
+                        <p className="truncate text-xs" style={{ color: theme.muted }}>
+                          {r.studentId ?? ''}
+                          {r.studentId && r.session ? ' · ' : ''}
+                          {r.session ?? ''}
+                        </p>
+                      </div>
+                      <span className="flex items-center gap-1 text-xs tabular-nums" style={{ color: theme.muted }}>
+                        <Clock3 className="h-3 w-3" />
+                        {hhmm(r.at)}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="flex flex-1 items-center justify-center text-sm" style={{ color: theme.muted }}>
+                  ยังไม่มีผู้ลงทะเบียน — เป็นคนแรกเลย!
+                </p>
+              )}
+              <p className="mt-3 flex items-start gap-1.5 text-[11px] leading-relaxed" style={{ color: theme.muted }}>
+                <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                ชื่อและรหัสถูกปิดบังบางส่วนเพื่อคุ้มครองข้อมูลส่วนบุคคล (PDPA)
               </p>
-            )}
-            <p className="mt-3 flex items-start gap-1.5 text-[11px] leading-relaxed" style={{ color: theme.muted }}>
-              <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-              ชื่อและรหัสถูกปิดบังบางส่วนเพื่อคุ้มครองข้อมูลส่วนบุคคล (PDPA)
-            </p>
-          </div>
+            </div>
+          )}
         </aside>
       </main>
 

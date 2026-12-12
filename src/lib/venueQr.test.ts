@@ -17,3 +17,8 @@ test('venueQrMatches compares activity code and custom short code', () => {
   assert.equal(venueQrMatches({ code: 'SCI-2569-01', dt: 'x' }, act), true);
   assert.equal(venueQrMatches({ code: 'OTHER', dt: 'x' }, act), false);
 });
+
+test('parseVenueQr keeps the sub-activity id of a sub-activity QR', () => {
+  assert.deepEqual(parseVenueQr('https://event.psuscc.club/r/welcome69?dt=abc.123&s=sess_1'), { code: 'WELCOME69', dt: 'abc.123', s: 'sess_1' });
+  assert.deepEqual(parseVenueQr('https://event.psuscc.club/r/welcome69?dt=abc.123&s=%3Cx%3E'), { code: 'WELCOME69', dt: 'abc.123', s: 'x' });
+});

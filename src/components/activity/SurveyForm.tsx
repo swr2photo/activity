@@ -10,20 +10,25 @@ import {
   ClipboardList,
   RotateCcw,
   Send,
+  ShieldCheck,
 } from 'lucide-react';
+import Link from 'next/link';
 import { auth } from '../../lib/firebase';
 import {
   getOrderedSections,
   getQuestionSectionId,
   isSurveyAnswered,
+  surveyDataCollected,
   validateSurveyQuestion,
   type SurveyAnswerValue,
   type SurveyConfig,
+  type SurveyQuestion,
 } from '@/lib/surveyModel';
 import { SurveyFields } from './SurveyFields';
 import { Button } from '@/components/ui/button';
 import { Progress } from '@/components/ui/progress';
 import { Spinner } from '@/components/ui/spinner';
+import { cn } from '@/lib/utils';
 
 interface SurveyFormProps {
   activityCode: string;
@@ -71,6 +76,39 @@ export default function SurveyForm({
   const [submitting, setSubmitting] = useState(false);
   const [draftSaved, setDraftSaved] = useState(false);
   const [previewDone, setPreviewDone] = useState(false);
+  // รับทราบการเก็บข้อมูลส่วนบุคคล (PDPA) ก่อนส่ง
+  const [consent, setConsent] = useState(false);
+  const [consentMissing, setConsentMissing] = useState(false);
+  const [noticeOpen, setNoticeOpen] = useState(false);
+  const collected = useMemo(() => surveyDataCollected(questions, isSignupMode ? 'signup' : 'survey'), [questions, isSignupMode]);
+
+  // อัปโหลดไฟล์ของคำถาม "อัปโหลดไฟล์" (โหมดทดลองไม่อัปโหลดจริง)
+  const uploadFile = useCallback(
+    async (q: SurveyQuestion, file: File) => {
+      const u = auth?.currentUser;
+      if (!u) throw new Error('กรุณาเข้าสู่ระบบก่อนอัปโหลดไฟล์');
+      const fd = new FormData();
+      fd.append('file', file);
+      fd.append('activityCode', activityCode);
+      fd.append('questionId', q.id);
+      const res = await fetch('/api/surveys/upload', { method: 'POST', headers: { Authorization: `Bearer ${await u.getIdToken()}` }, body: fd });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json?.error || 'อัปโหลดไม่สำเร็จ');
+      return { path: String(json.path) };
+    },
+    [activityCode]
+  );
+  const removeFile = useCallback(
+    async (_q: SurveyQuestion, path: string) => {
+      const u = auth?.currentUser;
+      if (!u) return;
+      await fetch(`/api/surveys/upload?code=${encodeURIComponent(activityCode)}&path=${encodeURIComponent(path)}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${await u.getIdToken()}` },
+      });
+    },
+    [activityCode]
+  );
 
   // กู้คืนฉบับร่างอัตโนมัติ (เฉพาะโหมดใช้งานจริง)
   useEffect(() => {
@@ -303,6 +341,13 @@ export default function SurveyForm({
       return;
     }
 
+    if (!isSignupMode && !consent) {
+      setConsentMissing(true);
+      setError('กรุณาติ๊กรับทราบการเก็บข้อมูลส่วนบุคคลก่อนส่ง');
+      document.getElementById('survey-consent')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return;
+    }
+
     if (previewMode) {
       setPreviewDone(true);
       return;
@@ -395,6 +440,16 @@ export default function SurveyForm({
 
   return (
     <form onSubmit={handleSubmit} noValidate className="space-y-5 w-full min-w-0">
+      {/* แบนเนอร์หัวฟอร์ม */}
+      {surveyConfig.bannerUrl && (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          src={surveyConfig.bannerUrl}
+          alt=""
+          className="aspect-[3/1] w-full rounded-2xl border border-border/60 object-cover shadow-sm"
+        />
+      )}
+
       {/* Header */}
       <div className="text-center max-w-2xl mx-auto space-y-1.5 pt-1">
         <span className="inline-flex items-center gap-1.5 rounded-full bg-primary/10 px-3 py-1 text-xs font-semibold text-primary">
@@ -417,6 +472,47 @@ export default function SurveyForm({
               : 'กรุณาทำแบบประเมินให้ครบถ้วนเพื่อเสร็จสิ้นการลงทะเบียน')}
         </p>
       </div>
+
+      {/* ประกาศการเก็บข้อมูลส่วนบุคคล (PDPA) */}
+      {!isSignupMode && (
+        <section className="rounded-2xl border border-sky-500/25 bg-sky-500/[0.06] p-4 text-sm">
+          <div className="flex items-start gap-3">
+            <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-sky-500/15 text-sky-700 dark:text-sky-300">
+              <ShieldCheck className="size-5" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className="font-bold text-foreground">ข้อมูลส่วนบุคคลที่เก็บในแบบประเมินนี้ (PDPA)</p>
+              <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
+                ใช้เพื่อประเมินผลและปรับปรุงกิจกรรม เข้าถึงได้เฉพาะผู้ดูแลกิจกรรม ไม่เปิดเผยต่อสาธารณะ
+              </p>
+              <button
+                type="button"
+                onClick={() => setNoticeOpen((v) => !v)}
+                className="mt-1.5 text-xs font-semibold text-sky-700 underline-offset-2 hover:underline dark:text-sky-300"
+                aria-expanded={noticeOpen}
+              >
+                {noticeOpen ? 'ซ่อนรายละเอียด' : `ดูข้อมูลที่เก็บ (${collected.length} รายการ)`}
+              </button>
+              {noticeOpen && (
+                <div className="mt-2 space-y-2 text-xs leading-relaxed text-foreground/85">
+                  <ul className="list-disc space-y-1 pl-4">
+                    {collected.map((c) => (
+                      <li key={c}>{c}</li>
+                    ))}
+                  </ul>
+                  {surveyConfig.privacyNote?.trim() && <p className="whitespace-pre-line">{surveyConfig.privacyNote.trim()}</p>}
+                  <p className="text-muted-foreground">
+                    อ่านนโยบายความเป็นส่วนตัวฉบับเต็มได้ที่{' '}
+                    <Link href="/privacy" target="_blank" className="font-semibold text-sky-700 underline dark:text-sky-300">
+                      นโยบายความเป็นส่วนตัว
+                    </Link>
+                  </p>
+                </div>
+              )}
+            </div>
+          </div>
+        </section>
+      )}
 
       {/* Progress & Section Navigation Bar (Sticky, compact, works in narrow cards and wide screens) */}
       <div className="sticky top-2 z-20 rounded-2xl border border-border/80 bg-card/95 backdrop-blur-md p-3.5 sm:p-4 shadow-sm space-y-2.5">
@@ -534,7 +630,38 @@ export default function SurveyForm({
         disabled={submitting}
         missingIds={missingIds}
         startIndex={sectionStartIndex}
+        uploadFile={previewMode ? undefined : uploadFile}
+        removeFile={previewMode ? undefined : removeFile}
       />
+
+      {/* ยินยอมการเก็บข้อมูล (แสดงที่ส่วนสุดท้าย) */}
+      {!isSignupMode && (!isMultiSection || safeSectionIndex === sections.length - 1) && (
+        <label
+          id="survey-consent"
+          className={cn(
+            'flex cursor-pointer items-start gap-3 rounded-2xl border px-4 py-3 text-sm transition-colors',
+            consentMissing && !consent ? 'border-destructive/70 bg-destructive/[0.04]' : 'border-border/80 bg-card'
+          )}
+        >
+          <input
+            type="checkbox"
+            checked={consent}
+            disabled={submitting}
+            onChange={(e) => {
+              setConsent(e.target.checked);
+              if (e.target.checked) {
+                setConsentMissing(false);
+                setError('');
+              }
+            }}
+            className="mt-0.5 size-4 shrink-0 accent-[var(--primary)]"
+          />
+          <span className="leading-relaxed">
+            ฉันรับทราบและยินยอมให้เก็บข้อมูลตามรายการด้านบน เพื่อใช้ประเมินผลกิจกรรม
+            <span className="ml-1 text-destructive">*</span>
+          </span>
+        </label>
+      )}
 
       {/* Validation / Submit Error */}
       {error && (

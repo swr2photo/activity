@@ -10,6 +10,10 @@ import {
   Folder,
   GripVertical,
   Heart,
+  ImagePlus,
+  Loader2,
+  ShieldCheck,
+  X,
   Info,
   Layers,
   ListChecks,
@@ -33,11 +37,14 @@ import { MonthPicker } from '@/components/ui/month-picker';
 import { YearPicker } from '@/components/ui/year-picker';
 import { cn } from '@/lib/utils';
 import SurveyForm from '@/components/activity/SurveyForm';
+import { uploadSurveyImage } from '@/lib/surveyImageUpload';
+import { enqueueSnackbar } from '@/lib/toast';
 import {
   DEFAULT_FREQUENCY_7_LABELS,
   DEFAULT_RATING_5_LABELS,
   DEFAULT_SECTION_ID,
   SURVEY_INPUT_LABELS,
+  SURVEY_FILE_ACCEPT,
   SURVEY_INPUT_TYPE_OPTIONS,
   SURVEY_OPTION_PRESETS,
   SURVEY_STARTER_TEMPLATES,
@@ -47,6 +54,7 @@ import {
   normalizeQuestionType,
   type CanonicalSurveyInput,
   type SurveyConfig,
+  type SurveyFileAccept,
   type SurveyQuestion,
   type SurveySection,
 } from '@/lib/surveyModel';
@@ -54,6 +62,10 @@ import {
 export interface SurveyBuilderValue {
   title?: string;
   description?: string;
+  /** รูปแบนเนอร์หัวฟอร์ม */
+  bannerUrl?: string;
+  /** ข้อความเพิ่มเติมในประกาศ PDPA */
+  privacyNote?: string;
   sections?: SurveySection[];
   questions: SurveyQuestion[];
 }
@@ -63,6 +75,53 @@ interface SurveyBuilderProps {
   onChange: (next: SurveyBuilderValue) => void;
   /** บริบทของฟอร์ม ('survey' = แบบประเมินกิจกรรม, 'signup' = ฟอร์มสมัคร/ลงทะเบียน) */
   mode?: 'survey' | 'signup';
+}
+
+/** ปุ่มเลือกรูป (อัปโหลดแล้วคืน URL) */
+function ImagePick({
+  kind,
+  onPicked,
+  children,
+  className,
+  title,
+}: {
+  kind: 'banner' | 'question' | 'option';
+  onPicked: (url: string) => void;
+  children: React.ReactNode;
+  className?: string;
+  title?: string;
+}) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <label title={title} className={cn('relative inline-flex cursor-pointer items-center justify-center', busy && 'pointer-events-none opacity-60', className)}>
+      {busy ? <Loader2 className="size-4 animate-spin" /> : children}
+      <input
+        type="file"
+        accept="image/jpeg,image/png,image/webp"
+        className="sr-only"
+        onChange={async (e) => {
+          const f = e.target.files?.[0];
+          e.target.value = '';
+          if (!f) return;
+          setBusy(true);
+          try {
+            onPicked(await uploadSurveyImage(f, kind));
+          } catch (err) {
+            enqueueSnackbar(err instanceof Error ? err.message : 'อัปโหลดรูปไม่สำเร็จ', { variant: 'error' });
+          } finally {
+            setBusy(false);
+          }
+        }}
+      />
+    </label>
+  );
+}
+
+/** จัดรูปของตัวเลือกให้ตรงลำดับเมื่อเพิ่ม/ย้าย/ลบตัวเลือก (mapIdx: ตำแหน่งใหม่ → ตำแหน่งเดิม, -1 = ไม่มีรูป) */
+function withOptionImages(q: SurveyQuestion, nextOpts: string[], mapIdx: (i: number) => number): Partial<SurveyQuestion> {
+  const imgs = q.optionImages;
+  if (!imgs?.some(Boolean)) return { options: nextOpts };
+  return { options: nextOpts, optionImages: nextOpts.map((_, i) => (mapIdx(i) >= 0 ? (imgs[mapIdx(i)] ?? '') : '')) };
 }
 
 const DEFAULT_SECTIONS: SurveySection[] = [
@@ -102,6 +161,8 @@ export default function SurveyBuilder({ value, onChange, mode = 'survey' }: Surv
     onChange({
       title: value.title,
       description: value.description,
+      bannerUrl: value.bannerUrl,
+      privacyNote: value.privacyNote,
       sections: value.sections,
       questions,
       ...patch,
@@ -283,6 +344,8 @@ export default function SurveyBuilder({ value, onChange, mode = 'survey' }: Surv
     enabled: true,
     title: value.title,
     description: value.description,
+    bannerUrl: value.bannerUrl,
+    privacyNote: value.privacyNote,
     sections: value.sections,
     questions,
   };
@@ -341,6 +404,59 @@ export default function SurveyBuilder({ value, onChange, mode = 'survey' }: Surv
                 onChange={(e) => commit({ description: e.target.value })}
                 className="h-9 text-sm rounded-xl"
               />
+            </div>
+          </div>
+        )}
+
+        {!isSignupMode && (
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="space-y-1.5">
+              <Label className="text-xs font-semibold">แบนเนอร์หัวฟอร์ม (ไม่บังคับ)</Label>
+              {value.bannerUrl ? (
+                <div className="relative overflow-hidden rounded-xl border border-border">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={value.bannerUrl} alt="" className="aspect-[3/1] w-full object-cover" />
+                  <div className="absolute right-2 top-2 flex gap-1">
+                    <ImagePick kind="banner" onPicked={(url) => commit({ bannerUrl: url })} className="rounded-lg bg-background/90 px-2 py-1 text-[11px] font-semibold shadow">
+                      เปลี่ยนรูป
+                    </ImagePick>
+                    <button
+                      type="button"
+                      onClick={() => commit({ bannerUrl: undefined })}
+                      className="rounded-lg bg-background/90 p-1 text-destructive shadow"
+                      aria-label="เอาแบนเนอร์ออก"
+                    >
+                      <X className="size-4" />
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <ImagePick
+                  kind="banner"
+                  onPicked={(url) => commit({ bannerUrl: url })}
+                  className="flex aspect-[3/1] w-full flex-col gap-1 rounded-xl border-2 border-dashed border-border text-xs font-semibold text-muted-foreground hover:border-primary/50 hover:text-primary"
+                >
+                  <ImagePlus className="size-5" />
+                  อัปโหลดรูปแบนเนอร์ (แนะนำ 1500×500)
+                </ImagePick>
+              )}
+            </div>
+            <div className="space-y-1.5">
+              <Label className="flex items-center gap-1.5 text-xs font-semibold">
+                <ShieldCheck className="size-3.5 text-sky-600" />
+                ข้อความเพิ่มในประกาศ PDPA (ไม่บังคับ)
+              </Label>
+              <textarea
+                value={value.privacyNote || ''}
+                maxLength={600}
+                rows={4}
+                placeholder="เช่น ข้อมูลจะถูกเก็บไว้ 1 ปีหลังจบกิจกรรม แล้วลบทิ้ง · ติดต่อผู้ดูแลข้อมูล: ..."
+                onChange={(e) => commit({ privacyNote: e.target.value || undefined })}
+                className="w-full rounded-xl border border-input bg-background p-2.5 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-primary/25"
+              />
+              <p className="text-[11px] leading-relaxed text-muted-foreground">
+                ระบบแสดงรายการข้อมูลที่เก็บให้อัตโนมัติจากคำถาม และผู้ตอบต้องติ๊กรับทราบก่อนส่ง
+              </p>
             </div>
           </div>
         )}
@@ -670,6 +786,29 @@ export default function SurveyBuilder({ value, onChange, mode = 'survey' }: Surv
                       }
                       className="h-9 rounded-xl text-xs sm:text-sm"
                     />
+                    <div className="flex items-center gap-2 pt-1">
+                      {activeQuestion.imageUrl ? (
+                        <>
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img src={activeQuestion.imageUrl} alt="" className="h-12 w-16 rounded-lg border border-border object-cover" />
+                          <ImagePick kind="question" onPicked={(url) => patchQuestion(activeQuestion.id, { imageUrl: url })} className="text-[11px] font-semibold text-primary">
+                            เปลี่ยนรูป
+                          </ImagePick>
+                          <button type="button" onClick={() => patchQuestion(activeQuestion.id, { imageUrl: undefined })} className="text-[11px] font-semibold text-destructive">
+                            เอารูปออก
+                          </button>
+                        </>
+                      ) : (
+                        <ImagePick
+                          kind="question"
+                          onPicked={(url) => patchQuestion(activeQuestion.id, { imageUrl: url })}
+                          className="gap-1.5 rounded-lg border border-dashed border-border px-2.5 py-1.5 text-[11px] font-semibold text-muted-foreground hover:border-primary/50 hover:text-primary"
+                        >
+                          <ImagePlus className="size-3.5" />
+                          ใส่รูปประกอบคำถาม (ถามด้วยรูป)
+                        </ImagePick>
+                      )}
+                    </div>
                   </div>
 
                   {['text', 'textarea', 'number', 'email', 'tel', 'dropdown'].includes(
@@ -785,7 +924,7 @@ export default function SurveyBuilder({ value, onChange, mode = 'survey' }: Surv
                     value={canonicalType}
                     searchable
                     searchPlaceholder="ค้นหาประเภทคำตอบ..."
-                    options={SURVEY_INPUT_TYPE_OPTIONS}
+                    options={isSignupMode ? SURVEY_INPUT_TYPE_OPTIONS.filter((g) => !('group' in g && g.group === 'ไฟล์')) : SURVEY_INPUT_TYPE_OPTIONS}
                     onChange={(val) => {
                       const nextType = val as CanonicalSurveyInput;
                       const patch: Partial<SurveyQuestion> = { type: nextType };
@@ -1009,6 +1148,33 @@ export default function SurveyBuilder({ value, onChange, mode = 'survey' }: Surv
                 </div>
               )}
 
+              {/* TYPE-SPECIFIC CONFIG: อัปโหลดไฟล์ */}
+              {canonicalType === 'file_upload' && (
+                <div className="grid gap-3 rounded-2xl border border-border bg-muted/20 p-4 sm:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <Label className="text-xs font-semibold">ชนิดไฟล์ที่รับ</Label>
+                    <CustomSelect
+                      portal={false}
+                      value={activeQuestion.fileAccept || 'any'}
+                      onChange={(v) => patchQuestion(activeQuestion.id, { fileAccept: v as SurveyFileAccept })}
+                      options={(Object.keys(SURVEY_FILE_ACCEPT) as SurveyFileAccept[]).map((k) => ({ value: k, label: SURVEY_FILE_ACCEPT[k].label }))}
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label className="text-xs font-semibold">จำนวนไฟล์สูงสุด</Label>
+                    <CustomSelect
+                      portal={false}
+                      value={String(activeQuestion.maxFiles || 1)}
+                      onChange={(v) => patchQuestion(activeQuestion.id, { maxFiles: Number(v) })}
+                      options={[1, 2, 3, 4, 5].map((n) => ({ value: String(n), label: `${n} ไฟล์` }))}
+                    />
+                  </div>
+                  <p className="text-[11px] leading-relaxed text-muted-foreground sm:col-span-2">
+                    ไม่เกิน 4 MB ต่อไฟล์ (รูปจากมือถือระบบย่อให้เอง) · ไฟล์เก็บแบบไม่เปิดสาธารณะ เปิดดูได้จากหน้าผลแบบประเมินเท่านั้น
+                  </p>
+                </div>
+              )}
+
               {/* TYPE-SPECIFIC CONFIG: Choice / Dropdown / Multi-select */}
               {isOptionInput(canonicalType) && (
                 <div className="space-y-3 rounded-2xl border border-border bg-muted/20 p-4">
@@ -1057,11 +1223,46 @@ export default function SurveyBuilder({ value, onChange, mode = 'survey' }: Surv
                               e.preventDefault();
                               const current = [...(activeQuestion.options || [])];
                               current.splice(optIdx + 1, 0, '');
-                              patchQuestion(activeQuestion.id, { options: current });
+                              patchQuestion(
+                                activeQuestion.id,
+                                withOptionImages(activeQuestion, current, (i) => (i <= optIdx ? i : i === optIdx + 1 ? -1 : i - 1))
+                              );
                             }
                           }}
                           className="h-9 text-sm rounded-xl bg-background flex-1"
                         />
+                        {canonicalType !== 'dropdown' &&
+                          (activeQuestion.optionImages?.[optIdx] ? (
+                            <span className="relative shrink-0">
+                              {/* eslint-disable-next-line @next/next/no-img-element */}
+                              <img src={activeQuestion.optionImages[optIdx]} alt="" className="size-9 rounded-lg border border-border object-cover" />
+                              <button
+                                type="button"
+                                aria-label="เอารูปตัวเลือกออก"
+                                onClick={() => {
+                                  const imgs = [...(activeQuestion.optionImages || [])];
+                                  imgs[optIdx] = '';
+                                  patchQuestion(activeQuestion.id, { optionImages: imgs.some(Boolean) ? imgs : undefined });
+                                }}
+                                className="absolute -right-1.5 -top-1.5 rounded-full bg-destructive p-0.5 text-white shadow"
+                              >
+                                <X className="size-2.5" />
+                              </button>
+                            </span>
+                          ) : (
+                            <ImagePick
+                              kind="option"
+                              title="ใส่รูปให้ตัวเลือกนี้ (แสดงเป็นการ์ดรูปภาพ)"
+                              onPicked={(url) => {
+                                const imgs = Array.from({ length: (activeQuestion.options || []).length }, (_, i) => activeQuestion.optionImages?.[i] ?? '');
+                                imgs[optIdx] = url;
+                                patchQuestion(activeQuestion.id, { optionImages: imgs });
+                              }}
+                              className="size-8 shrink-0 rounded-lg text-muted-foreground hover:bg-muted hover:text-primary"
+                            >
+                              <ImagePlus className="size-4" />
+                            </ImagePick>
+                          ))}
                         <Button
                           type="button"
                           variant="ghost"
@@ -1074,7 +1275,10 @@ export default function SurveyBuilder({ value, onChange, mode = 'survey' }: Surv
                               nextOpts[optIdx],
                               nextOpts[optIdx - 1],
                             ];
-                            patchQuestion(activeQuestion.id, { options: nextOpts });
+                            patchQuestion(
+                              activeQuestion.id,
+                              withOptionImages(activeQuestion, nextOpts, (i) => (i === optIdx - 1 ? optIdx : i === optIdx ? optIdx - 1 : i))
+                            );
                           }}
                         >
                           <ArrowUp className="size-3.5" />
@@ -1091,7 +1295,10 @@ export default function SurveyBuilder({ value, onChange, mode = 'survey' }: Surv
                               nextOpts[optIdx],
                               nextOpts[optIdx + 1],
                             ];
-                            patchQuestion(activeQuestion.id, { options: nextOpts });
+                            patchQuestion(
+                              activeQuestion.id,
+                              withOptionImages(activeQuestion, nextOpts, (i) => (i === optIdx + 1 ? optIdx : i === optIdx ? optIdx + 1 : i))
+                            );
                           }}
                         >
                           <ArrowDown className="size-3.5" />
@@ -1105,7 +1312,7 @@ export default function SurveyBuilder({ value, onChange, mode = 'survey' }: Surv
                             const nextOpts = (activeQuestion.options || []).filter(
                               (_, i) => i !== optIdx
                             );
-                            patchQuestion(activeQuestion.id, { options: nextOpts });
+                            patchQuestion(activeQuestion.id, withOptionImages(activeQuestion, nextOpts, (i) => (i < optIdx ? i : i + 1)));
                           }}
                         >
                           <Trash2 className="size-3.5" />

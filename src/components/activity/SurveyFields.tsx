@@ -21,6 +21,7 @@ import { TimePicker } from '@/components/ui/time-picker';
 import { MonthPicker } from '@/components/ui/month-picker';
 import { YearPicker } from '@/components/ui/year-picker';
 import { cn } from '@/lib/utils';
+import SurveyFileField, { type SurveyRemoveFn, type SurveyUploadFn } from './SurveyFileField';
 import {
   getChoiceOptions,
   getLikertConfig,
@@ -314,6 +315,8 @@ export function SurveyFields({
   disabled = false,
   missingIds = [],
   startIndex = 0,
+  uploadFile,
+  removeFile,
 }: {
   questions: SurveyQuestion[];
   sectionLabel?: string;
@@ -324,6 +327,9 @@ export function SurveyFields({
   disabled?: boolean;
   missingIds?: string[];
   startIndex?: number;
+  /** อัปโหลดไฟล์ของคำถาม "อัปโหลดไฟล์" (ไม่ส่ง = โหมดทดลอง ไม่อัปโหลดจริง) */
+  uploadFile?: SurveyUploadFn;
+  removeFile?: SurveyRemoveFn;
 }) {
   const firstLikert = questions.find((q) => normalizeQuestionType(q.type) === 'likert');
   const guideOptions = firstLikert ? getLikertOptions(firstLikert) : [];
@@ -389,6 +395,13 @@ export function SurveyFields({
             canonical !== 'single_select' &&
             canonical !== 'multiple_select';
           const useGridChoices = shouldUseGridLayout(q, choiceOptions);
+          // ตัวเลือกแบบรูปภาพ: รูปของแต่ละตัวเลือก (จับคู่ตามลำดับใน options)
+          const optionImage = new Map<string, string>();
+          (q.options || []).forEach((o, idx) => {
+            const img = q.optionImages?.[idx];
+            if (img && String(o ?? '').trim()) optionImage.set(String(o).trim(), img);
+          });
+          const imageChoices = optionImage.size > 0;
           const questionNumber = startIndex + i + 1;
 
           const textRulesHint =
@@ -460,6 +473,15 @@ export function SurveyFields({
                       <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
                         {q.description}
                       </p>
+                    )}
+                    {q.imageUrl && (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={q.imageUrl}
+                        alt={`รูปประกอบคำถาม: ${q.question}`}
+                        loading="lazy"
+                        className="mt-2.5 max-h-80 w-auto max-w-full rounded-xl border border-border/70 bg-muted/30 object-contain"
+                      />
                     )}
                   </div>
                 </div>
@@ -726,8 +748,88 @@ export function SurveyFields({
                 </div>
               )}
 
+              {/* อัปโหลดไฟล์ */}
+              {canonical === 'file_upload' && (
+                <SurveyFileField
+                  q={q}
+                  value={raw}
+                  onChange={(v) => onChange(q.id, v)}
+                  upload={uploadFile}
+                  remove={removeFile}
+                  disabled={disabled}
+                  invalid={isMissing}
+                />
+              )}
+
+              {/* 7b. ตัวเลือกแบบรูปภาพ */}
+              {(canonical === 'single_select' || canonical === 'multiple_select') && imageChoices && (
+                <div id={`survey-input-${q.id}`} className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+                  {choiceOptions.map((o) => {
+                    const isChecked = selected.includes(o.value);
+                    const isMulti = canonical === 'multiple_select';
+                    const img = optionImage.get(o.value);
+                    return (
+                      <label
+                        key={o.value}
+                        onClick={(e) => {
+                          if (disabled) return;
+                          if (!isMulti && isChecked) {
+                            e.preventDefault();
+                            onChange(q.id, undefined);
+                          }
+                        }}
+                        className={cn(
+                          'group relative flex cursor-pointer flex-col overflow-hidden rounded-2xl border bg-card text-sm transition-all select-none',
+                          isChecked ? 'border-primary ring-2 ring-primary/30' : 'border-border/85 hover:border-primary/40',
+                          disabled && 'cursor-not-allowed'
+                        )}
+                      >
+                        <input
+                          type={isMulti ? 'checkbox' : 'radio'}
+                          disabled={disabled}
+                          name={`survey-q-${q.id}`}
+                          checked={isChecked}
+                          onChange={(e) => {
+                            if (!isMulti) {
+                              onChange(q.id, o.value);
+                              return;
+                            }
+                            const values = e.target.checked
+                              ? o.value === 'none'
+                                ? ['none']
+                                : [...selected.filter((v) => v !== 'none'), o.value]
+                              : selected.filter((v) => v !== o.value);
+                            onChange(q.id, values.length > 0 ? values : undefined);
+                          }}
+                          className="sr-only"
+                        />
+                        <span className="relative block aspect-[4/3] w-full bg-muted/40">
+                          {img ? (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img src={img} alt="" loading="lazy" className="h-full w-full object-cover" />
+                          ) : (
+                            <span className="flex h-full items-center justify-center text-2xl font-bold text-muted-foreground/50">?</span>
+                          )}
+                          <span
+                            aria-hidden
+                            className={cn(
+                              'absolute right-2 top-2 flex size-6 items-center justify-center border-2 shadow-sm transition-all',
+                              isMulti ? 'rounded-md' : 'rounded-full',
+                              isChecked ? 'border-primary bg-primary text-primary-foreground' : 'border-white bg-black/25'
+                            )}
+                          >
+                            {isChecked && <Check className="size-3.5 stroke-[3]" />}
+                          </span>
+                        </span>
+                        <span className={cn('px-3 py-2 leading-snug', isChecked && 'font-semibold text-primary')}>{formatOptionLabel(o.label)}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              )}
+
               {/* 7. Single Select / Multiple Select with custom styled indicators */}
-              {(canonical === 'single_select' || canonical === 'multiple_select') && (
+              {(canonical === 'single_select' || canonical === 'multiple_select') && !imageChoices && (
                 <div className="space-y-2">
                   <div
                     id={`survey-input-${q.id}`}

@@ -19,7 +19,8 @@ export type SurveyQuestionType =
   | 'date'
   | 'time'
   | 'month'
-  | 'year';
+  | 'year'
+  | 'file_upload';
 
 export type CanonicalSurveyInput =
   | 'likert'
@@ -34,7 +35,8 @@ export type CanonicalSurveyInput =
   | 'date'
   | 'time'
   | 'month'
-  | 'year';
+  | 'year'
+  | 'file_upload';
 
 export interface SurveyLikertPresentation {
   shape: 'circle' | 'star' | 'heart';
@@ -82,12 +84,26 @@ export interface SurveyQuestion {
   allowSpaces?: boolean;
   prefix?: string;
   postfix?: string;
+  /** รูปประกอบคำถาม (ถามด้วยรูป) — URL ภายในเว็บ (/api/images?path=…) */
+  imageUrl?: string;
+  /** รูปของแต่ละตัวเลือก (ลำดับตรงกับ options) — มีรูป = แสดงตัวเลือกเป็นการ์ดรูปภาพ */
+  optionImages?: string[];
+  /** คำถามอัปโหลดไฟล์: ชนิดไฟล์ที่รับ */
+  fileAccept?: SurveyFileAccept;
+  /** คำถามอัปโหลดไฟล์: จำนวนไฟล์สูงสุด (1–5) */
+  maxFiles?: number;
 }
+
+export type SurveyFileAccept = 'image' | 'pdf' | 'document' | 'any';
 
 export interface SurveyConfig {
   enabled: boolean;
   title?: string;
   description?: string;
+  /** รูปแบนเนอร์หัวฟอร์ม */
+  bannerUrl?: string;
+  /** ข้อความเพิ่มเติมในประกาศการเก็บข้อมูลส่วนบุคคล (PDPA) — เช่น วัตถุประสงค์/ระยะเวลาเก็บ */
+  privacyNote?: string;
   sections?: SurveySection[];
   questions: SurveyQuestion[];
   /** วันเวลาเปิดแบบประเมิน */
@@ -140,6 +156,7 @@ export const SURVEY_INPUT_LABELS: Record<CanonicalSurveyInput, string> = {
   time: 'เวลา',
   month: 'เดือน',
   year: 'ปี',
+  file_upload: 'อัปโหลดไฟล์',
 };
 
 export const SURVEY_INPUT_TYPE_OPTIONS: CustomSelectItem[] = [
@@ -170,6 +187,10 @@ export const SURVEY_INPUT_TYPE_OPTIONS: CustomSelectItem[] = [
       { value: 'month', label: 'เดือน (Month: ดด/ปปปป)' },
       { value: 'year', label: 'ปี (Year: พ.ศ. / ค.ศ.)' },
     ],
+  },
+  {
+    group: 'ไฟล์',
+    items: [{ value: 'file_upload', label: 'อัปโหลดไฟล์ (รูป / PDF / เอกสาร)', badge: 'ใหม่' }],
   },
 ];
 
@@ -323,11 +344,67 @@ export function normalizeQuestionType(type?: string): CanonicalSurveyInput {
     type === 'date' ||
     type === 'time' ||
     type === 'month' ||
-    type === 'year'
+    type === 'year' ||
+    type === 'file_upload'
   ) {
     return type;
   }
   return 'text';
+}
+
+/* ───────────── อัปโหลดไฟล์ ───────────── */
+
+/** ขนาดไฟล์สูงสุดต่อไฟล์ (ข้อจำกัดของ serverless: body ไม่เกิน ~4.5MB) */
+export const SURVEY_FILE_MAX_BYTES = 4 * 1024 * 1024;
+export const SURVEY_FILE_PREFIX = 'survey-uploads/';
+
+export const SURVEY_FILE_ACCEPT: Record<SurveyFileAccept, { label: string; accept: string; mimes: RegExp; exts: RegExp }> = {
+  image: { label: 'รูปภาพ', accept: 'image/jpeg,image/png,image/webp,image/heic,image/heif', mimes: /^image\/(jpeg|png|webp|heic|heif)$/i, exts: /\.(jpe?g|png|webp|heic|heif)$/i },
+  pdf: { label: 'PDF', accept: 'application/pdf,.pdf', mimes: /^application\/pdf$/i, exts: /\.pdf$/i },
+  document: {
+    label: 'เอกสาร (PDF / Word / Excel / PowerPoint)',
+    accept: '.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx',
+    mimes: /^application\/(pdf|msword|vnd\.openxmlformats-officedocument\.(wordprocessingml\.document|spreadsheetml\.sheet|presentationml\.presentation)|vnd\.ms-(excel|powerpoint))$/i,
+    exts: /\.(pdf|docx?|xlsx?|pptx?)$/i,
+  },
+  any: {
+    label: 'รูปภาพหรือเอกสาร',
+    accept: 'image/jpeg,image/png,image/webp,image/heic,image/heif,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.zip,.txt',
+    mimes: /^(image\/(jpeg|png|webp|heic|heif)|application\/(pdf|zip|x-zip-compressed|msword|vnd\.openxmlformats-officedocument\.[a-z.]+|vnd\.ms-(excel|powerpoint))|text\/plain)$/i,
+    exts: /\.(jpe?g|png|webp|heic|heif|pdf|docx?|xlsx?|pptx?|zip|txt)$/i,
+  },
+};
+
+export const getFileAccept = (q: Pick<SurveyQuestion, 'fileAccept'>): SurveyFileAccept =>
+  q.fileAccept && q.fileAccept in SURVEY_FILE_ACCEPT ? q.fileAccept : 'any';
+export const getMaxFiles = (q: Pick<SurveyQuestion, 'maxFiles'>): number => Math.min(5, Math.max(1, Math.floor(Number(q.maxFiles) || 1)));
+
+/** ชื่อไฟล์จาก path ที่เก็บ (survey-uploads/<รหัส>/<uid>/<เวลา>_<ชื่อ>) */
+export function surveyFileName(path: string): string {
+  const base = String(path || '').split('/').pop() || '';
+  return base.replace(/^\d+_[a-z0-9]{4,8}_/i, '') || base;
+}
+
+/** path ไฟล์ของผู้ใช้คนนี้ในกิจกรรมนี้หรือไม่ (กันอ้างไฟล์ของคนอื่น) */
+export function isOwnSurveyFile(path: string, activityCode: string, uid: string): boolean {
+  const p = String(path || '');
+  const prefix = `${SURVEY_FILE_PREFIX}${String(activityCode).toUpperCase()}/${uid}/`;
+  return p.startsWith(prefix) && !p.includes('..') && /^[\w\-./ก-๙() ]+$/.test(p.slice(prefix.length)) && p.length <= 300;
+}
+
+/** รายการข้อมูลที่ฟอร์มนี้เก็บ (แสดงในประกาศ PDPA) */
+export function surveyDataCollected(questions: SurveyQuestion[], mode: 'survey' | 'signup' = 'survey'): string[] {
+  const items = [
+    mode === 'survey'
+      ? 'ข้อมูลบัญชีที่ใช้ยืนยันตัวตน: รหัสนักศึกษา ชื่อ-นามสกุล คณะ/สาขา และอีเมล'
+      : 'ข้อมูลบัญชีที่ใช้ยืนยันตัวตน: ชื่อ-นามสกุล และอีเมล',
+    `คำตอบในแบบฟอร์มนี้ (${questions.length} ข้อ)`,
+  ];
+  const kinds = new Set(questions.map((q) => normalizeQuestionType(q.type)));
+  if (kinds.has('email') || kinds.has('tel')) items.push('ข้อมูลติดต่อที่คุณกรอก (อีเมล/เบอร์โทรศัพท์)');
+  if (kinds.has('file_upload')) items.push('ไฟล์ที่คุณอัปโหลด (เก็บแบบไม่เปิดสาธารณะ เฉพาะผู้ดูแลกิจกรรมเปิดดูได้)');
+  items.push('วันเวลาที่ส่ง');
+  return items;
 }
 
 export function isOptionInput(type?: string): boolean {
@@ -457,6 +534,13 @@ export function validateSurveyQuestion(
 
   const strVal = Array.isArray(value) ? value.join(', ') : String(value ?? '').trim();
 
+  if (canonical === 'file_upload') {
+    const files = Array.isArray(value) ? value : [String(value ?? '')];
+    if (files.length > getMaxFiles(q)) return `คำถาม "${q.question}" อัปโหลดได้ไม่เกิน ${getMaxFiles(q)} ไฟล์`;
+    if (files.some((f) => !String(f).startsWith(SURVEY_FILE_PREFIX))) return `คำถาม "${q.question}" มีไฟล์ที่อัปโหลดไม่สำเร็จ — ลบแล้วอัปโหลดใหม่`;
+    return null;
+  }
+
   if (canonical === 'email') {
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(strVal)) {
       return `คำถาม "${q.question}" ต้องเป็นรูปแบบอีเมลที่ถูกต้อง`;
@@ -552,6 +636,10 @@ export function formatAnswerForDisplay(
     }
     return v;
   };
+  if (canonical === 'file_upload') {
+    const files = Array.isArray(raw) ? raw : [raw];
+    return files.map((f) => surveyFileName(String(f))).filter(Boolean).join(', ');
+  }
   if (Array.isArray(raw)) {
     return raw.map((item) => labelOf(String(item))).join(', ');
   }

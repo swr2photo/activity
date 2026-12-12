@@ -31,6 +31,7 @@ import {
 } from 'firebase/firestore';
 import { adminDb as db } from '@/lib/firebaseAdminClient';
 import { adminFetchJson } from '@/lib/adminApiClient';
+import SurveyFileLinks from './SurveyFileLinks';
 import { ROLE_PERMISSIONS, type AdminProfile } from '@/types/admin';
 import {
   Activity,
@@ -1354,7 +1355,11 @@ const SurveyResultsPanel: React.FC<Props> = ({ currentAdmin }) => {
                                             {qi + 1}. {q.question}
                                           </td>
                                           <td className="p-3 text-foreground align-top whitespace-pre-wrap">
-                                            {formatted ? (
+                                            {normalizeQuestionType(q.type) === 'file_upload' && r.answers[q.id] ? (
+                                              <SurveyFileLinks
+                                                files={(Array.isArray(r.answers[q.id]) ? (r.answers[q.id] as string[]) : [String(r.answers[q.id])]).map(String)}
+                                              />
+                                            ) : formatted ? (
                                               <span className="font-semibold">{formatted}</span>
                                             ) : (
                                               <span className="text-muted-foreground italic">

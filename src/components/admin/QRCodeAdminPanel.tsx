@@ -512,6 +512,8 @@ type CreateForm = {
     enabled: boolean;
     title?: string;
     description?: string;
+    bannerUrl?: string;
+    privacyNote?: string;
     sections?: SurveySection[];
     openAt: Dayjs | null;
     closeAt: Dayjs | null;
@@ -597,6 +599,8 @@ const serializeSurveyConfig = (cfg: CreateForm['surveyConfig']) => {
   };
   if (cfg.title?.trim()) out.title = cfg.title.trim();
   if (cfg.description?.trim()) out.description = cfg.description.trim();
+  if (cfg.bannerUrl?.trim()) out.bannerUrl = cfg.bannerUrl.trim();
+  if (cfg.privacyNote?.trim()) out.privacyNote = cfg.privacyNote.trim();
   if (Array.isArray(cfg.sections) && cfg.sections.length > 0) {
     out.sections = cfg.sections.map((s, idx) => ({
       id: s.id,
@@ -1362,24 +1366,7 @@ const QRCodeAdminPanel: React.FC<QRCodeAdminPanelProps> = ({ currentAdmin }) => 
       }
 
       // Check for overlapping sessions
-      if (form.sessions.length > 1) {
-        const sortedSessions = [...form.sessions].sort((a, b) => {
-          const aStart = a.startDateTime?.valueOf() || 0;
-          const bStart = b.startDateTime?.valueOf() || 0;
-          return aStart - bStart;
-        });
-        
-        for (let i = 0; i < sortedSessions.length - 1; i++) {
-          const curr = sortedSessions[i];
-          const next = sortedSessions[i + 1];
-          const currEnd = curr.endDateTime?.valueOf() || 0;
-          const nextStart = next.startDateTime?.valueOf() || 0;
-          
-          if (currEnd > nextStart) {
-            return setErrMsg(`รอบกิจกรรมย่อยซ้อนทับกัน: "${curr.name}" และ "${next.name}" มีเวลาที่คาบเกี่ยวกัน`);
-          }
-        }
-      }
+      // กิจกรรมย่อยเวลาซ้อนกันได้: แต่ละกิจกรรมย่อยมี QR แยก (จอ QR → เลือกกิจกรรมย่อย) ระบบเช็กอินตาม QR ที่สแกน
 
       const userCode = (form.userCode || '').trim();
       const targetUrl = makeRegisterUrl(code);
@@ -1787,25 +1774,7 @@ const QRCodeAdminPanel: React.FC<QRCodeAdminPanelProps> = ({ currentAdmin }) => 
       const regAssigned = Math.max(0, Number(form.regCodeAssigned || 0));
 
       // Check for overlapping sessions
-      if (form.sessions.length > 1) {
-        const sortedSessions = [...form.sessions].sort((a, b) => {
-          const aStart = a.startDateTime?.valueOf() || 0;
-          const bStart = b.startDateTime?.valueOf() || 0;
-          return aStart - bStart;
-        });
-        
-        for (let i = 0; i < sortedSessions.length - 1; i++) {
-          const curr = sortedSessions[i];
-          const next = sortedSessions[i + 1];
-          const currEnd = curr.endDateTime?.valueOf() || 0;
-          const nextStart = next.startDateTime?.valueOf() || 0;
-          
-          if (currEnd > nextStart) {
-            setEditing(false);
-            return setErrMsg(`รอบกิจกรรมย่อยซ้อนทับกัน: "${curr.name}" และ "${next.name}" มีเวลาที่คาบเกี่ยวกัน`);
-          }
-        }
-      }
+      // กิจกรรมย่อยเวลาซ้อนกันได้: แต่ละกิจกรรมย่อยมี QR แยก (จอ QR → เลือกกิจกรรมย่อย) ระบบเช็กอินตาม QR ที่สแกน
 
       // เผยแพร่แต่เวลาหมดแล้ว → ขยายอัตโนมัติ 24 ชม. / บันทึกฉบับร่างไม่บังคับขยาย
       const now = dayjs();
@@ -2021,8 +1990,12 @@ const QRCodeAdminPanel: React.FC<QRCodeAdminPanelProps> = ({ currentAdmin }) => 
     return (
       <div className="col-span-12">
         <Separator className="my-2" />
-        <p className="mb-2 text-sm font-medium">
+        <p className="mb-1 text-sm font-medium">
           กิจกรรมย่อย / รอบกิจกรรม (Sessions)
+        </p>
+        <p className="mb-3 text-xs leading-relaxed text-muted-foreground">
+          แต่ละกิจกรรมย่อยมี QR แยกของตัวเอง: เปิดจอ QR ของกิจกรรม แล้วเลือกกิจกรรมย่อยที่มุมบนซ้าย สแกนแล้วเช็กอินกิจกรรมย่อยนั้นโดยตรง
+          (ถ้าเปิด QR เปลี่ยนรหัส QR ของกิจกรรมย่อยหนึ่งใช้กับกิจกรรมย่อยอื่นไม่ได้) — ตั้งเวลาซ้อนกันได้ เช่น หลายฐานพร้อมกัน
         </p>
         <div className="flex flex-col gap-4">
           {form.sessions.map((s, i) => (
@@ -2242,6 +2215,8 @@ const QRCodeAdminPanel: React.FC<QRCodeAdminPanelProps> = ({ currentAdmin }) => 
               value={{
                 title: form.surveyConfig.title,
                 description: form.surveyConfig.description,
+                bannerUrl: form.surveyConfig.bannerUrl,
+                privacyNote: form.surveyConfig.privacyNote,
                 sections: form.surveyConfig.sections,
                 questions: form.surveyConfig.questions,
               }}
@@ -2250,6 +2225,8 @@ const QRCodeAdminPanel: React.FC<QRCodeAdminPanelProps> = ({ currentAdmin }) => 
                   ...form.surveyConfig,
                   title: next.title,
                   description: next.description,
+                  bannerUrl: next.bannerUrl,
+                  privacyNote: next.privacyNote,
                   sections: next.sections,
                   questions: next.questions,
                 } as any)

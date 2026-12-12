@@ -133,3 +133,17 @@ describe('surveyModel', () => {
     assert.equal(sections[0].label, 'ประเมินกิจกรรม');
   });
 });
+
+it('survey file helpers keep uploads scoped to the user and readable', async () => {
+  const m = await import('./surveyModel.ts');
+  assert.equal(m.isOwnSurveyFile('survey-uploads/ACT01/uid123/1700000000000_ab12_report.pdf', 'act01', 'uid123'), true);
+  assert.equal(m.isOwnSurveyFile('survey-uploads/ACT01/other/1_ab12_x.pdf', 'ACT01', 'uid123'), false);
+  assert.equal(m.isOwnSurveyFile('survey-uploads/ACT01/uid123/../x.pdf', 'ACT01', 'uid123'), false);
+  assert.equal(m.surveyFileName('survey-uploads/ACT01/uid123/1700000000000_ab12_report.pdf'), 'report.pdf');
+  assert.ok(m.SURVEY_FILE_ACCEPT.document.exts.test('a.docx'));
+  assert.ok(!m.SURVEY_FILE_ACCEPT.image.exts.test('a.svg'));
+  const q = { id: 'f', type: 'file_upload' as const, question: 'แนบไฟล์', maxFiles: 2 };
+  assert.equal(m.validateSurveyQuestion(q, ['survey-uploads/A/u/1_ab12_a.pdf'], ''), null);
+  assert.match(String(m.validateSurveyQuestion(q, ['survey-uploads/A/u/1_ab12_a.pdf', 'b', 'c'], '')), /ไม่เกิน 2/);
+  assert.equal(m.formatAnswerForDisplay(q, ['survey-uploads/A/u/1_ab12_a.pdf']), 'a.pdf');
+});

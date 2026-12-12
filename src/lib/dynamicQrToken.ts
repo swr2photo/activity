@@ -40,13 +40,24 @@ export function secondsUntilWindowEnd(nowMs = Date.now()): number {
   return Math.max(1, Math.ceil(rem / 1000));
 }
 
+/** รหัสกิจกรรมย่อยที่ใช้ผูก token (ตัดอักขระแปลก ๆ / จำกัดความยาว) — ว่าง = QR ของทั้งกิจกรรม */
+export function cleanQrScope(scope: unknown): string {
+  return String(scope ?? '').trim().replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64);
+}
+
+/**
+ * token ของ QR เปลี่ยนรหัส — scope = id กิจกรรมย่อย (QR ของกิจกรรมย่อยใช้ token แยก:
+ * สแกน QR ของกิจกรรมย่อยหนึ่งไปเช็กอินกิจกรรมย่อยอื่นไม่ได้)
+ */
 export function makeDynamicQrToken(
   secret: string,
   activityCode: string,
-  windowIndex: number
+  windowIndex: number,
+  scope = ''
 ): string {
   const code = String(activityCode || '').trim().toUpperCase();
-  const msg = `v1|${code}|${windowIndex}`;
+  const sc = cleanQrScope(scope);
+  const msg = sc ? `v1|${code}|${windowIndex}|s:${sc}` : `v1|${code}|${windowIndex}`;
   return createHmac('sha256', secret).update(msg).digest('base64url').slice(0, TOKEN_LEN);
 }
 
@@ -65,7 +76,8 @@ export function verifyDynamicQrToken(
   secret: string,
   activityCode: string,
   token: string,
-  nowMs = Date.now()
+  nowMs = Date.now(),
+  scope = ''
 ): boolean {
   const dt = String(token || '').trim();
   if (dt.length < 8) return false;
@@ -75,26 +87,27 @@ export function verifyDynamicQrToken(
   for (let back = 0; back <= maxPrev; back++) {
     const w = idx - back;
     if (w < 0) continue;
-    const expected = makeDynamicQrToken(secret, activityCode, w);
+    const expected = makeDynamicQrToken(secret, activityCode, w, scope);
     if (safeEqualToken(expected, dt)) return true;
   }
   return false;
 }
 
-export function currentDynamicQrToken(secret: string, activityCode: string, nowMs = Date.now()) {
+export function currentDynamicQrToken(secret: string, activityCode: string, nowMs = Date.now(), scope = '') {
   const windowIndex = getWindowIndex(nowMs);
   return {
-    token: makeDynamicQrToken(secret, activityCode, windowIndex),
+    token: makeDynamicQrToken(secret, activityCode, windowIndex, scope),
     windowIndex,
     windowSeconds: DYNAMIC_QR_WINDOW_SECONDS,
     expiresIn: secondsUntilWindowEnd(nowMs),
   };
 }
 
-function claimPayload(activityCode: string, dt: string, expiresAtSec: number): string {
+function claimPayload(activityCode: string, dt: string, expiresAtSec: number, scope = ''): string {
   const code = String(activityCode || '').trim().toUpperCase();
   const token = String(dt || '').trim();
-  return `claim|v1|${code}|${token}|${expiresAtSec}`;
+  const sc = cleanQrScope(scope);
+  return sc ? `claim|v1|${code}|${token}|${expiresAtSec}|s:${sc}` : `claim|v1|${code}|${token}|${expiresAtSec}`;
 }
 
 /** ออกสิทธิ์ชั่วคราวหลังสแกน QR ผ่านแล้ว (ใช้ข้ามช่วง login) */
@@ -103,12 +116,13 @@ export function makeDynamicQrClaim(
   activityCode: string,
   dt: string,
   nowMs = Date.now(),
-  ttlSeconds = DYNAMIC_QR_CLAIM_TTL_SECONDS
+  ttlSeconds = DYNAMIC_QR_CLAIM_TTL_SECONDS,
+  scope = ''
 ): { claim: string; expiresAt: number } {
   const ttl = Math.max(60, Math.floor(ttlSeconds || DYNAMIC_QR_CLAIM_TTL_SECONDS));
   const expiresAtSec = Math.floor(nowMs / 1000) + ttl;
   const sig = createHmac('sha256', secret)
-    .update(claimPayload(activityCode, dt, expiresAtSec))
+    .update(claimPayload(activityCode, dt, expiresAtSec, scope))
     .digest('base64url')
     .slice(0, CLAIM_SIG_LEN);
   return {
@@ -123,7 +137,8 @@ export function verifyDynamicQrClaim(
   activityCode: string,
   dt: string,
   claim: string,
-  nowMs = Date.now()
+  nowMs = Date.now(),
+  scope = ''
 ): boolean {
   const raw = String(claim || '').trim();
   const token = String(dt || '').trim();
@@ -135,7 +150,7 @@ export function verifyDynamicQrClaim(
   if (Math.floor(nowMs / 1000) > expiresAtSec) return false;
 
   const expected = createHmac('sha256', secret)
-    .update(claimPayload(activityCode, token, expiresAtSec))
+    .update(claimPayload(activityCode, token, expiresAtSec, scope))
     .digest('base64url')
     .slice(0, CLAIM_SIG_LEN);
 
