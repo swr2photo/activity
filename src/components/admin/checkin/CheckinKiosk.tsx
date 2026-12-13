@@ -340,7 +340,7 @@ export default function CheckinKiosk({
           <div className="text-center">
             <p className="text-2xl font-extrabold sm:text-3xl portrait:text-xl">ยื่น QR หรือบาร์โค้ดบัตรนักศึกษาให้กล้อง</p>
             <p className="mt-1 text-sm" style={{ color: theme.muted }}>
-              ถือบัตรนิ่ง ๆ ให้อยู่กลางกรอบ ห่างจากกล้องประมาณหนึ่งฝ่ามือ — บาร์โค้ดให้หันแนวนอน
+              ถือบัตรนิ่ง ๆ ให้อยู่กลางกรอบ ห่างจากกล้องประมาณหนึ่งฝ่ามือ — บาร์โค้ดหันแนวนอนหรือแนวตั้งก็ได้ · บัตรนักศึกษาดิจิทัลให้เปิดด้านบาร์โค้ดและเพิ่มความสว่างจอ
             </p>
           </div>
           <ol className="grid w-full max-w-xl grid-cols-3 gap-2 text-center text-xs font-semibold sm:text-sm">
@@ -450,7 +450,7 @@ export default function CheckinKiosk({
               style={card}
               title="ตัวอ่าน QR/บาร์โค้ดที่เครื่องนี้ใช้"
             >
-              {engineKind === 'native' ? 'ตัวอ่าน: ในเบราว์เซอร์ · QR + บาร์โค้ด' : engineKind === 'wasm' ? 'ตัวอ่าน: ZXing · QR + บาร์โค้ด' : 'ตัวอ่าน: QR อย่างเดียว'}
+              {engineKind === 'native' ? 'ตัวอ่าน: ในเบราว์เซอร์ · QR + บาร์โค้ด' : engineKind === 'wasm' ? 'ตัวอ่าน: ZXing · QR + บาร์โค้ด' : 'ตัวอ่าน: QR + บาร์โค้ดบัตรนักศึกษา'}
             </span>
           )}
         </div>

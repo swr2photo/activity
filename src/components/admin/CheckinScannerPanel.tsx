@@ -528,7 +528,7 @@ export default function CheckinScannerPanel() {
                   />
                   <span className="absolute bottom-3 left-3 rounded-full bg-black/60 px-2.5 py-1 text-[11px] text-white">
                     {busy ? 'กำลังตรวจสอบ…' : 'วางบัตรให้อยู่ในกรอบ'}
-                    {engine === 'jsqr' && ' · QR เท่านั้น (เบราว์เซอร์นี้อ่านบาร์โค้ดไม่ได้)'}
+                    {engine === 'jsqr' && ' · บาร์โค้ดอ่านได้เฉพาะบัตรนักศึกษา (Code 128)'}
                   </span>
                 </div>
               ) : (
