@@ -20,6 +20,7 @@ import {
   PSU_AS9464_IPV4_CIDRS,
   PSU_AS9464_IPV6_CIDRS,
   PSU_COMMERCIAL_UPLINK_CIDRS,
+  PSU_FACULTY_OF_MEDICINE_CIDRS,
   suggestSubnetCidr,
   type PsuNetworkAccessSettings,
 } from '@/lib/psuNetworkAccess';
@@ -209,7 +210,9 @@ export default function PsuNetworkSettingsSection({ value, clientIp, onChange }:
                   ใช้ช่วง IP มาตรฐานของ ม.อ. (AS9464 — Sritrang’NET)
                 </Label>
                 <p className="text-[11px] text-muted-foreground">
-                  รวม {PSU_AS9464_IPV4_CIDRS.length} ช่วง IPv4, {PSU_AS9464_IPV6_CIDRS.length} ช่วง IPv6 ของ ม.อ. และ {PSU_COMMERCIAL_UPLINK_CIDRS.length} ช่วงขาออก Commercial Uplink (PSU VPN / Wi-Fi)
+                  อ้างอิง net.psu.ac.th (อัปเดต ต.ค. 2026): รวม {PSU_AS9464_IPV4_CIDRS.length} ช่วง IPv4 (PSU/UniNet/NT),{' '}
+                  {PSU_AS9464_IPV6_CIDRS.length} ช่วง IPv6, {PSU_COMMERCIAL_UPLINK_CIDRS.length} ช่วง 3BB SD-WAN และ{' '}
+                  {PSU_FACULTY_OF_MEDICINE_CIDRS.length} ช่วงคณะแพทยศาสตร์ ม.อ.
                 </p>
               </div>
               <Switch
@@ -229,12 +232,31 @@ export default function PsuNetworkSettingsSection({ value, clientIp, onChange }:
             </button>
 
             {showDefaultCidrs && (
-              <div className="mt-2.5 flex flex-wrap gap-1.5 border-t border-border/60 pt-2.5">
-                {[...PSU_AS9464_IPV4_CIDRS, ...PSU_AS9464_IPV6_CIDRS, ...PSU_COMMERCIAL_UPLINK_CIDRS].map((cidr) => (
-                  <code key={cidr} className="rounded-md bg-muted px-2 py-0.5 font-mono text-[11px] text-foreground">
-                    {cidr}
-                  </code>
-                ))}
+              <div className="mt-2.5 space-y-2 border-t border-border/60 pt-2.5">
+                <div className="flex flex-wrap gap-1.5">
+                  {[
+                    ...PSU_AS9464_IPV4_CIDRS,
+                    ...PSU_AS9464_IPV6_CIDRS,
+                    ...PSU_COMMERCIAL_UPLINK_CIDRS,
+                    ...PSU_FACULTY_OF_MEDICINE_CIDRS,
+                  ].map((cidr) => (
+                    <code key={cidr} className="rounded-md bg-muted px-2 py-0.5 font-mono text-[11px] text-foreground">
+                      {cidr}
+                    </code>
+                  ))}
+                </div>
+                <p className="text-[11px] text-muted-foreground">
+                  ที่มา:{' '}
+                  <a
+                    href="https://net.psu.ac.th/local/backbone/psu-pub-ip.jpg"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="font-medium text-primary hover:underline"
+                  >
+                    net.psu.ac.th (Public IP Address — ต.ค. 2026)
+                  </a>{' '}
+                  · ช่วง NT และ 3BB ใช้ตามสัญญา 1 ต.ค. 2026 – 30 ก.ย. 2027
+                </p>
               </div>
             )}
           </div>

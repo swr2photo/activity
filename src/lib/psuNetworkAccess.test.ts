@@ -103,6 +103,34 @@ test('evaluateNetworkAccess ตัดสินใจอนุญาต/บล็
   assert.equal(rOther3bb.allowed, false);
   assert.equal(rOther3bb.reason, 'outside_psu_network');
 
+  // 1d) คณะแพทยศาสตร์ ม.อ. (61.19.201.0/26 และ 61.19.201.128/26 จาก net.psu.ac.th) -> ผ่าน, ช่องว่างนอก /26 -> บล็อก
+  const rMed1 = evaluateNetworkAccess({
+    settings: strictPsu,
+    clientIp: '61.19.201.42',
+    host: 'event.psuscc.club',
+    pathname: '/activities',
+  });
+  assert.equal(rMed1.allowed, true);
+  assert.equal(rMed1.matchedRule, '61.19.201.0/26');
+
+  const rMed2 = evaluateNetworkAccess({
+    settings: strictPsu,
+    clientIp: '61.19.201.155',
+    host: 'event.psuscc.club',
+    pathname: '/activities',
+  });
+  assert.equal(rMed2.allowed, true);
+  assert.equal(rMed2.matchedRule, '61.19.201.128/26');
+
+  const rMedGap = evaluateNetworkAccess({
+    settings: strictPsu,
+    clientIp: '61.19.201.64',
+    host: 'event.psuscc.club',
+    pathname: '/activities',
+  });
+  assert.equal(rMedGap.allowed, false);
+  assert.equal(rMedGap.reason, 'outside_psu_network');
+
   // 2) นศ. ต่อเน็ตมือถือ 4G/5G นอก ม.อ. -> บล็อก
   const rOutside = evaluateNetworkAccess({
     settings: strictPsu,

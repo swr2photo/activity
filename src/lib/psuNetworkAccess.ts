@@ -5,37 +5,47 @@
  * ฟังก์ชันบริสุทธิ์ — ใช้ได้ทั้งใน Next.js 16 proxy.ts, API, Admin UI และ unit tests
  */
 
-/** ช่วง IP ทางการของมหาวิทยาลัยสงขลานครินทร์ (AS9464 — PSU-TH-AS-AP / Sritrang'NET) */
+/**
+ * ช่วง IP ทางการของมหาวิทยาลัยสงขลานครินทร์ (AS9464 — PSU-TH-AS-AP / Sritrang'NET)
+ * อ้างอิง: https://net.psu.ac.th/local/backbone/psu-pub-ip.jpg (Last Update: Oct 2026)
+ * - PSU: 192.100.77.0/24, 202.12.73.0/24, 202.12.74.0/24
+ * - ISP1 (UniNet): 202.29.144.0/21 (ครอบคลุม 202.29.144.0 – 202.29.151.255)
+ * - ISP2 (NT): 122.154.60.0/23 (สัญญา 1 ต.ค. 2026 – 30 ก.ย. 2027)
+ */
 export const PSU_AS9464_IPV4_CIDRS: readonly string[] = [
-  '122.154.60.0/23',
   '192.100.77.0/24',
   '202.12.73.0/24',
   '202.12.74.0/24',
-  '202.29.144.0/24',
-  '202.29.145.0/24',
-  '202.29.146.0/23',
-  '202.29.148.0/22',
+  '202.29.144.0/21',
+  '122.154.60.0/23',
 ];
 
+/** Global IPv6 ทางการของ ม.อ. (UniNet + NT สัญญา 1 ต.ค. 2026 – 30 ก.ย. 2027) */
 export const PSU_AS9464_IPV6_CIDRS: readonly string[] = [
   '2001:3c8:9009::/48',
   '2001:c38:9718::/48',
 ];
 
 /**
- * ช่วง IP ขาออก Commercial Uplink (AWN/3BB Leased Line · AS45758) ที่เกตเวย์ ม.อ. (192.168.0.114)
- * ใช้ Load-Balance ร่วมกับ AS9464 (ยืนยันจาก hop 5 gateway 110.164.246.1, NAT 110.164.246.195 บน PSU Wi-Fi
- * และ 110.164.247.24 / 2403:6200:7802::/48 บน PSU VPN / PSU Wi-Fi)
+ * ช่วง IP ขาออก ISP3 (3BB / AWN Leased Line · AS45758) ผ่าน SD-WAN ของ ม.อ.
+ * อ้างอิง: https://net.psu.ac.th/local/backbone/psu-pub-ip.jpg (สัญญา 1 ต.ค. 2026 – 30 ก.ย. 2027)
  */
 export const PSU_COMMERCIAL_UPLINK_CIDRS: readonly string[] = [
   '110.164.246.0/23',
   '2403:6200:7802::/48',
 ];
 
+/** ช่วง Public IPv4 ของคณะแพทยศาสตร์ ม.อ. (Faculty of Medicine @PSU — จากตารางทางการ net.psu.ac.th) */
+export const PSU_FACULTY_OF_MEDICINE_CIDRS: readonly string[] = [
+  '61.19.201.0/26',
+  '61.19.201.128/26',
+];
+
 export const PSU_AS9464_CIDRS: readonly string[] = [
   ...PSU_AS9464_IPV4_CIDRS,
   ...PSU_AS9464_IPV6_CIDRS,
   ...PSU_COMMERCIAL_UPLINK_CIDRS,
+  ...PSU_FACULTY_OF_MEDICINE_CIDRS,
 ];
 
 type CompiledRule =
