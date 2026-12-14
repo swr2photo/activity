@@ -233,6 +233,8 @@ export interface Activity {
   bannerTintColor?: string;
   bannerTintOpacity?: number;
   location?: string;
+  /** ห้อง / จุดจัดกิจกรรมจริง */
+  venueRoom?: string;
   startDateTime?: Date;
   endDateTime?: Date;
   checkInRadius?: number;
@@ -351,6 +353,7 @@ const mapApiActivity = (data: Record<string, any>): Activity => ({
   bannerTintColor: data.bannerTintColor,
   bannerTintOpacity: data.bannerTintOpacity,
   location: data.location,
+  venueRoom: data.venueRoom,
   startDateTime: toDateSafe(data.startDateTime),
   endDateTime: toDateSafe(data.endDateTime),
   checkInRadius: data.checkInRadius ?? 50,
@@ -410,10 +413,11 @@ export const subscribeActivities = (
   cb: (activities: Activity[]) => void
 ): () => void => {
   let cancelled = false;
-  const load = async () => {
+  const load = async (fresh = true) => {
     try {
-      const list =
-        department === 'all'
+      const list = !fresh
+        ? await getActivitiesByDepartment(department)
+        : department === 'all'
           ? await loadAllActivities()
           : await loadActivitiesByDepartment(department);
       if (!cancelled) cb(list);
@@ -422,7 +426,8 @@ export const subscribeActivities = (
     }
   };
 
-  void load();
+  // ครั้งแรกใช้ผลร่วมกับส่วนอื่นที่เพิ่งโหลด (แดชบอร์ด ฯลฯ) — ไม่ยิงคำขอซ้ำตอนเปิดหน้า
+  void load(false);
   const listener = () => {
     void load();
   };
@@ -488,6 +493,7 @@ export type CreateActivityInput = {
   bannerUrl?: string;
   bannerAspect?: 'cover' | 'contain';
   location?: string;
+  venueRoom?: string;
   startDateTime?: Date;
   endDateTime?: Date;
   checkInRadius?: number;
@@ -639,7 +645,8 @@ const ACTIVITY_COMPARE_FIELDS: { key: string; label: string }[] = [
   { key: 'activityName', label: 'ชื่อกิจกรรม' },
   { key: 'headerTitle', label: 'หัวข้อส่วนหัว' },
   { key: 'description', label: 'รายละเอียด' },
-  { key: 'location', label: 'สถานที่' },
+  { key: 'venueRoom', label: 'ห้อง / จุดจัดกิจกรรม' },
+  { key: 'location', label: 'ตำแหน่งบนแผนที่' },
   { key: 'latitude', label: 'ละติจูด' },
   { key: 'longitude', label: 'ลองจิจูด' },
   { key: 'checkInRadius', label: 'รัศมีเช็คอิน (ม.)' },

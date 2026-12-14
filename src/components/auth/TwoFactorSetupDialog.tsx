@@ -32,6 +32,7 @@ import { Spinner } from '@/components/ui/spinner';
 import SccMascot from '@/components/graphics/SccMascot';
 import { useSnackbar } from '@/lib/toast';
 import { cn } from '@/lib/utils';
+import { Skeleton } from '@/components/ui/skeleton';
 
 export type TwoFactorStatus = {
   enabled: boolean;
@@ -322,9 +323,10 @@ export default function TwoFactorSetupDialog({
         )}
 
         {loading && !status ? (
-          <div className="flex flex-col items-center justify-center gap-2 py-10">
-            <Spinner size="default" />
-            <p className="text-sm text-muted-foreground">กำลังตรวจสอบสถานะความปลอดภัย...</p>
+          <div className="space-y-3 py-4" aria-busy="true" aria-label="กำลังตรวจสอบสถานะความปลอดภัย">
+            <Skeleton className="h-16 w-full rounded-2xl" />
+            <Skeleton className="h-16 w-full rounded-2xl" />
+            <Skeleton className="h-10 w-1/2 rounded-xl" />
           </div>
         ) : step === 'overview' ? (
           <div className="space-y-4">

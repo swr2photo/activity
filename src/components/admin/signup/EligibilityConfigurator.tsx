@@ -13,7 +13,6 @@ import {
   GraduationCap,
   Plus,
   SlidersHorizontal,
-  UserCheck,
   X,
   XCircle,
 } from 'lucide-react';
@@ -33,6 +32,7 @@ import {
   type PsuAccountType,
 } from '@/lib/signupEligibility';
 import { Field, Segmented, firstYearCohort, yearLabel } from './shared';
+import { AllowListPanel } from '@/components/admin/AllowListPanel';
 
 const MODE_CARDS: {
   value: Eligibility;
@@ -99,7 +99,6 @@ export default function EligibilityConfigurator({
   const [customCohort, setCustomCohort] = useState('');
   const [customFaculty, setCustomFaculty] = useState('');
   const [customDomain, setCustomDomain] = useState('');
-  const [allowInput, setAllowInput] = useState('');
   const [denyInput, setDenyInput] = useState('');
   const [showAdvanced, setShowAdvanced] = useState(() =>
     Boolean(rules.allowList?.length || rules.denyList?.length || rules.ineligibleMessage)
@@ -181,12 +180,6 @@ export default function EligibilityConfigurator({
   // ── Allowlist / Denylist helpers ──
   const allowList = rules.allowList ?? [];
   const denyList = rules.denyList ?? [];
-  const addAllowTokens = () => {
-    const tokens = parseIdentifierTokens(allowInput);
-    if (!tokens.length) return;
-    patchRules({ allowList: Array.from(new Set([...allowList, ...tokens])).slice(0, 300) });
-    setAllowInput('');
-  };
   const addDenyTokens = () => {
     const tokens = parseIdentifierTokens(denyInput);
     if (!tokens.length) return;
@@ -195,7 +188,6 @@ export default function EligibilityConfigurator({
   };
 
   const advancedCount =
-    (allowList.length > 0 ? 1 : 0) +
     (denyList.length > 0 ? 1 : 0) +
     (rules.ineligibleMessage ? 1 : 0);
 
@@ -562,6 +554,13 @@ export default function EligibilityConfigurator({
         )}
       </div>
 
+      {/* 2.5) เลือกบุคคลที่สมัครได้ (ค้นจากรายชื่อในระบบ) */}
+      <AllowListPanel
+        list={allowList}
+        only={Boolean(rules.allowListOnly)}
+        onChange={({ list, only }) => patchRules({ allowList: list, allowListOnly: only || undefined })}
+      />
+
       {/* 3) Advanced Exceptions & Custom Rejection Message (Collapsible) */}
       <div className="rounded-2xl border border-border/80 bg-background/60">
         <button
@@ -585,62 +584,6 @@ export default function EligibilityConfigurator({
 
         {showAdvanced && (
           <div className="space-y-4 border-t border-border/70 p-4">
-            {/* Allowlist */}
-            <Field
-              label="อนุญาตเป็นกรณีพิเศษ (Allowlist)"
-              hint="ใส่รหัสนักศึกษาหรืออีเมลที่ต้องการให้สมัครได้เสมอ แม้ไม่ตรงเงื่อนไขหลัก (วางหลายรายการคั่นด้วยเว้นวรรคหรือจุลภาคได้)"
-            >
-              <div className="flex flex-col gap-2 sm:flex-row">
-                <Input
-                  value={allowInput}
-                  placeholder="เช่น 6510210001, advisor@psu.ac.th"
-                  className="h-9 rounded-xl bg-background text-xs"
-                  onChange={(e) => setAllowInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      addAllowTokens();
-                    }
-                  }}
-                />
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  className="h-9 shrink-0 rounded-xl bg-background px-3 text-xs text-emerald-600 dark:text-emerald-400"
-                  disabled={parseIdentifierTokens(allowInput).length === 0}
-                  onClick={addAllowTokens}
-                >
-                  <UserCheck className="h-3.5 w-3.5" />
-                  อนุญาตพิเศษ
-                </Button>
-              </div>
-              {allowList.length > 0 && (
-                <div className="mt-2 flex flex-wrap gap-1.5">
-                  {allowList.map((item) => (
-                    <span
-                      key={item}
-                      className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 font-mono text-[11px] font-medium text-emerald-700 dark:text-emerald-300"
-                    >
-                      {item}
-                      <button
-                        type="button"
-                        aria-label={`ลบ ${item}`}
-                        onClick={() =>
-                          patchRules({
-                            allowList: allowList.filter((x) => x !== item),
-                          })
-                        }
-                        className="rounded p-0.5 hover:bg-emerald-500/20 cursor-pointer"
-                      >
-                        <X className="h-3 w-3" />
-                      </button>
-                    </span>
-                  ))}
-                </div>
-              )}
-            </Field>
-
             {/* Denylist */}
             <Field
               label="ไม่อนุญาต / ยกเว้นรายบุคคล (Denylist)"

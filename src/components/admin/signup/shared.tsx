@@ -52,6 +52,7 @@ export const toPayload = (f: SignupForm) => ({
   eventStartsAt: f.eventStartsAt,
   eventEndsAt: f.eventEndsAt,
   eventLocation: f.eventLocation,
+  eventRoom: f.eventRoom,
   eventMapUrl: f.eventMapUrl,
   eventDress: f.eventDress,
   eventBring: f.eventBring,
@@ -127,7 +128,7 @@ export function Group({
   return (
     <section className={cn('rounded-2xl border border-border bg-card/60 p-4 sm:p-5', className)}>
       <header className="mb-4 flex items-start gap-3">
-        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">{icon}</span>
+        <span className="flex h-6 shrink-0 items-center text-primary [&_svg]:h-5 [&_svg]:w-5">{icon}</span>
         <div className="min-w-0">
           <h3 className="font-bold leading-tight">{title}</h3>
           {description && <p className="mt-0.5 text-xs text-muted-foreground">{description}</p>}

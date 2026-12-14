@@ -23,7 +23,6 @@ import {
   X,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Spinner } from '@/components/ui/spinner';
 import {
   Tooltip,
   TooltipContent,
@@ -31,6 +30,7 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
+import { Skeleton } from '@/components/ui/skeleton';
 
 export interface GeofenceMapProps {
   center: { lat: number; lng: number };
@@ -335,10 +335,8 @@ const GeofenceMap: React.FC<GeofenceMapProps> = ({
         className={cn(shellClass, 'grid place-items-center')}
         style={{ minHeight: mapHeight }}
       >
-        <div className="flex flex-col items-center gap-3">
-          <Spinner size="lg" />
-          <p className="text-sm text-muted-foreground">กำลังโหลดแผนที่…</p>
-        </div>
+        <Skeleton className="absolute inset-0 h-full w-full rounded-[inherit]" aria-label="กำลังโหลดแผนที่" />
+        <p className="relative text-sm font-semibold text-muted-foreground">กำลังโหลดแผนที่…</p>
       </div>
     );
   }
@@ -475,10 +473,7 @@ const GeofenceMap: React.FC<GeofenceMapProps> = ({
 
           {isLoadingRoute && (
             <div className="absolute inset-0 z-[4] grid place-items-center bg-white/55 backdrop-blur-sm">
-              <div className="flex flex-col items-center gap-2">
-                <Spinner size="lg" />
-                <p className="text-xs font-bold">กำลังค้นหาเส้นทาง…</p>
-              </div>
+              <p className="animate-pulse rounded-full bg-white/80 px-3 py-1.5 text-xs font-bold shadow">กำลังค้นหาเส้นทาง…</p>
             </div>
           )}
         </div>

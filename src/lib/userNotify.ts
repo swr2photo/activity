@@ -171,6 +171,7 @@ export async function notifySignupSubmitted(p: {
     name,
     formTitle: form.title,
     when: eventWhenShort(form.eventStartsAt, form.eventEndsAt),
+    room: form.eventRoom,
     location: form.eventLocation,
     statusText,
     card: holder ? { serial: holder.serial, nickname: holder.nickname, role: holder.roleLabel || ROLE_LABEL[holder.role] } : null,

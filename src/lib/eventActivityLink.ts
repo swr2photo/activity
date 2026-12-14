@@ -7,6 +7,7 @@ import { revalidateTag } from 'next/cache';
 import { getSql } from '@/lib/db';
 import { publishRealtime, RealtimeChannel } from '@/lib/realtime';
 import { triggerEventSheetAutoSync } from '@/lib/googleSheetsSync';
+import { venueLabel } from '@/lib/eventDetails';
 import {
   computeLinkedActivitySummary,
   normalizeLinkedActivityCode,
@@ -24,6 +25,7 @@ type ActivityDbRow = {
   start_date_time: string | null;
   end_date_time: string | null;
   location: string | null;
+  venue_room: string | null;
   department: string | null;
   sessions: unknown;
   survey_config: unknown;
@@ -89,7 +91,7 @@ export async function getLinkedActivitySummaryForUser(
   const sql = getSql();
   const [act] = (await sql`
     select id, activity_code, activity_name, custom_code, is_active,
-           start_date_time, end_date_time, location, department, sessions, survey_config
+           start_date_time, end_date_time, location, venue_room, department, sessions, survey_config
     from activities
     where upper(activity_code) = ${code}
     limit 1
@@ -143,7 +145,7 @@ export async function getLinkedActivitySummaryForUser(
     isActive: act.is_active,
     startDateTime: act.start_date_time,
     endDateTime: act.end_date_time,
-    location: act.location,
+    location: venueLabel(act.venue_room as string | null, act.location as string | null) ?? act.location,
     sessions: Array.isArray(act.sessions) ? (act.sessions as Array<{ startDateTime?: unknown; endDateTime?: unknown }>) : [],
     surveyConfig:
       act.survey_config && typeof act.survey_config === 'object'
@@ -203,7 +205,7 @@ export async function getLinkedActivityMapForSignups(
   const [rawActRows, rawRecRows, rawSurveyRows] = await Promise.all([
     sql`
       select id, activity_code, activity_name, custom_code, is_active,
-             start_date_time, end_date_time, location, department, sessions, survey_config
+             start_date_time, end_date_time, location, venue_room, department, sessions, survey_config
       from activities
       where upper(activity_code) = any(${codes}::text[])
     `,
@@ -259,7 +261,7 @@ export async function getLinkedActivityMapForSignups(
         isActive: act.is_active,
         startDateTime: act.start_date_time,
         endDateTime: act.end_date_time,
-        location: act.location,
+        location: venueLabel(act.venue_room as string | null, act.location as string | null) ?? act.location,
         sessions: Array.isArray(act.sessions) ? (act.sessions as Array<{ startDateTime?: unknown; endDateTime?: unknown }>) : [],
         surveyConfig:
           act.survey_config && typeof act.survey_config === 'object'

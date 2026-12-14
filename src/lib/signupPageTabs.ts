@@ -25,6 +25,8 @@ export type SignupTabItem = {
 export type SignupTabContext = {
   isAuthenticated: boolean;
   authLoading: boolean;
+  /** ปิดรับสมัครแล้ว — ปุ่มเข้าสู่ระบบไม่ใช่ "เพื่อสมัคร" แต่เพื่อดูใบสมัคร/บัตรของตัวเอง */
+  registrationClosed?: boolean;
   showForm: boolean;
   editing: boolean;
   hasActiveApp: boolean;
@@ -66,7 +68,7 @@ export function buildSignupTabs(ctx: SignupTabContext): SignupTabItem[] {
 
   // 2. ยังไม่เข้าสู่ระบบ
   if (!ctx.authLoading && !ctx.isAuthenticated) {
-    tabs.push({ id: 'login', label: 'เข้าสู่ระบบสมัคร' });
+    tabs.push({ id: 'login', label: ctx.registrationClosed ? 'เข้าสู่ระบบ' : 'เข้าสู่ระบบสมัคร' });
     if (ctx.hasDetailsOrContact) {
       tabs.push({ id: 'details', label: 'รายละเอียดงาน' });
     }

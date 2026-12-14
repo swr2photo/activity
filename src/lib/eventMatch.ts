@@ -278,8 +278,9 @@ export async function listPairs(eventKey: string) {
     select m.id, m.published,
            j.id as junior_id, j.form_id as junior_form_id, j.student_id as junior_sid,
            j.title as junior_title, j.first_name as junior_first, j.last_name as junior_last,
-           j.answers as junior_answers, j.other_answers as junior_other_answers,
-           s.id as senior_id, s.student_id as senior_sid, s.title as senior_title, s.first_name as senior_first, s.last_name as senior_last
+           j.answers as junior_answers, j.other_answers as junior_other_answers, j.checked_in_at as junior_checked_in_at,
+           s.id as senior_id, s.student_id as senior_sid, s.title as senior_title, s.first_name as senior_first, s.last_name as senior_last,
+           s.checked_in_at as senior_checked_in_at
     from event_matches m
     join signup_applications j on j.id = m.junior_app_id
     join signup_applications s on s.id = m.senior_app_id
@@ -311,6 +312,9 @@ export async function listPairs(eventKey: string) {
       junior_nickname: extras.nickname,
       junior_contacts: extras.contacts,
       junior_cs_no: csNumbers.get(Number(r.junior_id)) ?? null,
+      /** เวลาเช็กอินเข้างาน (null = ยังไม่มา) */
+      junior_checked_in_at: toIso(r.junior_checked_in_at),
+      senior_checked_in_at: toIso(r.senior_checked_in_at),
       senior_id: r.senior_id,
       senior_sid: r.senior_sid,
       senior_title: r.senior_title,
@@ -321,6 +325,7 @@ export async function listPairs(eventKey: string) {
 }
 
 const fullName = (t: string | null, f: string | null, l: string | null) => `${t ?? ''}${f ?? ''} ${l ?? ''}`.trim();
+const toIso = (v: unknown): string | null => (v ? new Date(v as string).toISOString() : null);
 
 /** คำใบ้จากคำตอบของพี่ตามคำถามที่ฟอร์มพี่กำหนดเป็นคำใบ้ */
 function cluesOf(seniorForm: SignupForm, answers: Record<string, any>, other: Record<string, string>) {
@@ -521,13 +526,15 @@ export async function getMyMatch(appId: number, role: string, eventKey: string |
         photoUrl: revealed ? (photoMap.get('senior') ?? null) : null,
         contacts: revealed ? seniorExtras.contacts : [],
         clues: seniorForm ? cluesOf(seniorForm, m.answers || {}, m.other_answers || {}) : [],
+        /** พี่เช็กอินเข้างานแล้วหรือยัง (บอกได้ก่อนเฉลย — ไม่เปิดเผยว่าเป็นใคร) */
+        checkedInAt: toIso(m.senior_checked_in_at),
       },
     } as const;
   }
 
   const rows = (await sql`
     select m.published, m.found_at, j.id as junior_app_id, j.firebase_uid, j.email,
-           j.title, j.first_name, j.last_name, j.student_id,
+           j.title, j.first_name, j.last_name, j.student_id, j.checked_in_at,
            j.answers, j.other_answers, j.form_id
     from event_matches m join signup_applications j on j.id = m.junior_app_id
     where m.event_key = ${eventKey} and m.senior_app_id = ${appId}
@@ -574,6 +581,8 @@ export async function getMyMatch(appId: number, role: string, eventKey: string |
         photoUrl: photoMap.get(String(r.junior_app_id)) ?? null,
         contacts: extras.contacts,
         foundAt: r.found_at ? new Date(r.found_at).toISOString() : null,
+        /** น้องเช็กอินเข้างานแล้วหรือยัง */
+        checkedInAt: toIso(r.checked_in_at),
         csNo: csNumbers.get(Number(r.junior_app_id)) ?? null,
       };
     })

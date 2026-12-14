@@ -25,6 +25,7 @@ import { FileText } from 'lucide-react';
 import {
   Tooltip, TooltipContent, TooltipProvider, TooltipTrigger,
 } from '@/components/ui/tooltip';
+import { ListSkeleton } from '@/components/ui/loading-skeletons';
 
 type Props = {
   currentAdmin: AdminProfile;
@@ -203,10 +204,7 @@ export default function AdminLogsPanel({ currentAdmin }: Props) {
         {/* Mobile cards */}
         <div className="md:hidden space-y-3">
           {loading && logs.length === 0 ? (
-            <div className="flex flex-col items-center gap-2 py-10">
-              <span className="h-5 w-5 animate-spin rounded-full border-2 border-primary border-t-transparent" />
-              <span className="text-sm text-muted-foreground">กำลังโหลดข้อมูล...</span>
-            </div>
+            <ListSkeleton rows={4} />
           ) : filtered.length === 0 ? (
             <p className="py-10 text-center text-muted-foreground text-sm">ไม่พบข้อมูลที่ตรงกับคำค้นหา</p>
           ) : (
@@ -247,10 +245,7 @@ export default function AdminLogsPanel({ currentAdmin }: Props) {
               {loading && logs.length === 0 ? (
                 <TableRow>
                   <TableCell colSpan={4} className="py-10 text-center">
-                    <div className="flex flex-col items-center gap-2">
-                      <span className="h-5 w-5 animate-spin rounded-full border-2 border-primary border-t-transparent" />
-                      <span className="text-sm text-muted-foreground">กำลังโหลดข้อมูล...</span>
-                    </div>
+                    <ListSkeleton rows={3} />
                   </TableCell>
                 </TableRow>
               ) : filtered.length === 0 ? (

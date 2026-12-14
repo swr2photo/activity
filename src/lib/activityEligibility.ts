@@ -23,6 +23,8 @@ export type ActivityAccessRules = {
   requireRoster: boolean;
   allowList: string[];
   denyList: string[];
+  /** รับเฉพาะคนใน allowList เท่านั้น (คนอื่นลงทะเบียนไม่ได้ แม้ตรงเงื่อนไขอื่น) */
+  allowListOnly: boolean;
 };
 
 export type PublicActivityAccessRules = Omit<ActivityAccessRules, 'allowList' | 'denyList'>;
@@ -37,6 +39,7 @@ export const DEFAULT_ACTIVITY_ACCESS_RULES: ActivityAccessRules = {
   requireRoster: false,
   allowList: [],
   denyList: [],
+  allowListOnly: false,
 };
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -73,8 +76,9 @@ export function normalizeActivityAccessRules(raw: unknown): ActivityAccessRules 
     audience,
     allowedPrefixes: cleanStringList(r.allowedPrefixes, 20, (s) => s, /^\d{1,6}$/),
     requireRoster: r.requireRoster === true,
-    allowList: cleanStringList(r.allowList, 500, (s) => s.toLowerCase().slice(0, 160)),
+    allowList: cleanStringList(r.allowList, 2000, (s) => s.toLowerCase().slice(0, 160)),
     denyList: cleanStringList(r.denyList, 500, (s) => s.toLowerCase().slice(0, 160)),
+    allowListOnly: r.allowListOnly === true,
   };
 }
 
@@ -85,7 +89,8 @@ export function hasCustomActivityAccessRules(rules: ActivityAccessRules): boolea
     rules.allowedPrefixes.length > 0 ||
     rules.requireRoster ||
     rules.allowList.length > 0 ||
-    rules.denyList.length > 0
+    rules.denyList.length > 0 ||
+    rules.allowListOnly
   );
 }
 
@@ -100,6 +105,7 @@ export function publicActivityAccessRules(raw: unknown): PublicActivityAccessRul
     audience: r.audience,
     allowedPrefixes: r.allowedPrefixes,
     requireRoster: r.requireRoster,
+    allowListOnly: r.allowListOnly,
   };
 }
 
@@ -117,6 +123,8 @@ export function describeActivityAccessRules(
   opts: { requiresUniversityLogin?: boolean; formTitles?: string[] } = {}
 ): string {
   const parts: string[] = [];
+
+  if (rules.allowListOnly) parts.push('เฉพาะรายชื่อที่ผู้จัดกำหนด');
 
   if (rules.requirePreSignup) {
     const scope =
@@ -169,6 +177,7 @@ export type ActivityAccessVerdict = {
     | 'OK'
     | 'ALLOW_LIST'
     | 'DENY_LIST'
+    | 'NOT_IN_ALLOW_LIST'
     | 'UNIVERSITY_ONLY'
     | 'PSU_STUDENT_ONLY'
     | 'EXTERNAL_ONLY'
@@ -216,6 +225,16 @@ export function evaluateActivityAccess(input: EvaluateActivityAccessInput): Acti
   // 2) allowList อนุญาตเป็นกรณีพิเศษ (เช่น Walk-in / สต๊าฟ)
   if (matchesIdentityList(rules.allowList, email, studentId)) {
     return { eligible: true, code: 'ALLOW_LIST', reason: null, summary };
+  }
+
+  // 2.1) โหมดรับเฉพาะรายชื่อ: ไม่อยู่ในรายชื่อ = ลงทะเบียนไม่ได้
+  if (rules.allowListOnly) {
+    return {
+      eligible: false,
+      code: 'NOT_IN_ALLOW_LIST',
+      reason: 'กิจกรรมนี้เปิดให้เฉพาะรายชื่อที่ผู้จัดกำหนดไว้ — ติดต่อผู้จัดหากคิดว่าควรมีชื่อของคุณ',
+      summary,
+    };
   }
 
   // 3) ตรวจกลุ่มผู้ใช้ (Audience / University Login)

@@ -236,6 +236,8 @@ export function buildDemoMatch(
           nickname: 'ฟ้า',
           photoUrl: demoPhotoUrl,
           contacts: toCardContacts('instagram user', 'IG: doralaikon_th'),
+          // ตัวอย่าง: น้องคนแรกเช็กอินแล้ว คนอื่นยังไม่มา
+          checkedInAt: new Date(Date.now() - 25 * 60_000).toISOString(),
         },
         {
           name: 'นายธนกฤต ทดสอบ',

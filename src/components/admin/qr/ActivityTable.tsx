@@ -85,10 +85,10 @@ const ActivityActionButtons = React.memo(function ActivityActionButtons({
   return (
     <div className="flex flex-wrap items-center justify-end gap-0.5">
       <Button variant="ghost" size="icon" className={btn} onClick={() => onViewParticipants(a.activityCode)} title="ดูผู้เข้าร่วม" aria-label="ดูผู้เข้าร่วม">
-        <Users className="mi mi-pop h-4 w-4 text-sky-600 dark:text-sky-400" />
+        <Users className="mi mi-pop h-4 w-4 text-primary " />
       </Button>
       <Button variant="ghost" size="icon" className={btn} onClick={() => onViewRegistration(a.activityCode)} title="ดูหน้าลงทะเบียน" aria-label="ดูหน้าลงทะเบียน">
-        <LinkIcon className="mi mi-nudge h-4 w-4 text-blue-500" />
+        <LinkIcon className="mi mi-nudge h-4 w-4 text-primary" />
       </Button>
       <Button
         variant="ghost"
@@ -98,7 +98,7 @@ const ActivityActionButtons = React.memo(function ActivityActionButtons({
         title="เปิดจอ QR หน้างาน (เลือกธีมได้)"
         aria-label="เปิดจอ QR หน้างาน"
       >
-        <MonitorPlay className="mi mi-pulse h-4 w-4 text-purple-500" />
+        <MonitorPlay className="mi mi-pulse h-4 w-4 text-primary" />
       </Button>
       <Button variant="ghost" size="icon" className={btn} onClick={(e) => onDownload(e, a)} title="ดาวน์โหลด QR/รูป" aria-label="ดาวน์โหลด QR/รูป">
         <Download className="mi mi-bounce h-4 w-4 text-emerald-500" />
@@ -237,7 +237,7 @@ function AdminActivityCard({
         )}
         <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-black/10 to-transparent" />
 
-        <Badge variant={s.variant as any} className="absolute left-3 top-3 gap-1.5 border border-white/25 bg-white/90 text-[11px] font-bold shadow dark:bg-slate-950/80">
+        <Badge variant={s.variant as any} className="absolute left-3 top-3 gap-1.5 border border-white/25 bg-white/90 text-[11px] font-bold shadow ">
           <span className="relative flex h-2 w-2">
             {s.key === 'live' && <span className="absolute inset-0 animate-ping rounded-full bg-emerald-500 opacity-60" />}
             <span className={cn('relative h-2 w-2 rounded-full', STATUS_RING[s.key])} />
@@ -250,7 +250,7 @@ function AdminActivityCard({
 
         {start && (
           <div className="absolute bottom-3 left-3 flex items-end gap-2 text-white">
-            <div className="flex h-11 w-10 flex-col items-center justify-center overflow-hidden rounded-xl bg-white text-slate-900 shadow-lg transition-transform duration-500 group-hover:-translate-y-0.5 group-hover:rotate-[-4deg]">
+            <div className="flex h-11 w-10 flex-col items-center justify-center overflow-hidden rounded-xl bg-card text-foreground shadow-lg transition-transform duration-500 group-hover:-translate-y-0.5 group-hover:rotate-[-4deg]">
               <span className="w-full bg-brand-gradient py-0.5 text-center text-[9px] font-bold leading-none text-white">
                 {formatThai(start, { month: 'short' })}
               </span>
@@ -269,11 +269,22 @@ function AdminActivityCard({
           <h3 className="line-clamp-2 text-[0.95rem] font-bold leading-snug text-foreground transition-colors group-hover:text-primary">
             {a.activityName}
           </h3>
-          {a.location && (
-            <p className="mt-1 flex items-center gap-1 truncate text-xs text-muted-foreground">
-              <MapPin className="h-3.5 w-3.5 shrink-0" />
-              <span className="truncate">{a.location}</span>
-            </p>
+          {(a.venueRoom?.trim() || a.location?.trim()) && (
+            <div className="mt-1 flex items-start gap-1 text-xs text-muted-foreground">
+              <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              <div className="min-w-0">
+                {a.venueRoom?.trim() ? (
+                  <>
+                    <p className="truncate font-semibold text-foreground/90">{a.venueRoom.trim()}</p>
+                    {a.location?.trim() && a.location.trim() !== a.venueRoom.trim() && (
+                      <p className="truncate text-[11px] text-muted-foreground">แผนที่: {a.location.trim()}</p>
+                    )}
+                  </>
+                ) : (
+                  <p className="truncate">{a.location?.trim()}</p>
+                )}
+              </div>
+            </div>
           )}
         </div>
 
@@ -430,10 +441,21 @@ export const ActivityTable = React.memo(function ActivityTable({
                       <TableCell>
                         <div className="font-semibold text-base break-words">{a.activityName}</div>
                         <div className="mt-1 text-sm text-muted-foreground">{deptLabel(a.department)}</div>
-                        {a.location && (
-                          <div className="mt-1 flex items-center gap-1 text-xs text-muted-foreground">
-                            <MapPin className="h-3.5 w-3.5" />
-                            {a.location}
+                        {(a.venueRoom?.trim() || a.location?.trim()) && (
+                          <div className="mt-1 flex items-start gap-1 text-xs text-muted-foreground">
+                            <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                            <div className="min-w-0">
+                              {a.venueRoom?.trim() ? (
+                                <>
+                                  <div className="font-medium text-foreground/90">{a.venueRoom.trim()}</div>
+                                  {a.location?.trim() && a.location.trim() !== a.venueRoom.trim() && (
+                                    <div className="text-[11px] text-muted-foreground">แผนที่: {a.location.trim()}</div>
+                                  )}
+                                </>
+                              ) : (
+                                <div>{a.location?.trim()}</div>
+                              )}
+                            </div>
                           </div>
                         )}
                         <div className="mt-2 space-y-0.5 text-xs text-muted-foreground lg:hidden">

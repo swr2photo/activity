@@ -22,7 +22,7 @@ import { backOrder, paginate, PRINT_SIZES, printScale, sheetGrid, type PrintSize
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Progress } from '@/components/ui/progress';
-import { Spinner } from '@/components/ui/spinner';
+import { ListSkeleton, PageSkeleton } from '@/components/ui/loading-skeletons';
 
 type Entry = {
   key: string;
@@ -185,9 +185,7 @@ export default function PrintCardsClient() {
 
   if (user === undefined) {
     return (
-      <div className="flex min-h-screen items-center justify-center">
-        <Spinner size="lg" />
-      </div>
+      <PageSkeleton />
     );
   }
   if (!user) {
@@ -349,9 +347,7 @@ export default function PrintCardsClient() {
             {loadError ? (
               <p className="text-sm font-semibold text-rose-600">{loadError}</p>
             ) : !entries ? (
-              <div className="flex justify-center py-6">
-                <Spinner />
-              </div>
+              <ListSkeleton rows={4} className="py-2" />
             ) : (
               <ul className="max-h-[50vh] space-y-0.5 overflow-y-auto pr-1">
                 {visible.map((e) => (

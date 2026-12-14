@@ -27,6 +27,7 @@ import { useAlertDialog } from '@/components/providers/ConfirmDialogProvider';
 import { optimizeAvatarUrl } from '@/utils/avatar';
 import { LinkedActivityPhaseBadge } from '@/components/event/LinkedActivityJourneyCard';
 import type { LinkedActivitySummary } from '@/lib/signupActivityLink';
+import { venueLabel } from '@/lib/eventDetails';
 
 function utf8ToBase64(str: string): string {
   const bytes = new TextEncoder().encode(str);
@@ -303,7 +304,7 @@ const MyHistoryPage: React.FC = () => {
               department: String(data.department || ''),
               institutionName: String(data.institutionName || ''),
               timestamp: Number.isNaN(ts.getTime()) ? new Date() : ts,
-              location: actData?.location || undefined,
+              location: venueLabel(actData?.venueRoom, actData?.location) || undefined,
               bannerUrl: actData?.bannerUrl || undefined,
               surveyEnabled: Boolean(cfg.enabled),
               surveyCompleted: completedSurveyCodes.has(codeKey),
@@ -723,7 +724,10 @@ const MyHistoryPage: React.FC = () => {
                                       </span>
                                     )}
                                     {record.location && (
-                                      <span className="inline-flex max-w-[160px] items-center gap-1 truncate text-xs font-semibold">
+                                      <span
+                                        title={record.location}
+                                        className="inline-flex max-w-[220px] items-center gap-1 truncate text-xs font-semibold sm:max-w-[280px]"
+                                      >
                                         <HistoryIcon.Location />
                                         {record.location}
                                       </span>

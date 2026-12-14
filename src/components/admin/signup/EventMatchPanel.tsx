@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, Check, Dices, Download, Eye, EyeOff, GitMerge, GraduationCap, Megaphone, Pencil, RefreshCw, Search, Shuffle, Sparkles, Trash2, UserPlus, Users } from 'lucide-react';
+import { AlertTriangle, Check, Clock3, Dices, DoorOpen, Download, Eye, EyeOff, GitMerge, GraduationCap, Megaphone, Pencil, RefreshCw, Search, Shuffle, Sparkles, Trash2, UserPlus, Users } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { formatThai } from '@/lib/datetime';
 import { enqueueSnackbar } from '@/lib/toast';
@@ -19,6 +19,7 @@ import BuddyScanSettings from './BuddyScanSettings';
 import BuddyGameSettings from './BuddyGameSettings';
 import CsNameTagList from './CsNameTagList';
 import { api, downloadCsv, Field, firstYearCohort, fromLocalInput, Group, toLocalInput, ToggleRow, yearLabel } from './shared';
+import { DateTimeField } from '@/components/ui/date-time-field';
 
 type CohortBucket = { role: 'junior' | 'senior'; cohort: string; count: number };
 type Summary = {
@@ -50,6 +51,9 @@ type PairRow = {
   senior_title: string | null;
   senior_first: string | null;
   senior_last: string | null;
+  /** เวลาเช็กอินเข้างาน (null = ยังไม่มา) */
+  junior_checked_in_at?: string | null;
+  senior_checked_in_at?: string | null;
 };
 type RunStats = {
   juniors: number;
@@ -75,7 +79,11 @@ type JuniorView = {
   seniorTitle: string | null;
   seniorFirst: string | null;
   seniorLast: string | null;
+  checkedInAt: string | null;
 };
+
+/** เวลา HH:mm (เวลาไทย) */
+const hhmm = (iso: string) => formatThai(new Date(iso), { hour: '2-digit', minute: '2-digit' });
 
 const nm = (t: string | null, f: string | null, l: string | null) => `${t ?? ''}${f ?? ''} ${l ?? ''}`.trim();
 
@@ -391,12 +399,17 @@ export default function EventMatchPanel({ eventKey }: { eventKey: string }) {
       {
         senior: string;
         sid: string | null;
+        checkedInAt: string | null;
         juniors: JuniorView[];
       }
     >();
     for (const p of pairs) {
       let g = map.get(p.senior_id);
-      if (!g) map.set(p.senior_id, (g = { senior: nm(p.senior_title, p.senior_first, p.senior_last), sid: p.senior_sid, juniors: [] }));
+      if (!g)
+        map.set(
+          p.senior_id,
+          (g = { senior: nm(p.senior_title, p.senior_first, p.senior_last), sid: p.senior_sid, checkedInAt: p.senior_checked_in_at ?? null, juniors: [] })
+        );
       g.juniors.push({
         pairId: p.id,
         name: nm(p.junior_title, p.junior_first, p.junior_last),
@@ -409,6 +422,7 @@ export default function EventMatchPanel({ eventKey }: { eventKey: string }) {
         seniorTitle: p.senior_title,
         seniorFirst: p.senior_first,
         seniorLast: p.senior_last,
+        checkedInAt: p.junior_checked_in_at ?? null,
       });
     }
     const all = [...map.values()];
@@ -734,7 +748,7 @@ export default function EventMatchPanel({ eventKey }: { eventKey: string }) {
             onChange={setPublished}
           />
           <Field label="เฉลยชื่อพี่ให้น้องเห็นเมื่อ" hint="เว้นว่าง = เห็นชื่อทันทีที่ประกาศผล" className="mt-2 max-w-sm">
-            <Input type="datetime-local" value={toLocalInput(revealAt)} onChange={(e) => setRevealAt(fromLocalInput(e.target.value))} />
+            <DateTimeField value={toLocalInput(revealAt)} onChange={(value) => setRevealAt(fromLocalInput(value))} />
           </Field>
           <div className="mt-4 flex flex-wrap items-center gap-2">
             <Button disabled={busy} onClick={() => void savePublish()} className="motion-trigger">
@@ -798,17 +812,19 @@ export default function EventMatchPanel({ eventKey }: { eventKey: string }) {
               className="motion-trigger text-emerald-600"
               onClick={() =>
                 downloadCsv(`จับคู่_${eventKey}.csv`, [
-                  ['คิวเฉลย', 'รหัสพี่', 'ชั้นปีพี่', 'ชื่อพี่', 'รหัสน้อง', 'ชั้นปีน้อง', 'ชื่อน้อง', 'ชื่อเล่นน้อง', 'ช่องทางติดต่อน้อง'],
+                  ['คิวเฉลย', 'รหัสพี่', 'ชั้นปีพี่', 'ชื่อพี่', 'พี่เช็กอิน', 'รหัสน้อง', 'ชั้นปีน้อง', 'ชื่อน้อง', 'ชื่อเล่นน้อง', 'น้องเช็กอิน', 'ช่องทางติดต่อน้อง'],
                   // เรียงตามคิวเฉลย (CS01 ก่อน) — ใช้เป็นลำดับเรียกขึ้นเฉลยวันงานได้ทันที
                   ...[...pairs].sort((a, b) => (a.junior_cs_no ?? Infinity) - (b.junior_cs_no ?? Infinity)).map((p) => [
                     formatCsNo(p.junior_cs_no) ?? '',
                     p.senior_sid,
                     yearBadgeFromSid(p.senior_sid) ?? '',
                     nm(p.senior_title, p.senior_first, p.senior_last),
+                    p.senior_checked_in_at ? hhmm(p.senior_checked_in_at) : '',
                     p.junior_sid,
                     yearBadgeFromSid(p.junior_sid) ?? '',
                     nm(p.junior_title, p.junior_first, p.junior_last),
                     p.junior_nickname ?? '',
+                    p.junior_checked_in_at ? hhmm(p.junior_checked_in_at) : '',
                     (p.junior_contacts ?? []).map((c) => `${c.label}: ${c.value}`).join(' | '),
                   ]),
                 ])
@@ -831,7 +847,19 @@ export default function EventMatchPanel({ eventKey }: { eventKey: string }) {
                         {seniorYear}
                       </span>
                     )}
-                    <span className="ml-auto text-xs text-muted-foreground">น้อง {g.juniors.length} คน</span>
+                    <span
+                      className={cn(
+                        'inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-semibold',
+                        g.checkedInAt ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300' : 'bg-muted text-muted-foreground'
+                      )}
+                      title={g.checkedInAt ? `เช็กอิน ${hhmm(g.checkedInAt)} น.` : 'ยังไม่เช็กอินเข้างาน'}
+                    >
+                      {g.checkedInAt ? <DoorOpen className="h-3 w-3" /> : <Clock3 className="h-3 w-3" />}
+                      {g.checkedInAt ? `มาแล้ว ${hhmm(g.checkedInAt)}` : 'ยังไม่มา'}
+                    </span>
+                    <span className="ml-auto text-xs text-muted-foreground">
+                      น้อง {g.juniors.length} คน · มาแล้ว {g.juniors.filter((j) => j.checkedInAt).length}
+                    </span>
                   </p>
                   <div className="mt-2 flex flex-wrap gap-1.5">
                     {g.juniors.map((j) => (
@@ -844,6 +872,11 @@ export default function EventMatchPanel({ eventKey }: { eventKey: string }) {
                             {formatCsNo(j.csNo)}
                           </span>
                         )}
+                        <span
+                          className={cn('h-2 w-2 shrink-0 rounded-full', j.checkedInAt ? 'bg-emerald-500' : 'bg-muted-foreground/35')}
+                          title={j.checkedInAt ? `เช็กอินเข้างาน ${hhmm(j.checkedInAt)} น.` : 'ยังไม่เช็กอินเข้างาน'}
+                          aria-label={j.checkedInAt ? 'มาแล้ว' : 'ยังไม่มา'}
+                        />
                         <span className="font-semibold">{j.name}</span>
                         {j.nickname && (
                           <span className="rounded bg-sky-500/15 px-1.5 py-0.5 text-[11px] font-bold">

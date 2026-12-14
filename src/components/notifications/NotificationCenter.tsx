@@ -100,10 +100,11 @@ export default function NotificationCenter({
           aria-label={total > 0 ? `การแจ้งเตือน ${total} รายการใหม่` : "การแจ้งเตือน"}
           {...(triggerHidden ? { tabIndex: -1, "aria-hidden": true } : {})}
           className={cn(
-            triggerHidden && "pointer-events-none absolute inset-0 h-full w-full opacity-0",
             "motion-trigger relative flex shrink-0 items-center justify-center rounded-xl text-muted-foreground transition-colors hover:bg-accent hover:text-foreground",
             variant === "compact" ? "h-7 gap-1.5 px-2 text-xs font-semibold" : "h-10 w-10",
-            className
+            className,
+            // ปุ่มซ่อน (ยึดตำแหน่งหน้าต่างแจ้งเตือน) ต้องลอยทับช่อง ไม่กินพื้นที่ — ใส่ท้ายสุดให้ชนะ relative / h-10 w-10
+            triggerHidden && "pointer-events-none absolute inset-0 h-full w-full opacity-0"
           )}
         >
           <Bell className={cn("mi mi-ring", variant === "compact" ? "h-3.5 w-3.5" : "h-5 w-5", total > 0 && "mi-loop text-primary")} />

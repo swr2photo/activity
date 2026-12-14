@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { CheckCircle2, Clock3, EyeOff, HeartHandshake, Info, Lightbulb, ListOrdered, Lock, ScanLine, Search, Sparkles } from 'lucide-react';
+import { CheckCircle2, Clock3, DoorOpen, EyeOff, HeartHandshake, Info, Lightbulb, ListOrdered, Lock, ScanLine, Search, Sparkles } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { formatThai } from '@/lib/datetime';
 import { formatCsNo, pairLabels, type PairKind } from '@/lib/signupBuddy';
@@ -34,6 +34,8 @@ export type BuddyMatchData = {
     photoUrl?: string | null;
     contacts?: CardContact[];
     clues: { question: string; answer: string }[];
+    /** พี่เช็กอินเข้างานเมื่อ (null = ยังไม่มา) */
+    checkedInAt?: string | null;
   };
   juniors?: {
     name: string;
@@ -43,6 +45,8 @@ export type BuddyMatchData = {
     contacts?: CardContact[];
     /** น้องคนนี้สแกนบัตรเราแล้วเมื่อ */
     foundAt?: string | null;
+    /** น้องเช็กอินเข้างานเมื่อ (null = ยังไม่มา) */
+    checkedInAt?: string | null;
     /** เลขคิวเฉลยทั้งงาน (CS01 …) — วันงานเรียกน้องขึ้นเฉลยตามคิวนี้ */
     csNo?: number | null;
   }[];
@@ -62,6 +66,23 @@ const remainingText = (iso: string | null | undefined) => {
   const m = Math.floor((ms % 3_600_000) / 60_000);
   return d > 0 ? `${d} วัน ${h} ชม.` : h > 0 ? `${h} ชม. ${m} นาที` : `${Math.max(1, m)} นาที`;
 };
+
+/** ป้ายสถานะเช็กอินเข้างาน: มาแล้ว (เวลา) / ยังไม่มา */
+function ArrivalPill({ at, who, className }: { at?: string | null; who: string; className?: string }) {
+  const here = Boolean(at);
+  return (
+    <span
+      className={cn(
+        'inline-flex w-fit items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-bold',
+        here ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300' : 'bg-muted text-muted-foreground',
+        className
+      )}
+    >
+      {here ? <DoorOpen className="h-3.5 w-3.5" /> : <Clock3 className="h-3.5 w-3.5" />}
+      {here ? `${who}มาถึงงานแล้ว · ${clock(at!)} น.` : `${who}ยังไม่เช็กอินเข้างาน`}
+    </span>
+  );
+}
 
 /** วงแหวนความคืบหน้า "เจอแล้ว x/y" */
 function ProgressRing({ done, total }: { done: number; total: number }) {
@@ -155,6 +176,7 @@ export default function BuddyMatchCard({
   if (match.role === 'senior') {
     const list = match.juniors ?? [];
     const found = list.filter((j) => j.foundAt).length;
+    const arrived = list.filter((j) => j.checkedInAt).length;
     const queue = list.map((j) => formatCsNo(j.csNo)).filter((q): q is string => Boolean(q));
     return (
       <div className="animate-fade-up space-y-4">
@@ -173,6 +195,12 @@ export default function BuddyMatchCard({
               <p className="mt-0.5 text-xs text-[var(--page-text-secondary)]">
                 {list.length} คน · {scan?.enabled ? 'น้องจะสแกน QR บนบัตรเข้างานของคุณเมื่อหาเจอ' : 'แตะช่องทางติดต่อเพื่อทักทายน้องได้เลย'}
               </p>
+              {list.length > 0 && (
+                <p className="mt-1 flex items-center gap-1 text-[11px] font-semibold text-[var(--page-text-secondary)]">
+                  <DoorOpen className={cn('h-3.5 w-3.5', arrived > 0 && 'text-emerald-600 dark:text-emerald-400')} />
+                  มาถึงงานแล้ว {arrived}/{list.length} คน
+                </p>
+              )}
               {queue.length > 0 && (
                 <p className="mt-1.5 flex flex-wrap items-center gap-1 text-[11px] font-semibold text-[var(--page-text-secondary)]">
                   <ListOrdered className="h-3.5 w-3.5" />
@@ -230,6 +258,8 @@ export default function BuddyMatchCard({
                           {j.studentId && <p className="mt-0.5 font-mono text-xs text-muted-foreground">{j.studentId}</p>}
                         </div>
                       </div>
+
+                      <ArrivalPill at={j.checkedInAt} who="น้อง" />
 
                       {scan?.enabled && (
                         <p
@@ -304,6 +334,8 @@ export default function BuddyMatchCard({
             <p className="mt-0.5 text-xs text-[var(--page-text-secondary)] sm:text-sm">
               {foundAt ? `คุณหา${labels.senior}เจอแล้ว` : `อ่านคำใบ้ให้ดี แล้วตามหา${labels.senior}ให้เจอในวันงาน`}
             </p>
+            {/* พี่มางานหรือยัง — บอกได้ก่อนเฉลย (ไม่บอกว่าเป็นใคร) */}
+            {!match.isDemo && <ArrivalPill at={senior?.checkedInAt} who={labels.senior} className="mt-1.5" />}
           </div>
           {/* สถานะการตามหา — แสดงเฉพาะเมื่อแอดมินเปิดระบบสแกนบัตรพี่ (หรือเคยสแกนเจอแล้ว) */}
           {(scan?.enabled || foundAt) && (

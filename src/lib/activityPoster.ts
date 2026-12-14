@@ -7,11 +7,11 @@ import dayjs from 'dayjs';
 import type { Activity } from '@/lib/adminFirebase';
 import { DEPARTMENT_LABELS } from '@/types/admin';
 
-export type PosterVariant = 'square' | 'a4';
+export type PosterVariant = 'card' | 'square' | 'a4';
 
 export type ActivityPosterInput = Pick<
   Activity,
-  'activityCode' | 'activityName' | 'department' | 'startDateTime' | 'endDateTime' | 'location'
+  'activityCode' | 'activityName' | 'department' | 'startDateTime' | 'endDateTime' | 'location' | 'venueRoom'
 > & {
   bannerUrl?: string;
   bannerColor?: string;
@@ -20,22 +20,22 @@ export type ActivityPosterInput = Pick<
 };
 
 const POSTER_SIZE: Record<PosterVariant, { w: number; h: number }> = {
+  card: { w: 1080, h: 1080 },
   square: { w: 1080, h: 1350 },
   a4: { w: 1240, h: 1754 },
 };
 
-/** Ink / stone / citrus — campus event, not purple/cream defaults */
+/** สีตามธีมเว็บ (PSU sapphire / sky / teal) — ตรงกับ --brand-1..3 และ --primary */
 const THEME = {
-  ink: '#071A24',
-  inkSoft: '#123040',
-  stone: '#EDE8DE',
-  stoneDeep: '#D9D1C3',
-  paper: '#F8F4EC',
-  citrus: '#D6F25C',
-  citrusDeep: '#A8C92E',
+  ink: '#0B1B33',
+  inkSoft: '#1E3A5F',
+  primary: '#0B63CE',
+  sky: '#0EA5E9',
+  teal: '#14B8A6',
+  paper: '#F5F8FD',
   white: '#FFFFFF',
-  muted: '#5C6B73',
-  line: 'rgba(7, 26, 36, 0.12)',
+  muted: '#5B6B82',
+  line: 'rgba(11, 99, 206, 0.14)',
 };
 
 const FONT =
@@ -58,19 +58,22 @@ const resolveSolidColor = (input?: string, fallback = THEME.inkSoft): string => 
   return fallback;
 };
 
+const TH_MONTHS = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
+const TH_DAYS = ['อา.', 'จ.', 'อ.', 'พ.', 'พฤ.', 'ศ.', 'ส.'];
+const thDate = (d: dayjs.Dayjs) => `${TH_DAYS[d.day()]} ${d.date()} ${TH_MONTHS[d.month()]} ${d.year() + 543}`;
+
+/** "อา. 20 ธ.ค. 2569 · 17:00–20:00 น." (ปี พ.ศ.) */
 const fmtRange = (start?: Date | null, end?: Date | null) => {
   const s = start ? dayjs(start) : null;
   const e = end ? dayjs(end) : null;
   const sOk = s?.isValid();
   const eOk = e?.isValid();
   if (sOk && eOk) {
-    if (s!.isSame(e!, 'day')) {
-      return `${s!.format('D MMM YYYY')} · ${s!.format('HH:mm')}–${e!.format('HH:mm')}`;
-    }
-    return `${s!.format('D MMM YYYY HH:mm')} – ${e!.format('D MMM YYYY HH:mm')}`;
+    if (s!.isSame(e!, 'day')) return `${thDate(s!)} · ${s!.format('HH:mm')}–${e!.format('HH:mm')} น.`;
+    return `${thDate(s!)} ${s!.format('HH:mm')} – ${thDate(e!)} ${e!.format('HH:mm')} น.`;
   }
-  if (sOk) return s!.format('D MMM YYYY HH:mm');
-  if (eOk) return e!.format('D MMM YYYY HH:mm');
+  if (sOk) return `${thDate(s!)} · ${s!.format('HH:mm')} น.`;
+  if (eOk) return `${thDate(e!)} · ${e!.format('HH:mm')} น.`;
   return '';
 };
 
@@ -128,7 +131,7 @@ const drawCover = (
   ctx.drawImage(img, sx, sy, sw, sh, dx, dy, dWidth, dHeight);
 };
 
-/** Thai-friendly wrap: words first, then grapheme chunks for long tokens */
+/** ตัดบรรทัดภาษาไทยตามคำ (Intl.Segmenter) — ไม่ตัดกลางคำ และใส่ … เฉพาะเมื่อข้อความยาวเกินจริง */
 const measureLines = (
   ctx: CanvasRenderingContext2D,
   text: string,
@@ -137,59 +140,47 @@ const measureLines = (
 ): string[] => {
   const raw = String(text || '').trim();
   if (!raw) return [];
-  const tokens = raw.split(/(\s+)/).filter((t) => t.length > 0);
-  const lines: string[] = [];
-  let line = '';
+  const Seg = (Intl as unknown as { Segmenter?: new (l: string, o: { granularity: 'word' }) => { segment: (t: string) => Iterable<{ segment: string }> } }).Segmenter;
+  const tokens = Seg ? Array.from(new Seg('th', { granularity: 'word' }).segment(raw), (x) => x.segment) : raw.split(/(\s+)/);
 
-  const pushLine = (next: string) => {
-    if (lines.length >= maxLines) return;
-    lines.push(next);
-  };
-
-  const splitToken = (token: string): string[] => {
-    if (ctx.measureText(token).width <= maxWidth) return [token];
-    const parts: string[] = [];
-    let chunk = '';
-    for (const ch of Array.from(token)) {
-      const test = chunk + ch;
-      if (ctx.measureText(test).width > maxWidth && chunk) {
-        parts.push(chunk);
-        chunk = ch;
-      } else {
-        chunk = test;
-      }
-    }
-    if (chunk) parts.push(chunk);
-    return parts;
-  };
-
-  for (const token of tokens) {
-    if (/^\s+$/.test(token)) {
-      if (line) line += token;
+  // คำเดียวยาวเกินบรรทัด → แบ่งเป็นตัวอักษร
+  const pieces: string[] = [];
+  for (const t of tokens) {
+    if (!t) continue;
+    if (ctx.measureText(t).width <= maxWidth) {
+      pieces.push(t);
       continue;
     }
-    for (const piece of splitToken(token)) {
-      const test = line + piece;
-      if (line && ctx.measureText(test).width > maxWidth) {
-        pushLine(line.trimEnd());
-        line = piece;
-        if (lines.length >= maxLines) break;
-      } else {
-        line = test;
-      }
+    let chunk = '';
+    for (const ch of Array.from(t)) {
+      if (chunk && ctx.measureText(chunk + ch).width > maxWidth) {
+        pieces.push(chunk);
+        chunk = ch;
+      } else chunk += ch;
     }
-    if (lines.length >= maxLines) break;
+    if (chunk) pieces.push(chunk);
   }
-  if (line && lines.length < maxLines) pushLine(line.trimEnd());
-  if (lines.length === maxLines) {
-    const last = lines[maxLines - 1];
-    if (raw.length > last.length + 2) {
-      let ell = last;
-      while (ell.length > 1 && ctx.measureText(`${ell}…`).width > maxWidth) {
-        ell = ell.slice(0, -1);
-      }
-      lines[maxLines - 1] = `${ell}…`;
+
+  const lines: string[] = [];
+  let line = '';
+  let used = 0;
+  for (; used < pieces.length; used++) {
+    const piece = pieces[used];
+    const test = line + piece;
+    if (line && ctx.measureText(test).width > maxWidth) {
+      lines.push(line.trimEnd());
+      if (lines.length >= maxLines) break;
+      line = /^\s+$/.test(piece) ? '' : piece;
+    } else {
+      line = test;
     }
+  }
+  const overflow = used < pieces.length;
+  if (!overflow && line.trim() && lines.length < maxLines) lines.push(line.trimEnd());
+  if (overflow && lines.length) {
+    let last = lines[lines.length - 1];
+    while (last.length > 1 && ctx.measureText(`${last}…`).width > maxWidth) last = last.slice(0, -1);
+    lines[lines.length - 1] = `${last.trimEnd()}…`;
   }
   return lines.filter(Boolean);
 };
@@ -240,64 +231,7 @@ const drawViewfinder = (
   }
 };
 
-const drawStoneTexture = (ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number) => {
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(x, y, w, h);
-  ctx.clip();
 
-  // soft diagonal hatch
-  ctx.strokeStyle = 'rgba(7, 26, 36, 0.045)';
-  ctx.lineWidth = 1;
-  const step = 28;
-  for (let i = -h; i < w + h; i += step) {
-    ctx.beginPath();
-    ctx.moveTo(x + i, y);
-    ctx.lineTo(x + i + h, y + h);
-    ctx.stroke();
-  }
-
-  // sparse dots
-  ctx.fillStyle = 'rgba(7, 26, 36, 0.06)';
-  for (let i = 0; i < 48; i++) {
-    const px = x + ((i * 97) % w);
-    const py = y + ((i * 53) % h);
-    ctx.beginPath();
-    ctx.arc(px, py, 1.2, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  ctx.restore();
-};
-
-const drawHeroBackdrop = (
-  ctx: CanvasRenderingContext2D,
-  w: number,
-  h: number,
-  accent: string
-) => {
-  const g = ctx.createLinearGradient(0, 0, w, h);
-  g.addColorStop(0, THEME.ink);
-  g.addColorStop(0.55, THEME.inkSoft);
-  g.addColorStop(1, resolveSolidColor(accent, THEME.inkSoft));
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, w, h);
-
-  // orbital arcs (science motif)
-  ctx.strokeStyle = 'rgba(214, 242, 92, 0.18)';
-  ctx.lineWidth = Math.max(2, w * 0.004);
-  for (let i = 0; i < 3; i++) {
-    ctx.beginPath();
-    ctx.ellipse(w * 0.82, h * 0.18, w * (0.28 + i * 0.1), h * (0.22 + i * 0.08), -0.4, 0, Math.PI * 2);
-    ctx.stroke();
-  }
-
-  ctx.fillStyle = THEME.citrus;
-  ctx.globalAlpha = 0.85;
-  ctx.beginPath();
-  ctx.arc(w * 0.12, h * 0.78, w * 0.045, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.globalAlpha = 1;
-};
 
 const ensureFonts = async () => {
   try {
@@ -319,6 +253,75 @@ const generateQrPng = async (text: string, size = 1024) => {
   });
 };
 
+/** มุมโค้งของสี่เหลี่ยม (ใช้ทั้ง clip และ fill) */
+const roundRect = (ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) => {
+  const rr = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + rr, y);
+  ctx.arcTo(x + w, y, x + w, y + h, rr);
+  ctx.arcTo(x + w, y + h, x, y + h, rr);
+  ctx.arcTo(x, y + h, x, y, rr);
+  ctx.arcTo(x, y, x + w, y, rr);
+  ctx.closePath();
+};
+
+/** พื้นแบนเนอร์เมื่อไม่มีรูป: ไล่สีธีม + วงโคจรจาง ๆ (ลายเรียบ ไม่รก) */
+const drawBrandBackdrop = (ctx: CanvasRenderingContext2D, w: number, h: number, accent?: string) => {
+  const g = ctx.createLinearGradient(0, 0, w, h);
+  g.addColorStop(0, resolveSolidColor(accent, THEME.primary));
+  g.addColorStop(0.6, THEME.sky);
+  g.addColorStop(1, THEME.teal);
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, w, h);
+  ctx.save();
+  ctx.strokeStyle = 'rgba(255,255,255,0.16)';
+  ctx.lineWidth = Math.max(2, w * 0.003);
+  for (let i = 0; i < 4; i++) {
+    ctx.beginPath();
+    ctx.ellipse(w * 0.86, h * 0.2, w * (0.2 + i * 0.11), h * (0.3 + i * 0.12), -0.5, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  ctx.fillStyle = 'rgba(255,255,255,0.12)';
+  for (let y = 24; y < h; y += 36) for (let x = 24; x < w * 0.55; x += 36) ctx.fillRect(x, y, 3, 3);
+  ctx.restore();
+};
+
+/** ไอคอนเส้นเล็ก (ไม่มีพื้นหลัง) */
+const drawCalendarGlyph = (ctx: CanvasRenderingContext2D, x: number, y: number, s: number, color: string) => {
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = Math.max(2, s * 0.1);
+  ctx.lineJoin = 'round';
+  roundRect(ctx, x, y + s * 0.12, s, s * 0.88, s * 0.18);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(x, y + s * 0.42);
+  ctx.lineTo(x + s, y + s * 0.42);
+  ctx.moveTo(x + s * 0.3, y);
+  ctx.lineTo(x + s * 0.3, y + s * 0.24);
+  ctx.moveTo(x + s * 0.7, y);
+  ctx.lineTo(x + s * 0.7, y + s * 0.24);
+  ctx.stroke();
+  ctx.restore();
+};
+
+const drawPinGlyph = (ctx: CanvasRenderingContext2D, x: number, y: number, s: number, color: string) => {
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = Math.max(2, s * 0.1);
+  const cx = x + s / 2;
+  const r = s * 0.36;
+  ctx.beginPath();
+  ctx.arc(cx, y + r + s * 0.04, r, Math.PI * 0.85, Math.PI * 2.15);
+  ctx.lineTo(cx, y + s);
+  ctx.closePath();
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(cx, y + r + s * 0.04, r * 0.36, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+};
+
 export type BuildPosterOptions = {
   shortUrl: string;
   variant?: PosterVariant;
@@ -326,8 +329,11 @@ export type BuildPosterOptions = {
 };
 
 /**
- * Compose a print-ready poster canvas.
- * Hero is full-bleed; QR sits in a stone “scan gate” with viewfinder marks.
+ * โปสเตอร์ / การ์ด QR ของกิจกรรม (โทนสีตามธีมเว็บ)
+ * - card: สี่เหลี่ยมจัตุรัส เน้น QR ใหญ่ (แชร์ในแชต/ติดหน้างานขนาดเล็ก)
+ * - square: แนวตั้ง 4:5 (โซเชียล)
+ * - a4: พิมพ์ติดบอร์ด
+ * โครง: แบนเนอร์ด้านบน → แผ่นขาวโค้งทับ → ชื่อ/วันเวลา/สถานที่ → QR ในกรอบมุมสีธีม → ลิงก์สั้น → แถบท้าย
  */
 export async function buildActivityPosterCanvas(
   activity: ActivityPosterInput,
@@ -337,211 +343,187 @@ export async function buildActivityPosterCanvas(
 
   const variant = options.variant || 'square';
   const size = POSTER_SIZE[variant];
+  const W = size.w;
+  const H = size.h;
   const canvas = document.createElement('canvas');
-  canvas.width = size.w;
-  canvas.height = size.h;
+  canvas.width = W;
+  canvas.height = H;
   const ctx = canvas.getContext('2d')!;
+  const u = W / 1080; // หน่วยอ้างอิงตามความกว้าง
 
-  const pad = Math.round(size.w * 0.055);
-  const heroH = Math.round(size.h * 0.46);
-  const accent = resolveSolidColor(activity.bannerColor || activity.bannerTintColor, THEME.inkSoft);
-  const tintColor = activity.bannerTintColor ? resolveSolidColor(activity.bannerTintColor, accent) : accent;
-  const tintOpacity =
-    typeof activity.bannerTintOpacity === 'number' ? clamp(activity.bannerTintOpacity, 0, 1) : 0.35;
+  const isCard = variant === 'card';
+  const pad = Math.round(64 * u);
+  const host = options.brandHostLabel || (() => {
+    try {
+      return new URL(options.shortUrl).host;
+    } catch {
+      return 'event.psuscc.club';
+    }
+  })();
+  const shortLabel = options.shortUrl.replace(/^https?:\/\//, '');
+  const accent = activity.bannerColor;
 
-  // ---- Hero (full-bleed) ----
-  let drewImage = false;
-  if (activity.bannerUrl) {
-    const img = await loadImageSafe(activity.bannerUrl);
-    if (img) {
-      drawCover(ctx, img, 0, 0, size.w, heroH);
-      drewImage = true;
-      ctx.fillStyle = tintColor;
-      ctx.globalAlpha = tintOpacity;
-      ctx.fillRect(0, 0, size.w, heroH);
-      ctx.globalAlpha = 1;
+  // ── พื้น ──
+  ctx.fillStyle = THEME.paper;
+  ctx.fillRect(0, 0, W, H);
+
+  // ── แบนเนอร์ด้านบน ──
+  const heroH = Math.round(H * (isCard ? 0.3 : variant === 'a4' ? 0.34 : 0.36));
+  const banner = activity.bannerUrl ? await loadImageSafe(activity.bannerUrl) : null;
+  if (banner) {
+    drawCover(ctx, banner, 0, 0, W, heroH);
+    const tint = activity.bannerTintColor ? resolveSolidColor(activity.bannerTintColor, '') : '';
+    if (tint && (activity.bannerTintOpacity ?? 0) > 0) {
+      ctx.save();
+      ctx.globalAlpha = clamp(Number(activity.bannerTintOpacity) / 100, 0, 0.8);
+      ctx.fillStyle = tint;
+      ctx.fillRect(0, 0, W, heroH);
+      ctx.restore();
+    }
+  } else {
+    drawBrandBackdrop(ctx, W, heroH, accent);
+  }
+  // เงาด้านบนให้ป้ายอ่านง่าย
+  const topShade = ctx.createLinearGradient(0, 0, 0, heroH * 0.45);
+  topShade.addColorStop(0, 'rgba(11,27,51,0.45)');
+  topShade.addColorStop(1, 'rgba(11,27,51,0)');
+  ctx.fillStyle = topShade;
+  ctx.fillRect(0, 0, W, heroH * 0.45);
+
+  // ป้ายสังกัด (ซ้ายบน) + ชื่อระบบ (ขวาบน)
+  ctx.textBaseline = 'middle';
+  const dept = deptLabelOf(activity.department);
+  if (dept && dept !== 'all') {
+    ctx.font = `700 ${Math.round(24 * u)}px ${FONT}`;
+    const tw = ctx.measureText(dept).width;
+    const chipH = Math.round(48 * u);
+    roundRect(ctx, pad, pad * 0.7, tw + 36 * u, chipH, chipH / 2);
+    ctx.fillStyle = 'rgba(255,255,255,0.92)';
+    ctx.fill();
+    ctx.fillStyle = THEME.primary;
+    ctx.fillText(dept, pad + 18 * u, pad * 0.7 + chipH / 2 + 1);
+  }
+  ctx.font = `800 ${Math.round(26 * u)}px ${FONT}`;
+  ctx.textAlign = 'right';
+  ctx.fillStyle = THEME.white;
+  ctx.fillText('SCC EVENT', W - pad, pad * 0.7 + 24 * u);
+  ctx.textAlign = 'left';
+
+  // ── แผ่นเนื้อหาสีขาว โค้งทับแบนเนอร์ ──
+  const sheetTop = heroH - Math.round(56 * u);
+  const footH = Math.round(84 * u);
+  ctx.save();
+  ctx.shadowColor = 'rgba(11,27,51,0.16)';
+  ctx.shadowBlur = 40 * u;
+  ctx.shadowOffsetY = -6 * u;
+  roundRect(ctx, 0, sheetTop, W, H - sheetTop - footH + 40 * u, 52 * u);
+  ctx.fillStyle = THEME.white;
+  ctx.fill();
+  ctx.restore();
+
+  const innerW = W - pad * 2;
+  let y = sheetTop + Math.round(64 * u);
+
+  // ชื่อกิจกรรม
+  const titleSize = Math.round((isCard ? 44 : variant === 'a4' ? 60 : 56) * u);
+  ctx.font = `800 ${titleSize}px ${FONT}`;
+  ctx.fillStyle = THEME.ink;
+  ctx.textBaseline = 'top';
+  const titleLines = measureLines(ctx, activity.activityName || activity.activityCode, innerW, isCard ? 2 : 3);
+  y = fillLines(ctx, titleLines, pad, y, Math.round(titleSize * 1.28));
+
+  // วันเวลา + สถานที่ (ไอคอนเส้น ไม่มีพื้นหลัง)
+  const metaSize = Math.round((isCard ? 28 : 32) * u);
+  const glyph = Math.round(metaSize * 0.95);
+  ctx.font = `600 ${metaSize}px ${FONT}`;
+  const when = fmtRange(activity.startDateTime ?? null, activity.endDateTime ?? null);
+  y += Math.round(14 * u);
+  if (when) {
+    drawCalendarGlyph(ctx, pad, y + metaSize * 0.08, glyph, THEME.primary);
+    ctx.fillStyle = THEME.inkSoft;
+    ctx.fillText(when, pad + glyph + 18 * u, y);
+    y += Math.round(metaSize * 1.6);
+  }
+  // ห้อง/จุดจัดกิจกรรมจริง (เด่น) แยกจากตำแหน่งบนแผนที่ (บรรทัดรองมีป้ายกำกับ)
+  const room = activity.venueRoom?.trim() || '';
+  const mapPlace = activity.location?.trim() || '';
+  if (room || mapPlace) {
+    const textX = pad + glyph + 18 * u;
+    const textMaxW = innerW - glyph - 18 * u;
+    drawPinGlyph(ctx, pad, y + metaSize * 0.05, glyph, THEME.primary);
+    if (room && mapPlace && room !== mapPlace) {
+      ctx.font = `700 ${metaSize}px ${FONT}`;
+      ctx.fillStyle = THEME.ink;
+      const roomLines = measureLines(ctx, room, textMaxW, 1);
+      ctx.fillText(roomLines[0] ?? '', textX, y);
+      y += Math.round(metaSize * 1.32);
+
+      const subSize = Math.round(metaSize * 0.78);
+      ctx.font = `500 ${subSize}px ${FONT}`;
+      ctx.fillStyle = THEME.muted;
+      const mapLines = measureLines(ctx, `ตำแหน่งบนแผนที่: ${mapPlace}`, textMaxW, 1);
+      ctx.fillText(mapLines[0] ?? '', textX, y);
+      y += Math.round(subSize * 1.55);
+      ctx.font = `600 ${metaSize}px ${FONT}`;
+    } else {
+      ctx.fillStyle = THEME.inkSoft;
+      const locLines = measureLines(ctx, room || mapPlace, textMaxW, 1);
+      ctx.fillText(locLines[0] ?? '', textX, y);
+      y += Math.round(metaSize * 1.6);
     }
   }
-  if (!drewImage) {
-    drawHeroBackdrop(ctx, size.w, heroH, accent);
-  }
 
-  // bottom vignette for title legibility
-  const vig = ctx.createLinearGradient(0, heroH * 0.35, 0, heroH);
-  vig.addColorStop(0, 'rgba(7, 26, 36, 0)');
-  vig.addColorStop(0.45, 'rgba(7, 26, 36, 0.35)');
-  vig.addColorStop(1, 'rgba(7, 26, 36, 0.92)');
-  ctx.fillStyle = vig;
-  ctx.fillRect(0, 0, size.w, heroH);
-
-  // citrus accent bar at hero bottom edge
-  ctx.fillStyle = THEME.citrus;
-  ctx.fillRect(0, heroH - Math.round(size.w * 0.012), size.w, Math.round(size.w * 0.012));
-
-  // dept label
-  const dept = deptLabelOf(activity.department);
-  const deptSize = Math.round(size.w * 0.028);
-  ctx.font = `600 ${deptSize}px ${FONT}`;
-  const deptW = Math.ceil(ctx.measureText(dept.toUpperCase()).width) + Math.round(size.w * 0.04);
-  const deptH = Math.round(size.w * 0.048);
-  const deptX = pad;
-  const deptY = pad;
-  ctx.fillStyle = 'rgba(7, 26, 36, 0.55)';
-  ctx.fillRect(deptX, deptY, deptW, deptH);
-  ctx.fillStyle = THEME.citrus;
-  ctx.fillRect(deptX, deptY, Math.round(size.w * 0.01), deptH);
+  // ── QR ──
+  const footerTextH = Math.round((isCard ? 120 : 170) * u);
+  const available = H - footH - y - footerTextH - Math.round(40 * u);
+  const qrSize = Math.round(clamp(available, 260 * u, (isCard ? 430 : 560) * u));
+  const qrX = Math.round((W - qrSize) / 2);
+  const qrY = Math.round(y + Math.max(20 * u, (available - qrSize) / 2));
+  const frame = Math.round(30 * u);
+  // กรอบเส้นบางสีธีม + มุมเล็งสแกน
+  roundRect(ctx, qrX - frame, qrY - frame, qrSize + frame * 2, qrSize + frame * 2, 36 * u);
   ctx.fillStyle = THEME.white;
-  ctx.textBaseline = 'middle';
-  ctx.fillText(dept.toUpperCase(), deptX + Math.round(size.w * 0.022), deptY + deptH / 2);
-
-  // title
-  const titleSize = Math.round(size.w * 0.072);
-  const titleLh = Math.round(titleSize * 1.12);
-  ctx.font = `800 ${titleSize}px ${FONT}`;
-  ctx.fillStyle = THEME.white;
-  ctx.textBaseline = 'alphabetic';
-  const titleMaxW = size.w - pad * 2;
-  const titleLines = measureLines(ctx, activity.activityName || 'กิจกรรม', titleMaxW, 3);
-  const titleBlockH = titleLines.length * titleLh;
-  const dateStr = fmtRange(activity.startDateTime as Date | undefined, activity.endDateTime as Date | undefined);
-  const dateSize = Math.round(size.w * 0.032);
-  const titleBottom = heroH - pad - (dateStr ? Math.round(size.w * 0.055) : 0);
-  const titleStartY = titleBottom - titleBlockH + titleSize * 0.85;
-  fillLines(ctx, titleLines, pad, titleStartY, titleLh, 'left');
-
-  if (dateStr) {
-    ctx.fillStyle = 'rgba(248, 244, 236, 0.82)';
-    ctx.font = `500 ${dateSize}px ${FONT}`;
-    ctx.fillText(dateStr, pad, heroH - pad * 0.85);
-  }
-
-  // ---- Content zone ----
-  const contentY = heroH;
-  const contentH = size.h - heroH;
-  ctx.fillStyle = THEME.stone;
-  ctx.fillRect(0, contentY, size.w, contentH);
-  drawStoneTexture(ctx, 0, contentY, size.w, contentH);
-
-  // left ink rail
-  ctx.fillStyle = THEME.ink;
-  ctx.fillRect(0, contentY, Math.round(size.w * 0.018), contentH);
-
-  // QR plate
-  const qrData = await generateQrPng(options.shortUrl, 1024);
-  const qrImg = await loadImageSafe(qrData);
-  const platePad = Math.round(size.w * 0.035);
-  const qrSize = Math.min(Math.round(size.w * 0.52), Math.round(contentH * 0.58));
-  const plateSize = qrSize + platePad * 2;
-  const plateX = Math.round((size.w - plateSize) / 2);
-  const plateY = contentY + Math.round(contentH * 0.08);
-
-  // plate shadow (flat offset, not soft glow)
-  ctx.fillStyle = 'rgba(7, 26, 36, 0.14)';
-  ctx.fillRect(plateX + Math.round(size.w * 0.012), plateY + Math.round(size.w * 0.012), plateSize, plateSize);
-
-  ctx.fillStyle = THEME.paper;
-  ctx.fillRect(plateX, plateY, plateSize, plateSize);
-
-  // inner ink frame
-  ctx.strokeStyle = THEME.ink;
-  ctx.lineWidth = Math.max(2, Math.round(size.w * 0.005));
-  ctx.strokeRect(
-    plateX + Math.round(platePad * 0.35),
-    plateY + Math.round(platePad * 0.35),
-    plateSize - Math.round(platePad * 0.7),
-    plateSize - Math.round(platePad * 0.7)
-  );
-
-  const qrX = plateX + platePad;
-  const qrY = plateY + platePad;
+  ctx.fill();
+  ctx.lineWidth = Math.max(2, 3 * u);
+  ctx.strokeStyle = THEME.line;
+  ctx.stroke();
+  drawViewfinder(ctx, qrX - frame, qrY - frame, qrSize + frame * 2, Math.round(54 * u), Math.max(5, 8 * u), THEME.primary);
+  const qrImg = await loadImageSafe(await generateQrPng(options.shortUrl, 1024));
   if (qrImg) {
+    ctx.imageSmoothingEnabled = false;
     ctx.drawImage(qrImg, qrX, qrY, qrSize, qrSize);
-  } else {
-    ctx.fillStyle = THEME.stoneDeep;
-    ctx.fillRect(qrX, qrY, qrSize, qrSize);
-    ctx.fillStyle = THEME.muted;
-    ctx.font = `600 ${Math.round(size.w * 0.032)}px ${FONT}`;
-    ctx.fillText('QR โหลดไม่สำเร็จ', qrX + 16, qrY + qrSize / 2);
+    ctx.imageSmoothingEnabled = true;
   }
 
-  drawViewfinder(
-    ctx,
-    qrX - Math.round(size.w * 0.012),
-    qrY - Math.round(size.w * 0.012),
-    qrSize + Math.round(size.w * 0.024),
-    Math.round(size.w * 0.04),
-    Math.max(3, Math.round(size.w * 0.007)),
-    THEME.ink
-  );
-
-  // citrus corner ticks on viewfinder outer
-  drawViewfinder(
-    ctx,
-    plateX + Math.round(size.w * 0.01),
-    plateY + Math.round(size.w * 0.01),
-    plateSize - Math.round(size.w * 0.02),
-    Math.round(size.w * 0.028),
-    Math.max(2, Math.round(size.w * 0.004)),
-    THEME.citrusDeep
-  );
-
-  // SCAN label + code
-  let metaY = plateY + plateSize + Math.round(size.w * 0.055);
-  const labelSize = Math.round(size.w * 0.026);
-  ctx.font = `700 ${labelSize}px ${FONT}`;
-  ctx.fillStyle = THEME.ink;
+  // ข้อความใต้ QR
+  let ty = qrY + qrSize + frame + Math.round(34 * u);
   ctx.textAlign = 'center';
-  ctx.fillText('สแกนเพื่อลงทะเบียน', size.w / 2, metaY);
-
-  // accent underline under label
-  const labelW = ctx.measureText('สแกนเพื่อลงทะเบียน').width;
-  ctx.fillStyle = THEME.citrus;
-  ctx.fillRect(
-    size.w / 2 - labelW / 2,
-    metaY + Math.round(size.w * 0.012),
-    labelW,
-    Math.round(size.w * 0.006)
-  );
-
-  metaY += Math.round(size.w * 0.055);
-  const codeSize = Math.round(size.w * 0.048);
-  ctx.font = `800 ${codeSize}px ${FONT}`;
+  ctx.textBaseline = 'top';
   ctx.fillStyle = THEME.ink;
-  ctx.fillText(String(activity.activityCode || '').toUpperCase(), size.w / 2, metaY);
-
-  // location
-  if (activity.location) {
-    metaY += Math.round(size.w * 0.045);
-    ctx.font = `500 ${Math.round(size.w * 0.028)}px ${FONT}`;
-    ctx.fillStyle = THEME.muted;
-    const locLines = measureLines(ctx, String(activity.location), size.w - pad * 2, 2);
-    fillLines(ctx, locLines, size.w / 2, metaY, Math.round(size.w * 0.038), 'center');
-  }
-
-  // footer strip
-  const footH = Math.round(size.w * 0.07);
-  const footY = size.h - footH;
-  ctx.fillStyle = THEME.ink;
-  ctx.fillRect(0, footY, size.w, footH);
-  ctx.fillStyle = THEME.citrus;
-  ctx.fillRect(0, footY, Math.round(size.w * 0.02), footH);
-
-  ctx.fillStyle = THEME.paper;
-  ctx.font = `500 ${Math.round(size.w * 0.024)}px ${FONT}`;
+  ctx.font = `800 ${Math.round((isCard ? 34 : 40) * u)}px ${FONT}`;
+  ctx.fillText('สแกนเพื่อลงทะเบียน', W / 2, ty);
+  ty += Math.round((isCard ? 50 : 60) * u);
+  ctx.fillStyle = THEME.primary;
+  ctx.font = `700 ${Math.round((isCard ? 26 : 30) * u)}px ${FONT}`;
+  ctx.fillText(shortLabel, W / 2, ty);
   ctx.textAlign = 'left';
-  ctx.textBaseline = 'middle';
-  let footLabel = 'ระบบลงทะเบียนกิจกรรม';
-  try {
-    const u = new URL(options.shortUrl);
-    footLabel = options.brandHostLabel || `${u.host}${u.pathname}`;
-  } catch {
-    if (options.brandHostLabel) footLabel = options.brandHostLabel;
-  }
-  ctx.fillText(footLabel, pad, footY + footH / 2);
 
+  // ── แถบท้าย ──
+  const fy = H - footH;
+  const fg = ctx.createLinearGradient(0, 0, W, 0);
+  fg.addColorStop(0, THEME.primary);
+  fg.addColorStop(0.6, THEME.sky);
+  fg.addColorStop(1, THEME.teal);
+  ctx.fillStyle = fg;
+  ctx.fillRect(0, fy, W, footH);
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = THEME.white;
+  ctx.font = `700 ${Math.round(24 * u)}px ${FONT}`;
+  ctx.fillText('ชุมนุมคอมพิวเตอร์ ม.อ.', pad, fy + footH / 2);
   ctx.textAlign = 'right';
-  ctx.fillStyle = 'rgba(248, 244, 236, 0.55)';
-  ctx.fillText('SCAN', size.w - pad, footY + footH / 2);
+  ctx.font = `600 ${Math.round(22 * u)}px ${FONT}`;
+  ctx.fillStyle = 'rgba(255,255,255,0.88)';
+  ctx.fillText(host, W - pad, fy + footH / 2);
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
 

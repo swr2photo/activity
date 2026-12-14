@@ -9,6 +9,7 @@ export const ACTIVITY_LIST_FIELDS = [
   'activityCode',
   'activityName',
   'location',
+  'venueRoom',
   'startDateTime',
   'endDateTime',
   'isActive',
@@ -26,6 +27,8 @@ export type ActivityListItem = {
   activityCode: string;
   activityName: string;
   location?: string;
+  /** ห้อง / จุดจัดกิจกรรมจริง */
+  venueRoom?: string;
   /** epoch ms — serialize ได้ ไม่ต้องแปลง Timestamp ซ้ำ */
   startDateTime?: number;
   endDateTime?: number;
@@ -77,6 +80,7 @@ export function toActivityListItem(
     activityCode,
     activityName: String(data.activityName ?? activityCode),
     location: typeof data.location === 'string' ? data.location : undefined,
+    venueRoom: typeof data.venueRoom === 'string' && data.venueRoom.trim() ? data.venueRoom : undefined,
     startDateTime: toMillis(data.startDateTime),
     endDateTime: toMillis(data.endDateTime),
     isActive: data.isActive !== false,

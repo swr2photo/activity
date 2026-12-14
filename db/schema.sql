@@ -555,3 +555,8 @@ create table if not exists event_cs_locks (
   locked_at     timestamptz not null default now(),
   primary key (event_key, junior_app_id)
 );
+
+-- 2026-12-14: แยก "ห้อง / จุดจัดกิจกรรม" ออกจากตำแหน่งบนแผนที่ (location ใช้ตรวจ GPS / หมุดแผนที่)
+alter table activities add column if not exists venue_room text;
+alter table signup_forms add column if not exists event_room text;
+insert into schema_migrations (version) values ('2026-12-14_venue_room') on conflict do nothing;

@@ -18,6 +18,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Switch } from '@/components/ui/switch';
 import { DEFAULT_BUDDY_GAME, parseStudentIds, type BuddyGameSettings as Settings } from '@/lib/buddyGameCore';
 import { api, Field, fromLocalInput, Group, Segmented, toLocalInput, ToggleRow } from './shared';
+import { DateTimeField } from '@/components/ui/date-time-field';
 
 type SeniorRow = {
   appId: number;
@@ -307,11 +308,10 @@ export default function BuddyGameSettings({
               }
             >
               <div className="flex flex-wrap items-center gap-2">
-                <Input
-                  type="datetime-local"
+                <DateTimeField
                   className="h-10 max-w-xs"
                   value={toLocalInput(draft.selfChoiceUntil)}
-                  onChange={(e) => set('selfChoiceUntil', fromLocalInput(e.target.value))}
+                  onChange={(value) => set('selfChoiceUntil', fromLocalInput(value))}
                 />
                 {draft.selfChoiceUntil && (
                   <Button size="sm" variant="ghost" onClick={() => set('selfChoiceUntil', null)}>
@@ -355,11 +355,10 @@ export default function BuddyGameSettings({
               ]}
             />
             {draft.absentReveal === 'custom' && (
-              <Input
-                type="datetime-local"
+              <DateTimeField
                 className="mt-2 h-10 max-w-xs"
                 value={toLocalInput(draft.absentRevealAt)}
-                onChange={(e) => set('absentRevealAt', fromLocalInput(e.target.value))}
+                onChange={(value) => set('absentRevealAt', fromLocalInput(value))}
               />
             )}
           </Field>

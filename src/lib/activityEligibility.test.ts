@@ -151,3 +151,19 @@ test('describeActivityAccessRules และ parseAccessIdentityList ทำงา
   assert.ok(desc.includes('เฉพาะผู้ที่สมัครเข้าร่วมงานล่วงหน้าไว้แล้ว (รับน้องปี 1)'));
   assert.ok(desc.includes('69, 68'));
 });
+
+test('allowListOnly: only listed people may register', () => {
+  const rules = { allowList: ['6710210317', 'guest@gmail.com'], allowListOnly: true };
+  assert.equal(evaluateActivityAccess({ rules, email: '6710210317@psu.ac.th' } as never).eligible, true);
+  assert.equal(evaluateActivityAccess({ rules, email: 'guest@gmail.com' } as never).eligible, true);
+  const out = evaluateActivityAccess({ rules, email: '6710210318@psu.ac.th' } as never);
+  assert.equal(out.eligible, false);
+  assert.equal(out.code, 'NOT_IN_ALLOW_LIST');
+  // deny list still wins
+  const both = { ...rules, denyList: ['6710210317'] };
+  assert.equal(evaluateActivityAccess({ rules: both, email: '6710210317@psu.ac.th' } as never).code, 'DENY_LIST');
+  // public rules keep the flag but not the list
+  const pub = publicActivityAccessRules(rules) as Record<string, unknown>;
+  assert.equal(pub.allowListOnly, true);
+  assert.equal('allowList' in pub, false);
+});

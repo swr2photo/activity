@@ -33,6 +33,8 @@ export type OpenSignupForm = {
   eventStartsAt: string | null;
   eventEndsAt: string | null;
   eventLocation: string | null;
+  /** ห้อง / จุดจัดงานจริง */
+  eventRoom?: string | null;
 };
 export type UpcomingSignupForm = { slug: string; title: string; opensAt: string | null; role: OpenSignupForm['role'] };
 

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { ApiAuthError, verifyAdminToken } from '@/lib/apiAuth';
 import { getSql, isDbConfigured } from '@/lib/db';
 import { mapActivityRecordRow, mapActivityRow } from '@/lib/activitiesDb';
+import { publicBannerUrl } from '@/lib/inlineMediaCore';
 
 export const dynamic = 'force-dynamic';
 
@@ -16,48 +17,45 @@ export async function GET(req: NextRequest) {
     const { searchParams } = new URL(req.url);
     const deptParam = searchParams.get('department')?.trim();
     const isSuper = admin.role === 'super_admin' || admin.department === 'all';
-    const effectiveDept = isSuper
-      ? deptParam && deptParam !== 'all'
-        ? deptParam
-        : null
-      : admin.department;
+    const effectiveDept = isSuper ? (deptParam && deptParam !== 'all' ? deptParam : null) : admin.department;
 
-    const actRows = effectiveDept
-      ? ((await sql`select * from activities where department = ${effectiveDept} or department = 'all' order by created_at desc`) as Array<Record<string, any>>)
-      : ((await sql`select * from activities order by created_at desc`) as Array<Record<string, any>>);
-
-    const recSummary = effectiveDept
-      ? ((await sql`
+    // ไม่พึ่งกัน → ยิงพร้อมกัน (เดิมรอทีละ query)
+    const [actRows, recSummary, recentRows, trendRows] = await Promise.all([
+      effectiveDept
+        ? (sql`select * from activities where department = ${effectiveDept} or department = 'all' order by created_at desc` as unknown as Promise<
+            Array<Record<string, any>>
+          >)
+        : (sql`select * from activities order by created_at desc` as unknown as Promise<Array<Record<string, any>>>),
+      effectiveDept
+        ? (sql`
           select
             count(*)::int as total_records,
             count(*) filter (where registered_at >= date_trunc('day', now() at time zone 'Asia/Bangkok') at time zone 'Asia/Bangkok')::int as today_records,
             count(*) filter (where registered_at >= now() - interval '7 days')::int as week_records
           from activity_records
           where activity_department = ${effectiveDept} or activity_department = 'all'
-        `) as Array<Record<string, any>>)
-      : ((await sql`
+        ` as unknown as Promise<Array<Record<string, any>>>)
+        : (sql`
           select
             count(*)::int as total_records,
             count(*) filter (where registered_at >= date_trunc('day', now() at time zone 'Asia/Bangkok') at time zone 'Asia/Bangkok')::int as today_records,
             count(*) filter (where registered_at >= now() - interval '7 days')::int as week_records
           from activity_records
-        `) as Array<Record<string, any>>);
-
-    const recentRows = effectiveDept
-      ? ((await sql`
+        ` as unknown as Promise<Array<Record<string, any>>>),
+      effectiveDept
+        ? (sql`
           select * from activity_records
           where activity_department = ${effectiveDept} or activity_department = 'all'
           order by registered_at desc
           limit 200
-        `) as Array<Record<string, any>>)
-      : ((await sql`
+        ` as unknown as Promise<Array<Record<string, any>>>)
+        : (sql`
           select * from activity_records
           order by registered_at desc
           limit 200
-        `) as Array<Record<string, any>>);
-
-    const trendRows = effectiveDept
-      ? ((await sql`
+        ` as unknown as Promise<Array<Record<string, any>>>),
+      effectiveDept
+        ? (sql`
           select
             to_char((registered_at at time zone 'Asia/Bangkok')::date, 'YYYY-MM-DD') as day,
             count(*)::int as count
@@ -66,8 +64,8 @@ export async function GET(req: NextRequest) {
             and registered_at >= now() - interval '14 days'
           group by 1
           order by 1 asc
-        `) as Array<{ day: string; count: number }>)
-      : ((await sql`
+        ` as unknown as Promise<Array<{ day: string; count: number }>>)
+        : (sql`
           select
             to_char((registered_at at time zone 'Asia/Bangkok')::date, 'YYYY-MM-DD') as day,
             count(*)::int as count
@@ -75,12 +73,25 @@ export async function GET(req: NextRequest) {
           where registered_at >= now() - interval '14 days'
           group by 1
           order by 1 asc
-        `) as Array<{ day: string; count: number }>);
+        ` as unknown as Promise<Array<{ day: string; count: number }>>),
+    ]);
 
-    const summary = recSummary[0] || { total_records: 0, today_records: 0, week_records: 0 };
+    const summary = recSummary[0] || {
+      total_records: 0,
+      today_records: 0,
+      week_records: 0,
+    };
 
     return NextResponse.json({
-      activities: actRows.map(mapActivityRow),
+      // แดชบอร์ดไม่ใช้รูป — ไม่ส่ง base64 ของแบนเนอร์/QR (ลดขนาดข้อมูล)
+      activities: actRows.map((r) => {
+        const a = mapActivityRow(r);
+        return {
+          ...a,
+          bannerUrl: publicBannerUrl(a.activityCode, a.bannerUrl),
+          qrUrl: '',
+        };
+      }),
       recentRecords: recentRows.map(mapActivityRecordRow),
       summary: {
         totalActivities: actRows.length,
@@ -89,7 +100,10 @@ export async function GET(req: NextRequest) {
         todayRecords: Number(summary.today_records || 0),
         weekRecords: Number(summary.week_records || 0),
       },
-      trend: trendRows.map((r) => ({ day: r.day, count: Number(r.count || 0) })),
+      trend: trendRows.map((r) => ({
+        day: r.day,
+        count: Number(r.count || 0),
+      })),
     });
   } catch (err: any) {
     if (err instanceof ApiAuthError) {

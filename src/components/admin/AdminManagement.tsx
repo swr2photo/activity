@@ -536,10 +536,10 @@ const AdminManagement: React.FC<Props> = ({ currentAdmin }) => {
                 const canSeeInvite = isSuper || inv.department === currentAdmin.department;
                 if (!canSeeInvite) return null;
                 return (
-                  <div key={inv.id} className="flex flex-col gap-3 p-4 rounded-xl border bg-card hover:bg-slate-50 dark:hover:bg-slate-900/50 transition-colors">
+                  <div key={inv.id} className="flex flex-col gap-3 p-4 rounded-xl border bg-card hover:bg-muted/50 transition-colors">
                     <div className="flex items-start gap-3 min-w-0">
-                    <div className="p-2 bg-slate-100 dark:bg-slate-800 rounded-full shrink-0">
-                      <Mail className="h-5 w-5 text-slate-600 dark:text-slate-300" />
+                    <div className="rounded-full shrink-0">
+                      <Mail className="h-5 w-5 text-muted-foreground" />
                     </div>
                     <div className="flex-1 min-w-0">
                       <p className="font-semibold truncate">{inv.email}</p>
@@ -559,7 +559,7 @@ const AdminManagement: React.FC<Props> = ({ currentAdmin }) => {
                         <Tooltip>
                           <TooltipTrigger asChild>
                             <Button variant="ghost" size="icon" onClick={() => copyInviteLink(inv)} disabled={!inv.token || !SITE_ORIGIN}>
-                              <Copy className="h-4 w-4 text-blue-500" />
+                              <Copy className="h-4 w-4 text-primary" />
                             </Button>
                           </TooltipTrigger>
                           <TooltipContent>คัดลอกลิงก์ยืนยัน</TooltipContent>
@@ -613,7 +613,7 @@ const AdminManagement: React.FC<Props> = ({ currentAdmin }) => {
       </div>
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {visibleAdmins.length === 0 ? (
-          <div className="col-span-full py-10 text-center text-muted-foreground border rounded-xl bg-white">
+          <div className="col-span-full py-10 text-center text-muted-foreground border rounded-xl bg-card">
             ไม่พบข้อมูลแอดมิน
           </div>
         ) : (
@@ -737,7 +737,7 @@ const AdminManagement: React.FC<Props> = ({ currentAdmin }) => {
                     </div>
                     
                     {showDropdown && (
-                      <div className="absolute top-full left-0 right-0 mt-1 bg-white border rounded-md shadow-lg z-50 max-h-64 flex flex-col">
+                      <div className="absolute top-full left-0 right-0 mt-1 bg-card border rounded-md shadow-lg z-50 max-h-64 flex flex-col">
                         <div className="p-2 border-b space-y-1">
                           <div className="relative">
                             <Input
@@ -764,7 +764,7 @@ const AdminManagement: React.FC<Props> = ({ currentAdmin }) => {
                             filteredUsers.map(u => (
                               <div 
                                 key={u.uid} 
-                                className="flex items-center gap-3 p-2 hover:bg-slate-100 rounded cursor-pointer"
+                                className="flex items-center gap-3 p-2 hover:bg-muted rounded cursor-pointer"
                                 onClick={() => { setSelectedUser(u); setShowDropdown(false); }}
                               >
                                 <Avatar className="h-8 w-8"><AvatarImage src={u.photoURL} /><AvatarFallback>{u.firstName?.[0] || 'U'}</AvatarFallback></Avatar>
@@ -819,7 +819,7 @@ const AdminManagement: React.FC<Props> = ({ currentAdmin }) => {
 
             {mode === 'edit' && (
               <div className="space-y-4">
-                <div className="flex items-center gap-4 bg-slate-50 p-4 rounded-xl border">
+                <div className="flex items-center gap-4 bg-muted/50 p-4 rounded-xl border">
                   <Avatar className="h-12 w-12 border"><AvatarImage src={(form as any).profileImage || ''} /><AvatarFallback>{form.firstName?.[0]}</AvatarFallback></Avatar>
                   <div>
                     <p className="font-bold text-lg">{form.firstName} {form.lastName}</p>

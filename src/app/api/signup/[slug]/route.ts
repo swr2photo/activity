@@ -53,17 +53,20 @@ export async function GET(req: NextRequest, { params }: Ctx) {
     const { slug } = await params;
     const form = await getFormBySlug(slug);
     if (!form) return NextResponse.json({ error: 'ไม่พบฟอร์มนี้' }, { status: 404 });
-    const counts = await countActive(form.id);
+    // ลดการรอฐานข้อมูลทีละทอด: งานที่ไม่พึ่งกันเริ่มพร้อมกัน
+    const authed = Boolean(req.headers.get('authorization'));
+    const [counts, user] = await Promise.all([countActive(form.id), authed ? verifyUserToken(req) : Promise.resolve(null)]);
     const status = computeStatus(form, counts.attending);
 
     let me: Record<string, unknown> | null = null;
-    if (req.headers.get('authorization')) {
-      const { uid, email, decodedToken } = await verifyUserToken(req);
-      const elig = await checkEligibility(form, email);
+    if (user) {
+      const { uid, email, decodedToken } = user;
       const sql = getSql();
-      let rows = await sql`
-        select * from signup_applications where form_id = ${form.id} and firebase_uid = ${uid} limit 1
-      `;
+      const [elig, firstRows] = await Promise.all([
+        checkEligibility(form, email),
+        sql`select * from signup_applications where form_id = ${form.id} and firebase_uid = ${uid} limit 1`,
+      ]);
+      let rows = firstRows;
       // หากแอดมินเคยบันทึกข้อมูลผู้สมัครไว้ล่วงหน้า (manual:*) ให้ผูกกับบัญชีจริงอัตโนมัติทันทีเมื่อล็อกอิน
       if (!rows[0] && (elig.studentId || email)) {
         const emailLc = String(email || '').trim().toLowerCase();
@@ -102,6 +105,37 @@ export async function GET(req: NextRequest, { params }: Ctx) {
             .then(() => true)
             .catch(() => false)));
 
+      // บัตรพิเศษของคนนี้ในงานเดียวกัน (STAFF ฯลฯ) — เลือกสแกนบัตรใดก็ได้ (เริ่มพร้อมงานอื่น)
+      const specialCardsP =
+        active && form.eventKey
+          ? (async () => {
+              const mine = await listMySpecialCards(form.eventKey!, { appId: active.id, studentId: effectiveSid ?? null, email: email ?? null });
+              if (!mine.length) return [];
+              const [baseDesign, photos] = await Promise.all([
+                getEventBaseDesign(form.eventKey!),
+                specialPhotoUrls(
+                  mine.map((m) => m.card),
+                  new Map(mine.map((m) => [m.type.id, m.type]))
+                ),
+              ]);
+              return mine.map(({ card: c, type }) => ({
+                label: type.label,
+                title: type.title,
+                design: specialCardDesign(baseDesign, type),
+                holder: buildSpecialHolder(c, type, req.nextUrl.origin, photos.get(c.id) ?? null),
+                checkedInAt: c.checkedInAt,
+              }));
+            })().catch(() => [])
+          : Promise.resolve([]);
+
+      // เมนู "ยืนยันการเล่น" ของพี่ (ซ่อนเมื่อแอดมินปิดเมนู)
+      const buddyPlayP =
+        form.role === 'senior' && form.eventKey && active && active.attending && active.status !== 'rejected'
+          ? getSeniorPlayState(form.eventKey, { id: active.id, studentId: active.studentId ?? null })
+              .then((st) => (st.lock === 'off' ? null : st))
+              .catch(() => null)
+          : Promise.resolve(null);
+
       const [realMatch, cardCfg, linkedActivity, demoPhotoMap] = await Promise.all([
         active && active.attending ? getMyMatch(active.id, form.role, form.eventKey) : Promise.resolve(null),
         active ? getCardDesign(form) : Promise.resolve(null),
@@ -129,36 +163,7 @@ export async function GET(req: NextRequest, { params }: Ctx) {
           : [null, null];
       if (card) card.photoUrl = cardPhotoUrl;
 
-      // บัตรพิเศษของคนนี้ในงานเดียวกัน (STAFF ฯลฯ) — เลือกสแกนบัตรใดก็ได้
-      const specialCards =
-        active && form.eventKey
-          ? await (async () => {
-              const mine = await listMySpecialCards(form.eventKey!, { appId: active.id, studentId: effectiveSid ?? null, email: email ?? null });
-              if (!mine.length) return [];
-              const [baseDesign, photos] = await Promise.all([
-                getEventBaseDesign(form.eventKey!),
-                specialPhotoUrls(
-                  mine.map((m) => m.card),
-                  new Map(mine.map((m) => [m.type.id, m.type]))
-                ),
-              ]);
-              return mine.map(({ card: c, type }) => ({
-                label: type.label,
-                title: type.title,
-                design: specialCardDesign(baseDesign, type),
-                holder: buildSpecialHolder(c, type, req.nextUrl.origin, photos.get(c.id) ?? null),
-                checkedInAt: c.checkedInAt,
-              }));
-            })().catch(() => [])
-          : [];
-
-      // เมนู "ยืนยันการเล่น" ของพี่ (ซ่อนเมื่อแอดมินปิดเมนู)
-      const buddyPlay =
-        form.role === 'senior' && form.eventKey && active && active.attending && active.status !== 'rejected'
-          ? await getSeniorPlayState(form.eventKey, { id: active.id, studentId: active.studentId ?? null })
-              .then((st) => (st.lock === 'off' ? null : st))
-              .catch(() => null)
-          : null;
+      const [specialCards, buddyPlay] = await Promise.all([specialCardsP, buddyPlayP]);
 
       const clueEligible = canStudentSubmitClues(form.clueWindow, effectiveSid);
       const clueStatus = computeClueWindowStatus(form.clueWindow, form.clueQuestionIds, Date.now(), effectiveSid);

@@ -18,6 +18,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import type { AIImageProviderId, AspectRatioKey } from '@/app/api/ai-image/route';
+import { Skeleton } from '@/components/ui/skeleton';
 
 export type MagnificAspectRatio = AspectRatioKey;
 
@@ -234,7 +235,7 @@ export const AIImageDialog: React.FC<AIImageDialogProps> = ({
       <DialogContent className="max-w-4xl overflow-hidden rounded-3xl p-0 gap-0">
         <DialogHeader className="flex-row items-center justify-between space-y-0 border-b px-6 py-4">
           <DialogTitle className="flex items-center gap-2.5 text-base sm:text-lg font-bold">
-            <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-primary/10 text-primary">
+            <span className="flex h-8 w-8 items-center justify-center rounded-xl text-primary">
               <Sparkles className="h-4.5 w-4.5" />
             </span>
             {title}
@@ -298,7 +299,7 @@ export const AIImageDialog: React.FC<AIImageDialogProps> = ({
                       badge: p.configured ? (p.freeFallback ? 'ฟรี' : 'พร้อมใช้') : 'ต้องตั้ง Key',
                       badgeColor: p.configured
                         ? p.freeFallback
-                          ? 'bg-sky-500/12 text-sky-700 dark:text-sky-300'
+                          ? 'bg-primary/12 text-primary '
                           : 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
                         : 'bg-muted text-muted-foreground',
                     }))}
@@ -384,11 +385,11 @@ export const AIImageDialog: React.FC<AIImageDialogProps> = ({
                   <div className="flex flex-col items-center gap-3 px-8 text-center text-muted-foreground">
                     {generating ? (
                       <>
-                        <Spinner size="lg" className="h-10 w-10 text-primary" />
-                        <p className="text-sm font-semibold text-foreground">
+                        <Skeleton className="absolute inset-0 h-full w-full rounded-none" aria-label="กำลังสร้างรูป" />
+                        <p className="relative text-sm font-semibold text-foreground">
                           กำลังสร้างรูปด้วย {activeProvider?.label}...
                         </p>
-                        <p className="text-xs">โดยปกติใช้เวลาประมาณ 5–15 วินาที</p>
+                        <p className="relative text-xs">โดยปกติใช้เวลาประมาณ 5–15 วินาที</p>
                       </>
                     ) : (
                       <>
@@ -403,8 +404,8 @@ export const AIImageDialog: React.FC<AIImageDialogProps> = ({
 
                 {generating && resultDataUrl && (
                   <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-background/50 backdrop-blur-[2px]">
-                    <Spinner size="lg" className="h-9 w-9 text-primary" />
-                    <span className="text-xs font-semibold">กำลังสร้างรูปใหม่...</span>
+                    <Skeleton className="absolute inset-0 h-full w-full rounded-none opacity-70" aria-label="กำลังสร้างรูปใหม่" />
+                    <span className="relative text-xs font-semibold">กำลังสร้างรูปใหม่...</span>
                   </div>
                 )}
               </div>

@@ -29,6 +29,7 @@ type CachedAdmin = {
 // แคชข้อมูล admin ชั่วคราว 30 วินาทีในหน่วยความจำ ลดการยิง Firestore ซ้ำเมื่อ poll API
 const adminCache = new Map<string, CachedAdmin>();
 const ADMIN_CACHE_TTL_MS = 30_000;
+const adminInflight = new Map<string, Promise<CachedAdmin["data"] | null>>();
 
 /**
  * ตรวจสอบว่าผู้ใช้เข้าสู่ระบบ (Firebase Auth) โดยไม่ต้องเป็น Admin
@@ -111,12 +112,22 @@ export async function verifyAdminToken(
   if (cached && cached.expiresAt > now) {
     adminData = cached.data;
   } else if (hasAdminSdk) {
-    const db = getAdminDb();
-    const adminDoc = await db.collection('adminUsers').doc(uid).get();
-    if (!adminDoc.exists) {
+    // หน้าแอดมินยิงหลายคำขอพร้อมกัน → ใช้การอ่าน Firestore ครั้งเดียวร่วมกัน (เดิมอ่านซ้ำทุกคำขอ)
+    let pending = adminInflight.get(uid);
+    if (!pending) {
+      pending = getAdminDb()
+        .collection('adminUsers')
+        .doc(uid)
+        .get()
+        .then((doc) => (doc.exists ? doc.data() || {} : null))
+        .finally(() => adminInflight.delete(uid));
+      adminInflight.set(uid, pending);
+    }
+    const data = await pending;
+    if (!data) {
       throw new ApiAuthError('Authentication failed: User is not an admin', 403);
     }
-    adminData = adminDoc.data() || {};
+    adminData = data;
     adminCache.set(uid, { data: adminData, expiresAt: now + ADMIN_CACHE_TTL_MS });
   } else {
     // ใช้ Firestore REST API ทางการด้วย verified Firebase ID Token ของผู้ใช้ (บังคับใช้ Firestore Rules จริง)

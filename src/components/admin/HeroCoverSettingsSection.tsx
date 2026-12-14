@@ -224,7 +224,7 @@ export default function HeroCoverSettingsSection({ value, onChange, onNotice }: 
       </div>
 
       {/* ตัวอย่างปกแบบเรียลไทม์ */}
-      <div className="relative aspect-[21/9] w-full overflow-hidden rounded-2xl border border-slate-200 bg-[#050914] shadow-sm sm:aspect-[24/9]">
+      <div className="relative aspect-[21/9] w-full overflow-hidden rounded-2xl border border-border bg-[#050914] shadow-sm sm:aspect-[24/9]">
         <HeroCover cover={previewCover} preview showVideoControls={false} />
 
         {/* แถบเมนูจำลองด้านบน */}
@@ -254,8 +254,8 @@ export default function HeroCoverSettingsSection({ value, onChange, onNotice }: 
           <p className="mt-0.5 hidden text-[10px] text-slate-200/90 sm:block">
             ค้นพบและลงทะเบียนกิจกรรมชุมนุมคอมพิวเตอร์ คณะวิทยาศาสตร์ ม.อ.
           </p>
-          <div className="mt-2.5 flex h-7 w-full max-w-[260px] items-center gap-1.5 rounded-lg bg-[#ffffff] px-2.5 text-[10px] text-slate-400 shadow sm:h-8 sm:max-w-[300px]">
-            <Search className="h-3 w-3 shrink-0 text-slate-400" />
+          <div className="mt-2.5 flex h-7 w-full max-w-[260px] items-center gap-1.5 rounded-lg bg-[#ffffff] px-2.5 text-[10px] text-muted-foreground shadow sm:h-8 sm:max-w-[300px]">
+            <Search className="h-3 w-3 shrink-0 text-muted-foreground" />
             <span>ค้นหากิจกรรมหรือสถานที่...</span>
           </div>
         </div>
@@ -275,13 +275,13 @@ export default function HeroCoverSettingsSection({ value, onChange, onNotice }: 
                 'flex cursor-pointer items-start gap-3 rounded-xl border p-3.5 text-left transition-all',
                 active
                   ? 'border-primary bg-primary/5 ring-2 ring-primary/15'
-                  : 'border-slate-200 bg-white hover:border-slate-300'
+                  : 'border-border bg-card hover:border-border'
               )}
             >
               <span
                 className={cn(
                   'mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg',
-                  active ? 'bg-primary text-primary-foreground' : 'bg-slate-100 text-slate-600'
+                  active ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground'
                 )}
               >
                 <Icon className="h-4 w-4" />
@@ -297,7 +297,7 @@ export default function HeroCoverSettingsSection({ value, onChange, onNotice }: 
 
       {/* ตั้งค่าเฉพาะโหมดรูปภาพ */}
       {value.type === 'image' && (
-        <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/60 p-4">
+        <div className="space-y-3 rounded-xl border border-border bg-muted/50 p-4">
           <div className="flex flex-wrap items-center gap-2">
             <input
               ref={imageInputRef}
@@ -368,7 +368,7 @@ export default function HeroCoverSettingsSection({ value, onChange, onNotice }: 
 
       {/* ตั้งค่าเฉพาะโหมดวิดีโอ */}
       {value.type === 'video' && (
-        <div className="space-y-4 rounded-xl border border-slate-200 bg-slate-50/60 p-4">
+        <div className="space-y-4 rounded-xl border border-border bg-muted/50 p-4">
           <div className="space-y-2">
             <div className="flex flex-wrap items-center gap-2">
               <input
@@ -424,7 +424,7 @@ export default function HeroCoverSettingsSection({ value, onChange, onNotice }: 
             </div>
           </div>
 
-          <div className="space-y-2 border-t border-slate-200 pt-3">
+          <div className="space-y-2 border-t border-border pt-3">
             <div className="flex flex-wrap items-center gap-2">
               <input
                 ref={posterInputRef}
@@ -491,7 +491,7 @@ export default function HeroCoverSettingsSection({ value, onChange, onNotice }: 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <div className="space-y-2">
           <Label className="text-xs font-semibold">ความเข้มเงาทับพื้นหลัง (เพื่อความชัดของตัวหนังสือ)</Label>
-          <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-slate-200 bg-slate-50/70 p-1">
+          <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-border bg-muted/50 p-1">
             {OVERLAY_OPTIONS.map((opt) => (
               <button
                 key={opt.value}
@@ -512,7 +512,7 @@ export default function HeroCoverSettingsSection({ value, onChange, onNotice }: 
 
         <div className="space-y-2">
           <Label className="text-xs font-semibold">ตำแหน่งโฟกัสภาพ/วิดีโอ</Label>
-          <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-slate-200 bg-slate-50/70 p-1">
+          <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-border bg-muted/50 p-1">
             {POSITION_OPTIONS.map((opt) => (
               <button
                 key={opt.value}

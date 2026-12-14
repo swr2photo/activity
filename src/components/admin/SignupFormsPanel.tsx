@@ -85,6 +85,7 @@ import {
   AddApplicationDialog,
   ImportApplicationsDialog,
 } from './signup/SignupApplicationModals';
+import { DateTimeField } from '@/components/ui/date-time-field';
 
 const SurveyBuilder = dynamic(() => import('./SurveyBuilder'), { ssr: false, loading: () => <Skeleton className="h-64 rounded-2xl" /> });
 const SheetsShare = dynamic(() => import('./signup/SheetsShare'), { ssr: false, loading: () => <Skeleton className="h-80 rounded-2xl" /> });
@@ -113,15 +114,15 @@ const STATUS_LABEL: Record<FormStatus, { label: string; variant: 'success' | 'in
   full: { label: 'เต็มแล้ว', variant: 'warning' },
 };
 const APP_STATUS: Record<AppStatus, { label: string; cls: string }> = {
-  submitted: { label: 'ส่งแล้ว', cls: 'bg-sky-500/12 text-sky-700 dark:text-sky-400' },
+  submitted: { label: 'ส่งแล้ว', cls: 'bg-primary/12 text-primary ' },
   approved: { label: 'อนุมัติ', cls: 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-400' },
   rejected: { label: 'ไม่ผ่าน', cls: 'bg-rose-500/12 text-rose-700 dark:text-rose-400' },
   cancelled: { label: 'ยกเลิกเอง', cls: 'bg-muted text-muted-foreground' },
 };
 const ROLE_UI: Record<FormRole, { label: string; cls: string }> = {
-  participant: { label: 'ทั่วไป', cls: 'bg-slate-500/12 text-slate-700 dark:text-slate-300' },
-  junior: { label: 'น้องรหัส', cls: 'bg-sky-500/12 text-sky-700 dark:text-sky-300' },
-  senior: { label: 'พี่รหัส', cls: 'bg-violet-500/12 text-violet-700 dark:text-violet-300' },
+  participant: { label: 'ทั่วไป', cls: 'bg-slate-500/12 text-muted-foreground ' },
+  junior: { label: 'น้องรหัส', cls: 'bg-primary/12 text-primary ' },
+  senior: { label: 'พี่รหัส', cls: 'bg-primary/12 text-primary ' },
 };
 const DEFAULT_RSVP = 'จะเข้าร่วมงานรับน้องหรือไม่?';
 
@@ -184,7 +185,7 @@ export default function SignupFormsPanel() {
         }
       />
 
-      <div role="tablist" aria-label="มุมมอง" className="inline-flex flex-wrap gap-1 rounded-2xl border border-border bg-muted/40 p-1">
+      <div role="tablist" aria-label="มุมมอง" className="flex max-w-full gap-1 overflow-x-auto rounded-2xl border border-border bg-muted/40 p-1 [scrollbar-width:none] sm:inline-flex [&::-webkit-scrollbar]:hidden">
         {(
           [
             { k: 'forms', label: 'ฟอร์มสมัคร', icon: ClipboardPenLine },
@@ -199,7 +200,7 @@ export default function SignupFormsPanel() {
             aria-selected={view === t.k}
             onClick={() => setView(t.k)}
             className={cn(
-              'motion-trigger inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-sm font-semibold transition-colors',
+              'motion-trigger inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-3 py-2 text-sm font-semibold transition-colors sm:px-4',
               view === t.k ? 'bg-background text-primary shadow-sm' : 'text-muted-foreground hover:text-foreground'
             )}
           >
@@ -666,7 +667,8 @@ function FormEditor({
   return (
     <Card className="min-w-0 overflow-hidden rounded-3xl">
       <div className="flex flex-wrap items-center gap-1 border-b border-border bg-muted/30 p-2">
-        <div className="flex min-w-0 flex-1 gap-1 overflow-x-auto [scrollbar-width:none]">
+        {/* มือถือ: ขอบขวาจางลงบอกว่ายังเลื่อนดูแท็บอื่นได้ (จับคู่ / บัตรเข้างาน) */}
+        <div className="flex min-w-0 flex-1 gap-1 overflow-x-auto pr-4 [mask-image:linear-gradient(to_right,black_80%,transparent)] [scrollbar-width:none] sm:pr-0 sm:[mask-image:none] [&::-webkit-scrollbar]:hidden">
           {tabs
             .filter((t) => t.show)
             .map((t) => (
@@ -793,11 +795,10 @@ function FormEditor({
             <Group icon={<CalendarDays className="h-5 w-5" />} title="รายละเอียดงาน" description="กรอกเป็นช่อง ๆ — ผู้สมัครจะเห็นเป็นรายการชัดเจน พร้อมปุ่มเพิ่มลงปฏิทินและเปิดแผนที่">
               <div className="grid gap-4 sm:grid-cols-2">
                 <Field label="เริ่มงาน">
-                  <Input
-                    type="datetime-local"
+                  <DateTimeField
                     value={toLocalInput(draft.eventStartsAt)}
-                    onChange={(e) => {
-                      const start = fromLocalInput(e.target.value);
+                    onChange={(value) => {
+                      const start = fromLocalInput(value);
                       setDraft((d) => ({
                         ...d,
                         eventStartsAt: start,
@@ -808,9 +809,20 @@ function FormEditor({
                   />
                 </Field>
                 <Field label="สิ้นสุด">
-                  <Input type="datetime-local" value={toLocalInput(draft.eventEndsAt)} onChange={(e) => set('eventEndsAt', fromLocalInput(e.target.value))} />
+                  <DateTimeField value={toLocalInput(draft.eventEndsAt)} onChange={(value) => set('eventEndsAt', fromLocalInput(value))} />
                 </Field>
-                <Field label="สถานที่" hint="พิมพ์ค้นหาสถานที่ได้ — เลือกแล้วเติมลิงก์แผนที่ให้อัตโนมัติ">
+                <Field
+                  label="ห้อง / จุดจัดกิจกรรม (ที่ผู้เข้าร่วมเห็น)"
+                  hint="แสดงเป็นสถานที่หลักบนหน้าฟอร์ม การ์ด และอีเมล — แยกจากชื่อหมุดแผนที่"
+                >
+                  <Input
+                    value={draft.eventRoom ?? ''}
+                    maxLength={160}
+                    onChange={(e) => set('eventRoom', e.target.value || null)}
+                    placeholder="เช่น ห้อง SC1102 ชั้น 1 / ลานหน้าตึกฟักทอง"
+                  />
+                </Field>
+                <Field label="ตำแหน่งบนแผนที่ (สำหรับปักหมุด / นำทาง)" hint="พิมพ์ค้นหาอาคารหรือสถานที่ — เลือกแล้วเติมลิงก์แผนที่ให้อัตโนมัติ">
                   <PlaceSearchInput
                     showLabel={false}
                     hideHint
@@ -820,7 +832,7 @@ function FormEditor({
                     onChange={(address, lat, lng) => {
                       setDraft((d) => ({
                         ...d,
-                        eventLocation: address,
+                        eventLocation: address || null,
                         ...(lat !== undefined && lng !== undefined && !d.eventMapUrl?.trim()
                           ? { eventMapUrl: `https://www.google.com/maps/search/?api=1&query=${lat},${lng}` }
                           : {}),
@@ -828,7 +840,7 @@ function FormEditor({
                     }}
                   />
                 </Field>
-                <Field label="ลิงก์แผนที่" hint="ไม่บังคับ — คัดลอกจาก Google Maps">
+                <Field label="ลิงก์แผนที่" hint="ไม่บังคับ — คัดลอกจาก Google Maps" className="sm:col-span-2">
                   <Input value={draft.eventMapUrl ?? ''} maxLength={500} inputMode="url" onChange={(e) => set('eventMapUrl', e.target.value)} placeholder="https://maps.app.goo.gl/…" />
                 </Field>
                 <Field label="การแต่งกาย" hint="ไม่บังคับ">
@@ -965,10 +977,10 @@ function FormEditor({
             <Group icon={<CalendarClock className="h-5 w-5" />} title="ช่วงเวลาและจำนวน">
               <div className="grid gap-4 sm:grid-cols-2">
                 <Field label="เปิดรับตั้งแต่" hint="เว้นว่าง = ทันทีที่เปิด">
-                  <Input type="datetime-local" value={toLocalInput(draft.opensAt)} onChange={(e) => set('opensAt', fromLocalInput(e.target.value))} />
+                  <DateTimeField value={toLocalInput(draft.opensAt)} onChange={(value) => set('opensAt', fromLocalInput(value))} />
                 </Field>
                 <Field label="ปิดรับเมื่อ" hint="เว้นว่าง = ไม่มีกำหนด">
-                  <Input type="datetime-local" value={toLocalInput(draft.closesAt)} onChange={(e) => set('closesAt', fromLocalInput(e.target.value))} />
+                  <DateTimeField value={toLocalInput(draft.closesAt)} onChange={(value) => set('closesAt', fromLocalInput(value))} />
                 </Field>
                 <Field label="จำนวนรับสูงสุด" hint="นับเฉพาะผู้ที่เข้าร่วม · เว้นว่าง = ไม่จำกัด">
                   <Input type="number" min={1} value={draft.capacity ?? ''} onChange={(e) => set('capacity', e.target.value ? Number(e.target.value) : null)} />
@@ -996,7 +1008,7 @@ function FormEditor({
               <ToggleRow title="อนุญาตให้แก้ไขคำตอบหลังส่ง" description="รวมถึงเปลี่ยนใจเรื่องเข้าร่วม" checked={draft.allowEdit} onChange={(v) => set('allowEdit', v)} />
               {draft.allowEdit && (
                 <Field label="แก้ไขได้ถึง" hint="เว้นว่าง = แก้ได้จนกว่าจะปิดรับสมัคร" className="mt-1 max-w-sm">
-                  <Input type="datetime-local" value={toLocalInput(draft.editUntil)} onChange={(e) => set('editUntil', fromLocalInput(e.target.value))} />
+                  <DateTimeField value={toLocalInput(draft.editUntil)} onChange={(value) => set('editUntil', fromLocalInput(value))} />
                 </Field>
               )}
               <ToggleRow title="อนุมัติอัตโนมัติ" description="ใบสมัครใหม่เป็น “อนุมัติ” ทันที ไม่ต้องตรวจทีละคน" checked={draft.autoApprove} onChange={(v) => set('autoApprove', v)} />
@@ -1215,17 +1227,15 @@ function FormEditor({
                         />
                         <div className="grid gap-3 sm:grid-cols-2">
                           <Field label="เปิดกรอกคำใบ้ตั้งแต่" hint="เว้นว่าง = ทันทีที่เปิด">
-                            <Input
-                              type="datetime-local"
+                            <DateTimeField
                               value={toLocalInput(cw.opensAt)}
-                              onChange={(e) => setCw({ opensAt: fromLocalInput(e.target.value) })}
+                              onChange={(value) => setCw({ opensAt: fromLocalInput(value) })}
                             />
                           </Field>
                           <Field label="ปิดกรอกคำใบ้เมื่อ" hint="เว้นว่าง = ไม่มีกำหนด">
-                            <Input
-                              type="datetime-local"
+                            <DateTimeField
                               value={toLocalInput(cw.closesAt)}
-                              onChange={(e) => setCw({ closesAt: fromLocalInput(e.target.value) })}
+                              onChange={(value) => setCw({ closesAt: fromLocalInput(value) })}
                             />
                           </Field>
                         </div>

@@ -5,6 +5,7 @@ import { mapActivityRecordRow, mapActivityRow } from '@/lib/activitiesDb';
 import { normalizePairKind } from '@/lib/signupBuddy';
 import { normalizeLinkedActivityCode } from '@/lib/signupActivityLink';
 import { getLinkedActivityMapForSignups } from '@/lib/eventActivityLink';
+import { venueLabel } from '@/lib/eventDetails';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -61,6 +62,7 @@ export async function GET(req: NextRequest) {
           f.rsvp_enabled,
           f.cover_version,
           f.event_location,
+          f.event_room,
           f.event_starts_at,
           f.event_ends_at
         from signup_applications a
@@ -91,7 +93,7 @@ export async function GET(req: NextRequest) {
       eventKey: r.event_key ? String(r.event_key) : null,
       rsvpEnabled: Boolean(r.rsvp_enabled),
       coverVersion: r.cover_version != null ? Number(r.cover_version) : null,
-      eventLocation: r.event_location ? String(r.event_location) : null,
+      eventLocation: venueLabel(r.event_room ? String(r.event_room) : null, r.event_location ? String(r.event_location) : null),
       eventStartsAt: r.event_starts_at ? new Date(String(r.event_starts_at)).toISOString() : null,
       eventEndsAt: r.event_ends_at ? new Date(String(r.event_ends_at)).toISOString() : null,
       studentId: r.student_id ? String(r.student_id) : '',

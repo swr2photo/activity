@@ -230,7 +230,7 @@ export function AuthProviderButtons({
     microsoftLabel ??
     (size === 'sm'
       ? 'PSU Microsoft'
-      : 'เข้าสู่ระบบด้วย PSU Microsoft (@psu.ac.th)');
+      : 'เข้าสู่ระบบด้วย PSU Microsoft');
 
   const googleText =
     googleLabel ??

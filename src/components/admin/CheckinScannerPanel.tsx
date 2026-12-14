@@ -91,7 +91,7 @@ const TONE: Record<Kind, { cls: string; icon: React.ElementType; title: string }
   void: { cls: 'border-rose-500 bg-rose-500/10 text-rose-700 dark:text-rose-300', icon: XCircle, title: 'เข้างานไม่ได้' },
   wrong_event: { cls: 'border-rose-500 bg-rose-500/10 text-rose-700 dark:text-rose-300', icon: AlertTriangle, title: 'ผิดงาน' },
   multiple: { cls: 'border-amber-500 bg-amber-500/10 text-amber-700 dark:text-amber-300', icon: AlertTriangle, title: 'สมัครหลายงาน' },
-  special: { cls: 'border-violet-500 bg-violet-500/10 text-violet-700 dark:text-violet-300', icon: CheckCircle2, title: 'บัตรพิเศษ — ผ่านได้' },
+  special: { cls: 'border-primary bg-primary/10 text-primary ', icon: CheckCircle2, title: 'บัตรพิเศษ — ผ่านได้' },
   not_found: { cls: 'border-rose-500 bg-rose-500/10 text-rose-700 dark:text-rose-300', icon: XCircle, title: 'ไม่พบข้อมูล' },
 };
 
@@ -523,7 +523,7 @@ export default function CheckinScannerPanel() {
                   <div
                     className={cn(
                       'h-[62%] aspect-square rounded-3xl border-4 transition-colors',
-                      busy ? 'border-sky-400' : tone ? (result?.kind === 'ok' ? 'border-emerald-400' : 'border-rose-400') : 'border-white/80'
+                      busy ? 'border-primary' : tone ? (result?.kind === 'ok' ? 'border-emerald-400' : 'border-rose-400') : 'border-white/80'
                     )}
                   />
                   <span className="absolute bottom-3 left-3 rounded-full bg-black/60 px-2.5 py-1 text-[11px] text-white">

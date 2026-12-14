@@ -57,6 +57,8 @@ export function signupSubmittedEmail(d: {
   name: string | null;
   formTitle: string;
   when: string | null;
+  /** ห้อง / จุดจัดงานจริง (แสดงแยกบรรทัดจากตำแหน่งบนแผนที่เมื่อกรอกทั้งคู่) */
+  room?: string | null;
   location: string | null;
   statusText: string;
   card: { serial: string; nickname: string | null; role: string } | null;
@@ -88,7 +90,14 @@ export function signupSubmittedEmail(d: {
         <table role="presentation" cellpadding="0" cellspacing="0" width="100%">${rows([
           { label: 'สถานะ', value: d.statusText },
           { label: 'วันเวลา', value: d.when },
-          { label: 'สถานที่', value: d.location },
+          ...(d.room?.trim()
+            ? [
+                { label: 'ห้อง / จุดจัดกิจกรรม', value: d.room.trim() },
+                ...(d.location?.trim() && d.location.trim() !== d.room.trim()
+                  ? [{ label: 'ตำแหน่งบนแผนที่', value: d.location.trim() }]
+                  : []),
+              ]
+            : [{ label: 'สถานที่', value: d.location?.trim() || null }]),
         ])}</table>
         ${card}
         <p style="margin:18px 0 0">${button(d.pageUrl, d.card ? 'เปิดบัตรเข้างาน' : 'ดูใบสมัครของฉัน')}</p>`,

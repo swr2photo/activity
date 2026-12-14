@@ -51,6 +51,7 @@ import {
   PaginationPrevious,
   getPaginationItems,
 } from "@/components/ui/pagination";
+import { CardGridSkeleton } from '@/components/ui/loading-skeletons';
 
 // ค่าปกเริ่มต้นกรณีไม่ได้ส่งมาจาก Server Component
 const FALLBACK_HERO_COVER: ResolvedHeroCover = resolveHeroCover(null, {
@@ -63,7 +64,7 @@ type StatusKey = "active" | "upcoming" | "full" | "ended" | "inactive";
 
 const STATUS_OPTIONS = [
   { value: "active", label: "เปิดให้ลงทะเบียนแล้ว" },
-  { value: "soon", label: "เร็วๆ นี้" },
+  { value: "soon", label: "กำลังจะเปิด" },
   { value: "full", label: "เต็มแล้ว" },
   { value: "ended", label: "ผ่านมาแล้ว" },
 ];
@@ -91,14 +92,6 @@ const getStatus = (
   )
     return { key: "full", label: "เต็มแล้ว", tone: "warning" };
   return { key: "active", label: "เปิดรับสมัคร", tone: "success" };
-};
-
-const isSoon = (a: ActivityListItem, hours = 24) => {
-  if (!a.startDateTime) return false;
-  const now = new Date();
-  const start = toDate(a.startDateTime);
-  const diffMs = start.getTime() - now.getTime();
-  return diffMs > 0 && diffMs <= hours * 60 * 60 * 1000;
 };
 
 const readCachedActivities = (): ActivityListItem[] | null => {
@@ -311,7 +304,8 @@ const HomePage: React.FC<ActivitiesExplorerProps> = ({
     activities.forEach((a) => {
       const s = getStatus(a).key;
       if (s === "active") c.active++;
-      if (s === "upcoming" && isSoon(a, 24)) c.soon++;
+      // "กำลังจะเปิด" นับทุกกิจกรรมที่ยังไม่ถึงเวลาเปิด (ตรงกับป้ายบนการ์ด)
+      if (s === "upcoming") c.soon++;
     });
     return c;
   }, [activities]);
@@ -340,17 +334,17 @@ const HomePage: React.FC<ActivitiesExplorerProps> = ({
     const withStatus = activities.map((a) => ({
       activity: a,
       status: getStatus(a),
-      soon: isSoon(a, 24),
     }));
-    const filtered = withStatus.filter(({ activity: a, status: sObj, soon }) => {
+    const filtered = withStatus.filter(({ activity: a, status: sObj }) => {
       const matchSearch =
         !t ||
         a.activityCode.toLowerCase().includes(t) ||
         a.activityName.toLowerCase().includes(t) ||
-        (a.location || "").toLowerCase().includes(t);
+        (a.location || "").toLowerCase().includes(t) ||
+        (a.venueRoom || "").toLowerCase().includes(t);
 
       let sStr = sObj.key as string;
-      if (sStr === "upcoming" && soon) sStr = "soon";
+      if (sStr === "upcoming") sStr = "soon";
 
       const matchStatus = statuses.length === 0 || statuses.includes(sStr);
       const matchDepartment =
@@ -595,7 +589,7 @@ const HomePage: React.FC<ActivitiesExplorerProps> = ({
                     {[
                       { key: "all", label: `ทั้งหมด ${counts.all}` },
                       { key: "active", label: `เปิดรับ ${counts.active}` },
-                      { key: "soon", label: `เร็ว ๆ นี้ ${counts.soon}` },
+                      { key: "soon", label: `กำลังจะเปิด ${counts.soon}` },
                     ].map((pill) => {
                       const isSelected =
                         pill.key === "all"
@@ -627,7 +621,7 @@ const HomePage: React.FC<ActivitiesExplorerProps> = ({
                       <Input
                         type="search"
                         enterKeyHint="search"
-                        placeholder="ค้นหากิจกรรมหรือสถานที่"
+                        placeholder="ค้นหากิจกรรม / สถานที่"
                         value={qText}
                         onChange={(e) => setQText(e.target.value)}
                         className="h-12 rounded-xl border-[var(--page-border)] bg-[var(--page-card-solid)] pl-11 pr-10 text-base text-[var(--page-text)] shadow-none"
@@ -687,7 +681,7 @@ const HomePage: React.FC<ActivitiesExplorerProps> = ({
                     {[
                       { key: "all", label: `ทั้งหมด ${counts.all}` },
                       { key: "active", label: `เปิดรับ ${counts.active}` },
-                      { key: "soon", label: `เร็ว ๆ นี้ ${counts.soon}` },
+                      { key: "soon", label: `กำลังจะเปิด ${counts.soon}` },
                     ].map((pill) => {
                       const isSelected =
                         pill.key === "all"
@@ -954,8 +948,8 @@ export default function ActivitiesExplorer({
   return (
     <React.Suspense
       fallback={
-        <div className="flex min-h-screen items-center justify-center bg-[var(--page-bg)]">
-          <div className="h-8 w-8 animate-spin rounded-full border-2 border-primary border-t-transparent" />
+        <div className="min-h-screen bg-[var(--page-bg)] px-4 pt-24">
+          <CardGridSkeleton count={3} className="mx-auto max-w-6xl" />
         </div>
       }
     >

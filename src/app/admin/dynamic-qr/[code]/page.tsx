@@ -19,7 +19,6 @@ import type { Activity } from '@/lib/adminFirebase';
 import { DYNAMIC_QR_WINDOW_SECONDS } from '@/lib/dynamicQrConstants';
 import { useRealtimeSignal } from '@/lib/useRealtimeSignal';
 import { formatThai } from '@/lib/datetime';
-import { Spinner } from '@/components/ui/spinner';
 import { cn } from '@/lib/utils';
 import ThemeBackdrop from '@/components/kiosk/ThemeBackdrop';
 import ThemePicker, { useKioskTheme } from '@/components/kiosk/ThemePicker';
@@ -217,23 +216,27 @@ function DynamicQrScreen() {
     );
   }, []);
 
-  const fetchAndRenderToken = useCallback(async () => {
-    if (!activityRef.current || fetchingRef.current) return;
+  const fetchAndRenderToken = useCallback(async (prefetch = false) => {
+    // prefetch: ขอ token พร้อมกับโหลดกิจกรรม (ไม่ต้องรอกันทีละขั้น) — ยังไม่รู้ว่าเปิด Dynamic QR ไหม จึงไม่แสดง error/ไม่ตั้งเวลาลองใหม่
+    if ((!activityRef.current && !prefetch) || fetchingRef.current) return;
     const currentUser = adminAuth.currentUser;
     if (!currentUser) return;
     fetchingRef.current = true;
     try {
       const idToken = await currentUser.getIdToken();
-      const actCode = String(activityRef.current.activityCode || code || '');
+      const actCode = String(activityRef.current?.activityCode || code || '');
       const scope = sessionRef.current;
       const res = await fetch(`/api/dynamic-qr/current?code=${encodeURIComponent(actCode)}${scope ? `&session=${encodeURIComponent(scope)}` : ''}`, {
         headers: { Authorization: `Bearer ${idToken}` },
         cache: 'no-store',
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data?.error || 'โหลด Dynamic QR ไม่สำเร็จ');
+      if (!res.ok) {
+        if (prefetch) return;
+        throw new Error(data?.error || 'โหลด Dynamic QR ไม่สำเร็จ');
+      }
       const token = String(data.token || '');
-      const shortCode = String(data.customCode || activityRef.current.customCode || code || '');
+      const shortCode = String(data.customCode || activityRef.current?.customCode || code || '');
       const key = `${scope}|${token}`;
       if (key !== lastTokenRef.current) {
         const sq = scope ? `&s=${encodeURIComponent(scope)}` : '';
@@ -246,6 +249,7 @@ function DynamicQrScreen() {
       if (refreshTimerRef.current) clearTimeout(refreshTimerRef.current);
       refreshTimerRef.current = setTimeout(() => fetchTokenRef.current(), expiresIn * 1000 + 200);
     } catch (err) {
+      if (prefetch) return;
       console.error('Failed to fetch HMAC dynamic token', err);
       setTokenError(err instanceof Error ? err.message : 'โหลด Dynamic QR ไม่สำเร็จ');
       if (refreshTimerRef.current) clearTimeout(refreshTimerRef.current);
@@ -257,6 +261,14 @@ function DynamicQrScreen() {
   useEffect(() => {
     fetchTokenRef.current = () => void fetchAndRenderToken();
   }, [fetchAndRenderToken]);
+
+  // ขอ QR ล่วงหน้าทันทีที่รู้ว่าแอดมินล็อกอิน (คู่กับการโหลดกิจกรรม) — QR ขึ้นพร้อมหน้า ไม่ต้องรออีกรอบ
+  const prefetchedRef = useRef(false);
+  useEffect(() => {
+    if (!user || prefetchedRef.current) return;
+    prefetchedRef.current = true;
+    void fetchAndRenderToken(true);
+  }, [user, fetchAndRenderToken]);
 
   useEffect(() => {
     if (!activity || !user) return;
@@ -290,10 +302,25 @@ function DynamicQrScreen() {
   } as React.CSSProperties;
 
   if (authLoading || (user && !loaded)) {
+    // โครงหน้าระหว่างโหลด (แทนวงหมุน) — ตำแหน่งเดียวกับหน้าจริง ภาพจึงไม่กระโดด
+    const bone = { background: theme.border } as React.CSSProperties;
     return (
       <Shell theme={theme}>
-        <div className="flex flex-1 items-center justify-center">
-          <Spinner size="lg" className="h-10 w-10" />
+        <div className="relative z-10 flex items-center gap-3 px-5 pt-5 sm:px-8" aria-busy="true" aria-label="กำลังโหลด">
+          <div className="h-9 w-20 animate-pulse rounded-full" style={bone} />
+          <div className="flex-1" />
+          <div className="h-9 w-28 animate-pulse rounded-full" style={bone} />
+          <div className="h-11 w-24 animate-pulse rounded-2xl" style={bone} />
+        </div>
+        <div className="relative z-10 grid flex-1 items-center gap-5 px-4 py-5 sm:px-8 lg:grid-cols-[minmax(0,1.25fr)_minmax(300px,0.8fr)]">
+          <div className="mx-auto flex w-full max-w-[680px] flex-col items-center rounded-[2rem] border px-6 py-7 shadow-xl sm:px-10" style={card}>
+            <div className="h-3 w-40 animate-pulse rounded-full" style={bone} />
+            <div className="mt-3 h-8 w-3/4 animate-pulse rounded-xl" style={bone} />
+            <div className="mt-6 aspect-square w-[min(400px,72vw)] animate-pulse rounded-[1.75rem]" style={bone} />
+            <div className="mt-6 h-6 w-2/3 animate-pulse rounded-xl" style={bone} />
+            <div className="mt-4 h-2 w-full max-w-sm animate-pulse rounded-full" style={bone} />
+          </div>
+          <div className="hidden h-[60vh] animate-pulse rounded-[2rem] border lg:block" style={card} />
         </div>
       </Shell>
     );
@@ -424,9 +451,7 @@ function DynamicQrScreen() {
               // eslint-disable-next-line @next/next/no-img-element
               <img src={qrSrc} alt="QR ลงทะเบียน" className="block aspect-square w-full rounded-2xl" />
             ) : (
-              <div className="flex aspect-square w-full items-center justify-center rounded-2xl bg-slate-50">
-                <Spinner size="lg" className="h-9 w-9" />
-              </div>
+              <div className="aspect-square w-full animate-pulse rounded-2xl bg-slate-100" aria-label="กำลังสร้าง QR" />
             )}
           </div>
 
@@ -531,7 +556,7 @@ function DynamicQrScreen() {
                       }}
                       className="flex animate-fade-up items-center gap-3 rounded-2xl border bg-white/70 px-3.5 py-2.5"
                     >
-                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-emerald-500/12 text-emerald-600">
+                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-emerald-600">
                         <CheckCircle2 className="h-5 w-5" />
                       </span>
                       <div className="min-w-0 flex-1">

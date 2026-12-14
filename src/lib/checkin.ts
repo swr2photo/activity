@@ -131,6 +131,26 @@ async function loadByStudentId(studentId: string, scope: CheckinScope): Promise<
 
 type Actor = { uid: string; email?: string | null };
 
+/**
+ * แจ้งหน้าของคู่พี่–น้องฉลากให้โหลดใหม่ (เห็นว่าอีกฝ่ายมาถึงงานแล้วทันที)
+ * ส่งเฉพาะช่องของฟอร์มอีกฝั่งที่จับคู่กับคนนี้ — ทำหลังตอบกลับ ไม่ทำให้การสแกนช้า
+ */
+function notifyBuddyPartners(appId: number) {
+  after(async () => {
+    try {
+      const rows = (await getSql()`
+        select distinct a.form_id
+        from event_matches m
+        join signup_applications a on a.id = case when m.junior_app_id = ${appId} then m.senior_app_id else m.junior_app_id end
+        where m.junior_app_id = ${appId} or m.senior_app_id = ${appId}
+      `) as Array<{ form_id: string }>;
+      for (const r of rows) publishRealtime(RealtimeChannel.signupForm(r.form_id));
+    } catch {
+      /* ไม่มีตารางจับคู่ = ไม่ใช่งานพี่น้องฉลาก */
+    }
+  });
+}
+
 function audit(action: string, actor: Actor, meta: Record<string, unknown>) {
   if (!isFirebaseAdminConfigured()) return;
   after(async () => {
@@ -230,6 +250,7 @@ export async function scanCheckIn(
   }
 
   publishRealtime(RealtimeChannel.signupForm(person.formId));
+  notifyBuddyPartners(person.appId);
   // บัตรพิเศษที่ผูกกับใบสมัครนี้ (เช่น STAFF) ถือว่าเข้างานแล้วด้วย — ไม่มีตาราง = ยังไม่เคยใช้บัตรพิเศษ
   await getSql()`
     update event_special_cards set checked_in_at = now(), updated_at = now()
@@ -293,6 +314,7 @@ async function scanSpecialCard(id: number, scope: CheckinScope, actor: Actor): P
     if (app) {
       linkedAppId = sc.card.appId;
       publishRealtime(RealtimeChannel.signupForm(app.form_id));
+      notifyBuddyPartners(sc.card.appId);
     }
   }
   if (!updated && !linkedAppId) {
@@ -322,6 +344,7 @@ export async function undoCheckIn(appId: number, actor: Actor): Promise<boolean>
   `) as Array<{ form_id: string; student_id: string | null }>;
   if (!row) return false;
   publishRealtime(RealtimeChannel.signupForm(row.form_id));
+  notifyBuddyPartners(appId);
   audit('CHECKIN_UNDO', actor, { appId, formId: row.form_id, studentId: row.student_id });
   return true;
 }

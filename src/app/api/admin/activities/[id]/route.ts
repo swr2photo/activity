@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { resolveBannerLinkInput } from '@/lib/inlineMediaServer';
 import { ApiAuthError, verifyAdminToken } from '@/lib/apiAuth';
 import { canAccessDepartment } from '@/types/admin';
 import { getSql, isDbConfigured } from '@/lib/db';
@@ -169,6 +170,9 @@ export async function PATCH(req: NextRequest, ctx: Ctx) {
 
     const patch = { ...body };
     delete patch._archiveVersion;
+    // ฟอร์มส่งลิงก์แบนเนอร์ /api/media/... กลับมา (ไม่ได้เปลี่ยนรูป) → ใช้รูปจริงในฐานข้อมูล
+    const resolvedBanner = await resolveBannerLinkInput(patch.bannerUrl);
+    if (resolvedBanner !== undefined) patch.bannerUrl = resolvedBanner;
     const extendIfEnded = patch._extendIfEnded === true;
     delete patch._extendIfEnded;
 
@@ -269,6 +273,7 @@ export async function PATCH(req: NextRequest, ctx: Ctx) {
         activity_name = ${'activityName' in patch ? String(patch.activityName || '') : String(existingRow.activity_name)},
         description = ${'description' in patch ? String(patch.description || '') : String(existingRow.description || '')},
         location = ${'location' in patch ? String(patch.location || '') : String(existingRow.location || '')},
+        venue_room = ${'venueRoom' in patch ? String(patch.venueRoom || '').trim().slice(0, 160) || null : existingRow.venue_room ?? null},
         latitude = ${'latitude' in patch && Number.isFinite(Number(patch.latitude)) ? Number(patch.latitude) : Number(existingRow.latitude ?? 7.007373)},
         longitude = ${'longitude' in patch && Number.isFinite(Number(patch.longitude)) ? Number(patch.longitude) : Number(existingRow.longitude ?? 100.4925)},
         check_in_radius = ${'checkInRadius' in patch && Number.isFinite(Number(patch.checkInRadius)) ? Math.round(Number(patch.checkInRadius)) : Number(existingRow.check_in_radius ?? 100)},

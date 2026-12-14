@@ -199,10 +199,8 @@ function NavItem({
               }
             }}
             className={cn(
-              'motion-trigger relative mx-auto flex h-11 w-11 items-center justify-center rounded-xl transition-[background-color,color,box-shadow,scale] duration-300 active:scale-90',
-              highlighted
-                ? 'bg-brand-gradient text-white shadow-[0_8px_20px_-8px_rgba(6,182,212,0.8)]'
-                : 'text-slate-400 hover:bg-white/[0.07] hover:text-white'
+              'motion-trigger relative mx-auto flex h-11 w-11 items-center justify-center rounded-xl transition-[background-color,color,scale] duration-300 active:scale-90',
+              highlighted ? 'text-primary' : 'text-muted-foreground hover:bg-muted hover:text-foreground'
             )}
           >
             {item.icon}
@@ -226,26 +224,20 @@ function NavItem({
           'motion-trigger group relative flex w-full items-center gap-3 overflow-hidden rounded-xl px-3 py-2.5 text-sm font-semibold transition-[background-color,color] duration-300',
           depth > 0 ? 'ml-4 pl-4 text-[13px]' : '',
           highlighted
-            ? 'bg-white/[0.08] text-white'
-            : 'text-slate-400 hover:bg-white/[0.05] hover:text-white'
+            ? 'bg-primary/[0.08] text-primary'
+            : 'text-muted-foreground hover:bg-muted hover:text-foreground'
         )}
       >
         {/* แถบไฮไลต์ด้านซ้าย */}
         <span
           aria-hidden
           className={cn(
-            'absolute left-0 top-1/2 h-6 w-1 -translate-y-1/2 rounded-r-full bg-brand-gradient transition-[scale,opacity] duration-300 ease-[cubic-bezier(0.34,1.56,0.64,1)]',
+            'absolute left-0 top-1/2 h-6 w-1 -translate-y-1/2 rounded-r-full bg-primary transition-[scale,opacity] duration-300 ease-[cubic-bezier(0.34,1.56,0.64,1)]',
             isActive ? 'scale-y-100 opacity-100' : 'scale-y-0 opacity-0'
           )}
         />
-        <span
-          className={cn(
-            'flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-[background-color,color,translate] duration-300',
-            highlighted
-              ? 'bg-brand-gradient text-white shadow-[0_6px_16px_-6px_rgba(6,182,212,0.8)]'
-              : 'bg-white/[0.04] group-hover:translate-x-0.5 group-hover:bg-white/[0.08]'
-          )}
-        >
+        {/* ไอคอนเมนู: ไม่มีกล่องพื้นหลัง ใช้สีตามสถานะ */}
+        <span className="flex h-6 w-6 shrink-0 items-center justify-center transition-transform duration-300 group-hover:translate-x-0.5">
           <span className="[&>svg]:h-[18px] [&>svg]:w-[18px]">{item.icon}</span>
         </span>
         <span className="min-w-0 flex-1 truncate text-left">{item.label}</span>
@@ -318,19 +310,6 @@ function SidebarContent({
   const compact = sidebarCollapsed && !isMobile;
   return (
     <div className="relative flex h-full flex-col overflow-hidden">
-      {/* กราฟิกพื้นหลัง: แสงไล่สี + จุด */}
-      <div aria-hidden className="pointer-events-none absolute inset-0">
-        <div
-          className="absolute -left-24 -top-24 h-72 w-72 animate-aurora rounded-full"
-          style={{ background: 'radial-gradient(closest-side, rgba(10,107,207,0.35), transparent)' }}
-        />
-        <div
-          className="absolute -bottom-28 -right-24 h-72 w-72 animate-aurora rounded-full [animation-delay:-9s]"
-          style={{ background: 'radial-gradient(closest-side, rgba(16,185,129,0.22), transparent)' }}
-        />
-        <div className="absolute inset-0 bg-dots text-white opacity-[0.12] mask-fade-b" />
-      </div>
-
       <div
         className={cn(
           'relative flex h-16 shrink-0 items-center gap-3 px-4',
@@ -338,15 +317,15 @@ function SidebarContent({
         )}
       >
         <div className="group relative flex h-10 w-10 shrink-0 items-center justify-center">
-          <BrandLogo size={36} tone="light" className="transition-transform duration-500 group-hover:rotate-[-8deg]" />
-          <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full border-2 border-slate-950 bg-emerald-400" />
+          <BrandLogo size={36} className="transition-transform duration-500 group-hover:rotate-[-8deg]" />
+          <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full border-2 border-card bg-emerald-500" />
         </div>
         {!compact && (
           <div className="min-w-0 flex-1 animate-fade-in overflow-hidden">
-            <h2 className="whitespace-nowrap text-sm font-extrabold tracking-tight text-white">
+            <h2 className="whitespace-nowrap text-sm font-extrabold tracking-tight text-foreground">
               SCC Admin
             </h2>
-            <p className="max-w-[160px] truncate text-[11px] text-slate-400">
+            <p className="max-w-[160px] truncate text-[11px] text-muted-foreground">
               {DEPARTMENT_LABELS[liveAdmin.department]}
             </p>
           </div>
@@ -355,7 +334,7 @@ function SidebarContent({
           <button
             type="button"
             onClick={onCloseMobile}
-            className="shrink-0 rounded-lg p-2 text-slate-400 transition-colors hover:bg-white/10 hover:text-white"
+            className="shrink-0 rounded-lg p-2 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
             aria-label="ปิดเมนู"
           >
             <X className="h-5 w-5" />
@@ -363,11 +342,11 @@ function SidebarContent({
         )}
       </div>
 
-      <div className="relative mx-3 h-px bg-gradient-to-r from-transparent via-white/15 to-transparent" />
+      <div className="relative mx-3 h-px bg-border" />
 
       <nav aria-label="เมนูแอดมิน" className="relative min-h-0 flex-1 space-y-1.5 overflow-y-auto overscroll-contain px-3 py-4">
         {!compact && (
-          <p className="mb-2 px-3 text-[10px] font-bold uppercase tracking-[0.18em] text-slate-500">
+          <p className="mb-2 px-3 text-[10px] font-bold uppercase tracking-[0.18em] text-muted-foreground">
             เมนูหลัก
           </p>
         )}
@@ -389,7 +368,7 @@ function SidebarContent({
         </TooltipProvider>
       </nav>
 
-      <div className="relative mx-3 h-px bg-gradient-to-r from-transparent via-white/15 to-transparent" />
+      <div className="relative mx-3 h-px bg-border" />
 
       <div className={cn('relative shrink-0 p-3', compact ? 'flex justify-center' : '')}>
         {compact ? (
@@ -400,7 +379,7 @@ function SidebarContent({
                   type="button"
                   aria-label="ออกจากระบบ"
                   onClick={onLogoutClick}
-                  className="flex h-11 w-11 items-center justify-center rounded-xl text-slate-400 transition-colors hover:bg-rose-500/10 hover:text-rose-400"
+                  className="flex h-11 w-11 items-center justify-center rounded-xl text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
                 >
                   <LogOut className="h-5 w-5" />
                 </button>
@@ -409,24 +388,24 @@ function SidebarContent({
             </Tooltip>
           </TooltipProvider>
         ) : (
-          <div className="flex items-center gap-3 rounded-2xl border border-white/[0.06] bg-white/[0.04] p-2.5">
+          <div className="flex items-center gap-3 rounded-2xl border border-border bg-muted/40 p-2.5">
             <div className="relative">
-              <Avatar className="h-9 w-9 ring-2 ring-white/15">
+              <Avatar className="h-9 w-9 ring-2 ring-border">
                 <AvatarImage src={liveAdmin.profileImage} />
-                <AvatarFallback className="bg-brand-gradient text-sm font-bold text-white">
+                <AvatarFallback className="bg-primary text-sm font-bold text-primary-foreground">
                   {liveAdmin.firstName?.charAt(0) || '?'}
                 </AvatarFallback>
               </Avatar>
-              <span className="absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full border-2 border-slate-950 bg-emerald-400" />
+              <span className="absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full border-2 border-card bg-emerald-500" />
             </div>
             <div className="min-w-0 flex-1">
-              <p className="truncate text-sm font-semibold text-white">{liveAdmin.displayName}</p>
-              <p className="truncate text-[11px] text-slate-400">{ROLE_LABELS[liveAdmin.role]}</p>
+              <p className="truncate text-sm font-semibold text-foreground">{liveAdmin.displayName}</p>
+              <p className="truncate text-[11px] text-muted-foreground">{ROLE_LABELS[liveAdmin.role]}</p>
             </div>
             <button
               type="button"
               onClick={onLogoutClick}
-              className="shrink-0 rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-rose-500/10 hover:text-rose-400"
+              className="shrink-0 rounded-lg p-1.5 text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
               title="ออกจากระบบ"
               aria-label="ออกจากระบบ"
             >
@@ -672,10 +651,10 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
   };
 
   return (
-    <div className="flex min-h-screen max-w-[100vw] overflow-x-hidden bg-slate-50 dark:bg-[hsl(var(--background))]">
+    <div className="flex min-h-screen max-w-[100vw] overflow-x-hidden bg-background">
       {!isMobile && (
         <aside
-          className="fixed left-0 top-0 z-40 h-screen border-r border-white/[0.06] bg-[#060b17] transition-[width] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)]"
+          className="fixed left-0 top-0 z-40 h-screen border-r border-border bg-card transition-[width] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)]"
           style={{ width: sidebarWidth }}
         >
           <SidebarContent {...sidebarProps} />
@@ -692,7 +671,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
             role="dialog"
             aria-modal="true"
             aria-label="เมนูแอดมิน"
-            className="fixed left-0 top-0 z-50 h-screen w-[min(100vw-2.5rem,17rem)] max-w-[272px] animate-slide-in-left border-r border-white/[0.06] bg-[#060b17]"
+            className="fixed left-0 top-0 z-50 h-screen w-[min(100vw-2.5rem,17rem)] max-w-[272px] animate-slide-in-left border-r border-border bg-card"
           >
             <SidebarContent {...sidebarProps} />
           </aside>
@@ -704,7 +683,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
         style={{ marginLeft: isMobile ? 0 : sidebarWidth }}
       >
         <header
-          className="fixed right-0 top-0 z-30 flex h-14 items-center gap-2 border-b border-slate-200/70 bg-white/80 px-3 backdrop-blur-xl backdrop-saturate-150 transition-[left] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] sm:h-16 sm:gap-3 sm:px-4 dark:border-white/[0.06] dark:bg-[hsl(var(--background)/0.8)]"
+          className="fixed right-0 top-0 z-30 flex h-14 items-center gap-2 border-b border-border bg-background/80 px-3 backdrop-blur-xl backdrop-saturate-150 transition-[left] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] sm:h-16 sm:gap-3 sm:px-4"
           style={{ left: isMobile ? 0 : sidebarWidth }}
         >
           {isMobile ? (
@@ -712,7 +691,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
               variant="ghost"
               size="icon"
               onClick={() => setMobileOpen(true)}
-              className="shrink-0 text-slate-600 dark:text-slate-300"
+              className="shrink-0 text-muted-foreground"
               aria-label="เปิดเมนู"
             >
               <Menu className="h-5 w-5" />
@@ -722,7 +701,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
               variant="ghost"
               size="icon"
               onClick={() => setSidebarCollapsed((v) => !v)}
-              className="text-slate-600 dark:text-slate-300"
+              className="text-muted-foreground"
               title={sidebarCollapsed ? 'ขยาย Sidebar' : 'ย่อ Sidebar'}
               aria-label={sidebarCollapsed ? 'ขยาย Sidebar' : 'ย่อ Sidebar'}
             >
@@ -735,7 +714,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
             <p className="hidden text-[11px] font-semibold text-muted-foreground sm:block">
               ระบบจัดการกิจกรรม
             </p>
-            <h1 className="truncate text-sm font-bold leading-tight text-slate-800 sm:text-base dark:text-slate-100">
+            <h1 className="truncate text-sm font-bold leading-tight text-foreground sm:text-base">
               {sectionTitle.label}
             </h1>
           </div>
@@ -754,7 +733,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
             variant="ghost"
             size="icon"
             onClick={() => setPaletteOpen(true)}
-            className="motion-trigger text-slate-600 md:hidden dark:text-slate-300"
+            className="motion-trigger text-muted-foreground md:hidden"
             aria-label="ค้นหาเมนูและคำสั่ง"
           >
             <Search className="mi mi-pop h-5 w-5" />
@@ -768,15 +747,15 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
               <button
                 type="button"
                 aria-label="เมนูบัญชี"
-                className="flex items-center gap-2 rounded-xl p-1 transition-colors hover:bg-slate-100 dark:hover:bg-white/[0.06]"
+                className="flex items-center gap-2 rounded-xl p-1 transition-colors hover:bg-muted"
               >
                 <Avatar className="h-8 w-8 ring-2 ring-primary/20">
                   <AvatarImage src={liveAdmin.profileImage} />
-                  <AvatarFallback className="bg-brand-gradient text-xs font-bold text-white">
+                  <AvatarFallback className="bg-primary text-xs font-bold text-primary-foreground">
                     {liveAdmin.firstName?.charAt(0) || '?'}
                   </AvatarFallback>
                 </Avatar>
-                <ChevronDown className="hidden h-3.5 w-3.5 text-slate-400 sm:block" />
+                <ChevronDown className="hidden h-3.5 w-3.5 text-muted-foreground sm:block" />
               </button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-60">
@@ -845,9 +824,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
       <Dialog open={logoutDialog} onOpenChange={setLogoutDialog}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader className="text-center sm:text-center">
-            <div className="mx-auto mb-3 flex h-14 w-14 animate-pop-in items-center justify-center rounded-2xl bg-amber-100">
-              <LogOut className="h-6 w-6 text-amber-600" />
-            </div>
+            <LogOut className="mx-auto mb-2 h-8 w-8 animate-pop-in text-primary" />
             <DialogTitle className="text-lg">ยืนยันการออกจากระบบ</DialogTitle>
             <DialogDescription>คุณต้องการออกจากระบบแอดมินหรือไม่?</DialogDescription>
           </DialogHeader>
@@ -855,7 +832,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
           <div className="flex flex-col items-center gap-2 py-2">
             <Avatar className="h-14 w-14 ring-2 ring-primary/20">
               <AvatarImage src={liveAdmin.profileImage} />
-              <AvatarFallback className="bg-brand-gradient font-bold text-white">
+              <AvatarFallback className="bg-primary font-bold text-primary-foreground">
                 {liveAdmin.firstName?.charAt(0)}
               </AvatarFallback>
             </Avatar>

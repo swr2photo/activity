@@ -93,7 +93,7 @@ export default function PsuNetworkSettingsSection({ value, clientIp, onChange }:
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="space-y-1">
           <div className="flex items-center gap-2">
-            <Wifi className="h-5 w-5 text-sky-600" />
+            <Wifi className="h-5 w-5 text-primary" />
             <h3 className="font-semibold">โหมดเฉพาะเน็ต ม.อ. & การป้องกันการเข้าถึงสาธารณะ</h3>
           </div>
           <p className="text-sm text-muted-foreground">
@@ -111,7 +111,7 @@ export default function PsuNetworkSettingsSection({ value, clientIp, onChange }:
 
       {/* แสดง IP ปัจจุบันของแอดมิน + ปุ่มเพิ่มเข้าข้อยกเว้นใน 1 คลิก */}
       {clientIp && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 px-4 py-3 text-xs dark:border-border dark:bg-muted/30">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-muted/50 px-4 py-3 text-xs dark:border-border dark:bg-muted/30">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-muted-foreground">IP ปัจจุบันของคุณ:</span>
             <code className="rounded-md bg-background px-2 py-0.5 font-mono text-xs font-bold text-foreground shadow-2xs">
@@ -147,13 +147,13 @@ export default function PsuNetworkSettingsSection({ value, clientIp, onChange }:
         className={cn(
           'space-y-5 rounded-xl border p-5 transition-colors',
           cfg.enabled
-            ? 'border-sky-300 bg-sky-50/40 dark:border-sky-500/40 dark:bg-sky-950/20'
-            : 'border-slate-200 bg-white dark:border-border dark:bg-card'
+            ? 'border-primary/30 bg-primary/10 '
+            : 'border-border bg-card dark:border-border dark:bg-card'
         )}
       >
         <div className="flex items-center justify-between gap-4">
           <div className="space-y-0.5">
-            <Label htmlFor="psu-network-only-switch" className={cn('cursor-pointer text-sm', cfg.enabled && 'font-bold text-sky-800 dark:text-sky-200')}>
+            <Label htmlFor="psu-network-only-switch" className={cn('cursor-pointer text-sm', cfg.enabled && 'font-bold text-primary ')}>
               {cfg.enabled ? 'กำลังเปิดใช้งาน「โหมดเฉพาะเน็ต ม.อ.」' : 'โหมดเฉพาะเน็ต ม.อ. (ปิดอยู่ — เข้าได้จากเน็ตทั่วไป)'}
             </Label>
             <p className="text-xs text-muted-foreground">
@@ -180,7 +180,7 @@ export default function PsuNetworkSettingsSection({ value, clientIp, onChange }:
 
         <div className={cn('space-y-4 transition-opacity', cfg.enabled ? 'opacity-100' : 'opacity-65')}>
           {/* ช่วง IP มาตรฐาน AS9464 */}
-          <div className="rounded-xl border border-slate-200/80 bg-background/80 p-3.5 dark:border-border">
+          <div className="rounded-xl border border-border bg-background/80 p-3.5 dark:border-border">
             <div className="flex items-center justify-between gap-3">
               <div className="space-y-0.5">
                 <Label htmlFor="psu-as9464-switch" className="cursor-pointer text-xs font-bold">
@@ -278,7 +278,7 @@ export default function PsuNetworkSettingsSection({ value, clientIp, onChange }:
           </div>
 
           {/* อนุญาตหน้า /admin จากนอกเน็ต ม.อ. */}
-          <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-200/80 bg-background/80 p-3.5 dark:border-border">
+          <div className="flex items-center justify-between gap-3 rounded-xl border border-border bg-background/80 p-3.5 dark:border-border">
             <div className="flex items-start gap-2.5">
               <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
               <div>
@@ -320,12 +320,12 @@ export default function PsuNetworkSettingsSection({ value, clientIp, onChange }:
           className={cn(
             'flex items-start justify-between gap-3 rounded-xl border p-4 transition-colors',
             cfg.blockVercelPreviewHosts
-              ? 'border-indigo-300 bg-indigo-50/40 dark:border-indigo-500/40 dark:bg-indigo-950/20'
-              : 'border-slate-200 bg-white dark:border-border dark:bg-card'
+              ? 'border-primary/30 bg-primary/10 '
+              : 'border-border bg-card dark:border-border dark:bg-card'
           )}
         >
           <div className="flex items-start gap-2.5">
-            <GlobeLock className="mt-0.5 h-4 w-4 shrink-0 text-indigo-600" />
+            <GlobeLock className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
             <div>
               <Label htmlFor="block-vercel-host-switch" className="cursor-pointer text-xs font-bold">
                 บล็อกเข้าทาง *.vercel.app โดยตรง
@@ -347,7 +347,7 @@ export default function PsuNetworkSettingsSection({ value, clientIp, onChange }:
             'flex items-start justify-between gap-3 rounded-xl border p-4 transition-colors',
             cfg.blockSearchIndexing || cfg.enabled
               ? 'border-amber-300 bg-amber-50/40 dark:border-amber-500/40 dark:bg-amber-950/20'
-              : 'border-slate-200 bg-white dark:border-border dark:bg-card'
+              : 'border-border bg-card dark:border-border dark:bg-card'
           )}
         >
           <div className="flex items-start gap-2.5">

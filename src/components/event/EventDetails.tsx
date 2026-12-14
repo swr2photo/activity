@@ -228,7 +228,7 @@ function WhenHero({ data, now }: { data: EventDetailsData; now: number | null })
 
 /* ───────────────────────── 2) สถานที่ + แผนที่ ───────────────────────── */
 
-function PlaceCard({ location, mapUrl }: { location: string | null; mapUrl: string | null }) {
+function PlaceCard({ location, room, mapUrl }: { location: string | null; room?: string | null; mapUrl: string | null }) {
   const embed = useDebounced(mapEmbedUrl(location, mapUrl));
   const link = mapLinkUrl(location, mapUrl);
   const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
@@ -245,7 +245,7 @@ function PlaceCard({ location, mapUrl }: { location: string | null; mapUrl: stri
             <iframe
               key={embed}
               src={embed}
-              title={`แผนที่: ${location ?? 'สถานที่จัดงาน'}`}
+              title={`แผนที่: ${location?.trim() || room?.trim() || 'สถานที่จัดงาน'}`}
               loading="lazy"
               referrerPolicy="no-referrer-when-downgrade"
               onLoad={() => setLoadedSrc(embed)}
@@ -257,9 +257,22 @@ function PlaceCard({ location, mapUrl }: { location: string | null; mapUrl: stri
           <span className="signup-accent-text flex h-10 w-10 shrink-0 items-center justify-center rounded-xl" style={{ background: tint(12) }}>
             <MapPin className="h-5 w-5" />
           </span>
-          <p className="min-w-0 flex-1 break-words text-sm font-semibold leading-snug text-[var(--page-text)]">
-            {location || 'ดูตำแหน่งบนแผนที่'}
-          </p>
+          {/* ห้อง/จุดจัดงานจริง (เด่น) แยกจากตำแหน่งบนแผนที่ (รอง) — กันเข้าใจผิดว่าชื่อหมุดคือห้องจัดงาน */}
+          <div className="min-w-0 flex-1">
+            {room?.trim() ? (
+              <>
+                <p className="text-[11px] font-semibold text-[var(--page-text-secondary)]">ห้อง / จุดจัดกิจกรรม</p>
+                <p className="break-words text-sm font-bold leading-snug text-[var(--page-text)]">{room.trim()}</p>
+                {location?.trim() && location.trim() !== room.trim() && (
+                  <p className="mt-1 break-words text-xs leading-snug text-[var(--page-text-secondary)]">
+                    ตำแหน่งบนแผนที่: {location.trim()}
+                  </p>
+                )}
+              </>
+            ) : (
+              <p className="break-words text-sm font-semibold leading-snug text-[var(--page-text)]">{location?.trim() || 'ดูตำแหน่งบนแผนที่'}</p>
+            )}
+          </div>
           {link && (
             <a
               href={link}
@@ -443,12 +456,12 @@ function PrepCards({ dress, bring }: { dress: string | null; bring: string | nul
 export default function EventDetails({ data, className }: { data: EventDetailsData; className?: string }) {
   const now = useNow();
   const schedule = (data.eventSchedule ?? []).filter((x) => x.title.trim());
-  const hasPlace = Boolean(data.eventLocation?.trim() || data.eventMapUrl?.trim());
+  const hasPlace = Boolean(data.eventLocation?.trim() || data.eventRoom?.trim() || data.eventMapUrl?.trim());
 
   return (
     <div className={cn('space-y-5', className)}>
       {data.eventStartsAt && <WhenHero data={data} now={now} />}
-      {hasPlace && <PlaceCard location={data.eventLocation} mapUrl={data.eventMapUrl} />}
+      {hasPlace && <PlaceCard location={data.eventLocation} room={data.eventRoom} mapUrl={data.eventMapUrl} />}
       {schedule.length > 0 && <ScheduleTimeline items={schedule} startsAt={data.eventStartsAt} endsAt={data.eventEndsAt} now={now} />}
       {(data.eventDress || data.eventBring) && <PrepCards dress={data.eventDress} bring={data.eventBring} />}
       {data.description?.trim() && (

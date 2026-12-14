@@ -35,6 +35,7 @@ import { cn } from '@/lib/utils';
 import { useConfirm } from '@/components/providers/ConfirmDialogProvider';
 import { Label } from '@/components/ui/label';
 import { PageHeader } from './shared/PageHeader';
+import { DateTimeField } from '@/components/ui/date-time-field';
 
 // --- Types ---
 interface FilterState {
@@ -559,24 +560,22 @@ const AdminAttendancePanel: React.FC<Props> = ({
               </div>
 
               <div className="relative flex items-center">
-                <Input
-                  type="datetime-local"
+                <DateTimeField
                   aria-label="วันที่และเวลาเริ่มต้น"
                   value={filters.dateRange.start}
-                  onChange={(e) =>
-                    setFilters((v) => ({ ...v, dateRange: { ...v.dateRange, start: e.target.value } }))
+                  onChange={(value) =>
+                    setFilters((v) => ({ ...v, dateRange: { ...v.dateRange, start: value } }))
                   }
                   className="w-full h-10"
                 />
               </div>
 
               <div className="relative flex items-center">
-                <Input
-                  type="datetime-local"
+                <DateTimeField
                   aria-label="วันที่และเวลาสิ้นสุด"
                   value={filters.dateRange.end}
-                  onChange={(e) =>
-                    setFilters((v) => ({ ...v, dateRange: { ...v.dateRange, end: e.target.value } }))
+                  onChange={(value) =>
+                    setFilters((v) => ({ ...v, dateRange: { ...v.dateRange, end: value } }))
                   }
                   className="w-full h-10"
                 />
@@ -649,7 +648,7 @@ const AdminAttendancePanel: React.FC<Props> = ({
                   <div className="flex items-start gap-3">
                     <input
                       type="checkbox"
-                      className="mt-1 rounded border-gray-300 text-primary focus:ring-primary shrink-0"
+                      className="mt-1 rounded border-border text-primary focus:ring-primary shrink-0"
                       checked={selected.includes(r.id)}
                       onChange={() => toggleSelect(r.id)}
                     />
@@ -690,12 +689,12 @@ const AdminAttendancePanel: React.FC<Props> = ({
           {/* Desktop table */}
           <div className="hidden md:block overflow-x-auto">
             <Table>
-              <TableHeader className="bg-slate-50/50">
+              <TableHeader className="bg-muted/50">
                 <TableRow>
                   <TableHead className="w-[50px] text-center">
                     <input 
                       type="checkbox" 
-                      className="rounded border-gray-300 text-primary focus:ring-primary"
+                      className="rounded border-border text-primary focus:ring-primary"
                       checked={selected.length === filteredRecords.length && filteredRecords.length > 0}
                       onChange={toggleSelectAll}
                     />
@@ -720,7 +719,7 @@ const AdminAttendancePanel: React.FC<Props> = ({
                       <TableCell className="text-center">
                         <input 
                           type="checkbox" 
-                          className="rounded border-gray-300 text-primary focus:ring-primary"
+                          className="rounded border-border text-primary focus:ring-primary"
                           checked={selected.includes(r.id)}
                           onChange={() => toggleSelect(r.id)}
                         />
@@ -778,7 +777,7 @@ const AdminAttendancePanel: React.FC<Props> = ({
           </div>
           
           {!loading && hasMore && filteredRecords.length > 0 && (
-            <div className="p-4 border-t flex justify-center bg-slate-50/50">
+            <div className="p-4 border-t flex justify-center bg-muted/50">
               <Button variant="outline" onClick={() => loadData(true)}>
                 โหลดเพิ่มเติม
               </Button>

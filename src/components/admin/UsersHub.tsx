@@ -24,7 +24,8 @@ export default function UsersHub({ currentAdmin }: { currentAdmin: AdminProfile 
 
   return (
     <div className="w-full min-w-0 space-y-5">
-      <div className="flex flex-wrap gap-1.5 rounded-2xl border border-border bg-card p-1.5 shadow-sm">
+      {/* มือถือ: แถบเลื่อนแนวนอนแถวเดียว (เดิมปุ่มซ้อนกัน 4 แถว) */}
+      <div className="-mx-1 flex gap-1.5 overflow-x-auto rounded-2xl border border-border bg-card p-1.5 shadow-sm [scrollbar-width:none] sm:mx-0 sm:flex-wrap [&::-webkit-scrollbar]:hidden">
         {(
           [
             { id: 'accounts', label: 'บัญชีผู้ใช้', icon: UserCog, motion: 'mi-spin' },
@@ -40,7 +41,7 @@ export default function UsersHub({ currentAdmin }: { currentAdmin: AdminProfile 
               data-state={active ? 'active' : undefined}
               aria-pressed={active}
               className={cn(
-                'motion-trigger flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition-[background-color,color,box-shadow,scale] duration-300 active:scale-95',
+                'motion-trigger flex shrink-0 items-center gap-2 whitespace-nowrap rounded-xl px-3 py-2.5 text-sm font-semibold transition-[background-color,color,box-shadow,scale] duration-300 active:scale-95 sm:px-4',
                 active
                   ? 'bg-brand-gradient text-white shadow-[0_6px_16px_-6px_rgba(10,107,207,0.6)]'
                   : 'text-muted-foreground hover:bg-muted hover:text-foreground'

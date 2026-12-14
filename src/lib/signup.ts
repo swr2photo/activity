@@ -87,7 +87,10 @@ export type SignupForm = {
   /** รายละเอียดงานแบบมีโครงสร้าง */
   eventStartsAt: string | null;
   eventEndsAt: string | null;
+  /** ตำแหน่งบนแผนที่ (ชื่อสถานที่/อาคารจากการค้นหาแผนที่) */
   eventLocation: string | null;
+  /** ห้อง / จุดจัดงานจริง เช่น "ห้อง SC1102 ชั้น 1" — แยกจากตำแหน่งบนแผนที่ กันเข้าใจผิด */
+  eventRoom: string | null;
   eventMapUrl: string | null;
   eventDress: string | null;
   eventBring: string | null;
@@ -151,6 +154,7 @@ export const mapForm = (r: any): SignupForm => ({
   eventStartsAt: iso(r.event_starts_at),
   eventEndsAt: iso(r.event_ends_at),
   eventLocation: r.event_location ?? null,
+  eventRoom: r.event_room ?? null,
   eventMapUrl: r.event_map_url ?? null,
   eventDress: r.event_dress ?? null,
   eventBring: r.event_bring ?? null,
@@ -217,6 +221,7 @@ export const publicForm = (f: SignupForm) => ({
   eventStartsAt: f.eventStartsAt,
   eventEndsAt: f.eventEndsAt,
   eventLocation: f.eventLocation,
+  eventRoom: f.eventRoom,
   eventMapUrl: f.eventMapUrl,
   eventDress: f.eventDress,
   eventBring: f.eventBring,

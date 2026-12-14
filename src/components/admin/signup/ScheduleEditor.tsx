@@ -5,6 +5,7 @@ import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
 import type { ScheduleItem } from '@/lib/eventDetails';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { DateTimeField } from '@/components/ui/date-time-field';
 
 /** แก้ไขกำหนดการ: เวลาเริ่ม (–ถึง) + หัวข้อ + รายละเอียดสั้น ๆ เรียงลำดับได้ */
 export default function ScheduleEditor({ value, onChange }: { value: ScheduleItem[]; onChange: (next: ScheduleItem[]) => void }) {
@@ -36,8 +37,8 @@ export default function ScheduleEditor({ value, onChange }: { value: ScheduleIte
       )}
       {value.map((it, i) => (
         <div key={i} className="grid gap-2 rounded-xl border border-border bg-muted/30 p-2.5 sm:grid-cols-[7rem_7rem_minmax(0,1fr)_auto] sm:items-start">
-          <Input type="time" aria-label="เวลาเริ่ม" value={it.time} onChange={(e) => update(i, { time: e.target.value })} />
-          <Input type="time" aria-label="ถึงเวลา (ไม่บังคับ)" title="ถึงเวลา (ไม่บังคับ)" value={it.end ?? ''} onChange={(e) => update(i, { end: e.target.value || undefined })} />
+          <DateTimeField mode="time" clearable={false} aria-label="เวลาเริ่ม" placeholder="เริ่ม" value={it.time} onChange={(v) => update(i, { time: v })} />
+          <DateTimeField mode="time" aria-label="ถึงเวลา (ไม่บังคับ)" placeholder="ถึง (ไม่บังคับ)" value={it.end ?? ''} onChange={(v) => update(i, { end: v || undefined })} />
           <div className="space-y-2">
             <Input value={it.title} maxLength={120} placeholder="หัวข้อ เช่น ลงทะเบียน / พิธีเปิด" onChange={(e) => update(i, { title: e.target.value })} />
             <Input value={it.note ?? ''} maxLength={300} placeholder="รายละเอียดสั้น ๆ / จุดนัดพบ (ไม่บังคับ)" onChange={(e) => update(i, { note: e.target.value || undefined })} />

@@ -400,7 +400,7 @@ export default function CheckinKiosk({
                     style={{ animationDelay: `${i * 40}ms`, borderColor: theme.border }}
                     className="flex animate-fade-up items-center gap-3 rounded-2xl border bg-white/70 px-3.5 py-2.5"
                   >
-                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-emerald-500/12 text-emerald-600">
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-emerald-600">
                       <CheckCircle2 className="h-5 w-5" />
                     </span>
                     <div className="min-w-0 flex-1">

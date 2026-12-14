@@ -124,13 +124,13 @@ export default function AnnouncementsPanel({ forms, eventKeys }: { forms: AdminF
               className={cn('rounded-2xl border border-border bg-card p-4', !a.published && 'border-dashed opacity-75')}
             >
               <div className="flex items-start gap-3">
-                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-500/10 text-amber-600 dark:text-amber-400">
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-primary">
                   {a.pinned ? <Pin className="h-4 w-4" /> : <Megaphone className="h-4 w-4" />}
                 </span>
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
                     <span className="rounded-md bg-muted px-1.5 py-0.5 font-semibold text-muted-foreground">{audienceText(a)}</span>
-                    {!a.published && <span className="rounded-md bg-slate-500/12 px-1.5 py-0.5 font-semibold text-slate-600 dark:text-slate-300">ฉบับร่าง</span>}
+                    {!a.published && <span className="rounded-md bg-slate-500/12 px-1.5 py-0.5 font-semibold text-muted-foreground ">ฉบับร่าง</span>}
                     {a.pinned && <span className="rounded-md bg-amber-500/12 px-1.5 py-0.5 font-semibold text-amber-700 dark:text-amber-300">ปักหมุด</span>}
                     <span className="text-muted-foreground">{formatThai(new Date(a.createdAt), { dateStyle: 'medium', timeStyle: 'short' })}</span>
                   </div>
@@ -298,7 +298,7 @@ function AnnouncementEditor({
             <div className="rounded-2xl border border-dashed border-border p-3">
               <p className="mb-2 text-[11px] font-semibold text-muted-foreground">ตัวอย่างที่ผู้ใช้เห็น</p>
               <div className="flex items-start gap-3 rounded-xl bg-muted/40 p-3">
-                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-amber-500/10 text-amber-600 dark:text-amber-400">
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-primary">
                   {d.pinned ? <Pin className="h-4 w-4" /> : <Megaphone className="h-4 w-4" />}
                 </span>
                 <div className="min-w-0">

@@ -189,7 +189,7 @@ export default function RosterPanel() {
       <Card className="overflow-hidden rounded-3xl">
         <CardContent className="space-y-3 p-6 text-sm">
           <div className="flex items-center gap-3">
-            <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-brand-gradient text-white">
+            <span className="flex h-11 w-11 items-center justify-center rounded-2xl text-primary">
               <Database className="h-5 w-5" />
             </span>
             <div>

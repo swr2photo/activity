@@ -134,6 +134,7 @@ type FormInfo = {
   eventStartsAt: string | null;
   eventEndsAt: string | null;
   eventLocation: string | null;
+  eventRoom?: string | null;
   eventMapUrl: string | null;
   eventDress: string | null;
   eventBring: string | null;
@@ -266,8 +267,11 @@ export default function SignupClient({ slug }: { slug: string }) {
     }
   }, []);
 
+  // คำขอล่าสุดเท่านั้นที่ได้อัปเดตหน้า (กันข้อมูลสาธารณะที่ตอบช้ามาทับข้อมูลของผู้ใช้)
+  const loadSeq = React.useRef(0);
   const load = useCallback(
     async (silent = false) => {
+      const seq = ++loadSeq.current;
       try {
         const token = user ? await auth.currentUser?.getIdToken() : undefined;
         const apiUrl = `/api/signup/${encodeURIComponent(slug)}${demoMatch ? '?demoMatch=1' : ''}`;
@@ -275,24 +279,41 @@ export default function SignupClient({ slug }: { slug: string }) {
           headers: token ? { Authorization: `Bearer ${token}` } : {},
           cache: 'no-store',
         });
+        if (seq !== loadSeq.current) return true;
         if (res.status === 404) {
           setNotFound(true);
-          return;
+          return true;
         }
         const json = (await res.json()) as Resp;
         if (!res.ok) throw new Error(json.error || `HTTP ${res.status}`);
-        setData(json);
+        if (seq === loadSeq.current) setData(json);
+        return true;
       } catch (e: any) {
         if (!silent) enqueueSnackbar(e?.message || 'โหลดข้อมูลไม่สำเร็จ', { variant: 'error' });
+        return false;
       }
     },
     [slug, user, demoMatch]
   );
 
+  // โหลดข้อมูลสาธารณะของฟอร์มทันที คู่กับระบบล็อกอินที่กำลังเริ่ม (ไม่ต้องรอกันทีละขั้น)
+  // ผู้ที่ไม่ได้ล็อกอินจึงไม่ต้องโหลดซ้ำ ส่วนผู้ที่ล็อกอินโหลดข้อมูลของตัวเองต่อเมื่อรู้ตัวตนแล้ว
+  const publicLoad = React.useRef<Promise<boolean> | null>(null);
   useEffect(() => {
-    if (authLoading) return;
+    if (authLoading) {
+      publicLoad.current ??= load(true);
+      return;
+    }
+    if (!user && publicLoad.current) {
+      const pending = publicLoad.current;
+      publicLoad.current = null;
+      void pending.then((ok) => {
+        if (!ok) void load();
+      });
+      return;
+    }
     void load();
-  }, [authLoading, load]);
+  }, [authLoading, load, user]);
 
   // อัปเดตสด: เซิร์ฟเวอร์ส่งสัญญาณทันทีเมื่อมีผู้สมัคร/แอดมินแก้ไข/ประกาศผลจับคู่ (ไม่ต้องรอ poll)
   useRealtimeSignal([data?.live], () => {
@@ -566,6 +587,7 @@ export default function SignupClient({ slug }: { slug: string }) {
     () => ({
       isAuthenticated: Boolean(user),
       authLoading,
+      registrationClosed: data?.status === 'closed',
       showForm,
       editing,
       hasActiveApp,
@@ -590,6 +612,7 @@ export default function SignupClient({ slug }: { slug: string }) {
     [
       user,
       authLoading,
+      data?.status,
       showForm,
       editing,
       hasActiveApp,
@@ -642,7 +665,7 @@ export default function SignupClient({ slug }: { slug: string }) {
               <p className="mt-1 text-sm text-muted-foreground">ลิงก์อาจไม่ถูกต้อง หรือฟอร์มถูกลบแล้ว</p>
             </div>
           </Panel>
-        ) : !data || !form ? (
+        ) : !data || !form || authLoading ? (
           <div className="space-y-4">
             <Skeleton className="aspect-[16/5] w-full rounded-3xl" />
             <Skeleton className="h-12 w-full rounded-2xl" />
@@ -950,11 +973,13 @@ export default function SignupClient({ slug }: { slug: string }) {
                 const universityOnly = form.eligibility !== 'anyone';
                 return (
                   <Panel className="animate-fade-up">
-                    <p className="font-display text-lg font-extrabold">เข้าสู่ระบบเพื่อสมัคร</p>
+                    <p className="font-display text-lg font-extrabold">
+                      {data.status === 'closed' ? 'เข้าสู่ระบบเพื่อดูใบสมัครและบัตรเข้างาน' : 'เข้าสู่ระบบเพื่อสมัคร'}
+                    </p>
                     <p className="mt-1 text-sm text-muted-foreground">
                       {getLoginProvidersHint(siteLoginProviders, { universityOnly })}
                     </p>
-                    {(form.eventStartsAt || form.eventLocation) && (
+                    {(form.eventStartsAt || form.eventLocation || form.eventRoom) && (
                       <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1.5 rounded-2xl bg-[var(--page-bg)] px-3.5 py-2.5 text-xs text-[var(--page-text-secondary)]">
                         {form.eventStartsAt && (
                           <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--page-text)]">
@@ -962,10 +987,23 @@ export default function SignupClient({ slug }: { slug: string }) {
                             {eventWhenShort(form.eventStartsAt, form.eventEndsAt)}
                           </span>
                         )}
-                        {form.eventLocation && (
-                          <span className="inline-flex items-center gap-1.5">
-                            <MapPin className="signup-accent-text h-4 w-4 shrink-0" />
-                            {form.eventLocation}
+                        {(form.eventRoom?.trim() || form.eventLocation?.trim()) && (
+                          <span className="inline-flex items-start gap-1.5">
+                            <MapPin className="signup-accent-text mt-0.5 h-4 w-4 shrink-0" />
+                            <span className="min-w-0">
+                              {form.eventRoom?.trim() ? (
+                                <>
+                                  <span className="font-semibold text-[var(--page-text)]">{form.eventRoom.trim()}</span>
+                                  {form.eventLocation?.trim() && form.eventLocation.trim() !== form.eventRoom.trim() && (
+                                    <span className="block text-[11px] text-[var(--page-text-secondary)]">
+                                      ตำแหน่งบนแผนที่: {form.eventLocation.trim()}
+                                    </span>
+                                  )}
+                                </>
+                              ) : (
+                                form.eventLocation?.trim()
+                              )}
+                            </span>
                           </span>
                         )}
                       </div>
@@ -1180,7 +1218,7 @@ export default function SignupClient({ slug }: { slug: string }) {
                         <div className="mt-5 flex justify-end border-t border-[var(--page-border)] pt-4">
                           <Button onClick={() => selectTab('login')} className="motion-trigger">
                             <LogIn className="h-4 w-4" />
-                            เข้าสู่ระบบเพื่อสมัคร
+                            {data.status === 'closed' ? 'เข้าสู่ระบบ' : 'เข้าสู่ระบบเพื่อสมัคร'}
                             <ArrowRight className="mi mi-nudge h-4 w-4" />
                           </Button>
                         </div>

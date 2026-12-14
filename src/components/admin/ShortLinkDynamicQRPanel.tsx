@@ -2,7 +2,7 @@
 'use client';
 
 import React, { useEffect, useMemo, useState, useCallback, useRef } from 'react';
-import { Link2, MonitorPlay, QrCode, RefreshCw, Trash2, Plus, BarChart2, Settings2, MapPin, Smartphone, Monitor, Cpu, Globe, Activity as ActivityIcon, TrendingUp, BarChart3, Sparkles, ImageOff, Copy, Search, Download, Eye, ExternalLink, Check, Pencil, Megaphone, Upload, X } from 'lucide-react';
+import { Link2, MonitorPlay, QrCode, RefreshCw, Trash2, Plus, BarChart2, Settings2, MapPin, Smartphone, Monitor, Cpu, Globe, TrendingUp, BarChart3, Sparkles, ImageOff, Copy, Search, Download, Eye, ExternalLink, Check, Pencil, Megaphone, Upload, X } from 'lucide-react';
 
 import {
   subscribeActivities,
@@ -27,6 +27,7 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Spinner } from '@/components/ui/spinner';
+import { BlockSkeleton, ListSkeleton } from '@/components/ui/loading-skeletons';
 import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import {
@@ -35,6 +36,7 @@ import {
 import {
   Tooltip, TooltipContent, TooltipProvider, TooltipTrigger,
 } from '@/components/ui/tooltip';
+import { DateTimeField } from '@/components/ui/date-time-field';
 
 /* ===================== URL Helpers ===================== */
 const envBase = (process.env.NEXT_PUBLIC_SITE_URL || process.env.NEXT_PUBLIC_BASE_URL || '').toString();
@@ -251,7 +253,8 @@ export default function ShortLinkDynamicQRPanel({ currentAdmin }: Props) {
         a.activityName.toLowerCase().includes(q) ||
         a.activityCode.toLowerCase().includes(q) ||
         (a.customCode || '').toLowerCase().includes(q) ||
-        (a.location || '').toLowerCase().includes(q)
+        (a.location || '').toLowerCase().includes(q) ||
+        (a.venueRoom || '').toLowerCase().includes(q)
     );
   }, [activities, search]);
 
@@ -299,13 +302,30 @@ export default function ShortLinkDynamicQRPanel({ currentAdmin }: Props) {
   const handleDownloadQr = useCallback(async (a: Activity) => {
     try {
       const codeToShow = a.customCode || a.activityCode;
-      const dataUrl = await getQr(codeToShow, 600);
-      downloadDataUrl(dataUrl, `QR-${codeToShow}.png`);
+      // การ์ด QR แบบกราฟิก (ชื่อกิจกรรม วันเวลา สถานที่ ลิงก์สั้น) แทน QR เปล่า
+      const { buildActivityPosterCanvas, downloadCanvasPng } = await import('@/lib/activityPoster');
+      const canvas = await buildActivityPosterCanvas(
+        {
+          activityCode: a.activityCode,
+          activityName: a.activityName,
+          department: a.department,
+          startDateTime: a.startDateTime,
+          endDateTime: a.endDateTime,
+          location: a.location,
+          venueRoom: a.venueRoom,
+          bannerUrl: a.bannerUrl,
+          bannerColor: a.bannerColor,
+          bannerTintColor: a.bannerTintColor,
+          bannerTintOpacity: a.bannerTintOpacity,
+        },
+        { shortUrl: makeShortUrl(codeToShow), variant: 'card' }
+      );
+      downloadCanvasPng(canvas, `QR-${codeToShow}.png`);
       setSnack({ message: `ดาวน์โหลด QR สำเร็จ: ${a.activityName}`, type: 'success' });
     } catch {
       setSnack({ message: 'เกิดข้อผิดพลาดในการสร้าง QR', type: 'error' });
     }
-  }, [getQr]);
+  }, []);
 
   // Toggle dynamic QR
   const handleToggleDynamicQR = useCallback(async (a: Activity) => {
@@ -786,42 +806,42 @@ export default function ShortLinkDynamicQRPanel({ currentAdmin }: Props) {
       {activeTab === 0 ? (
         <>
           {/* Stats Cards */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className="grid grid-cols-3 gap-2 sm:gap-4">
             <Card>
-              <CardContent className="pt-6">
-                <div className="flex items-center gap-3">
-                  <div className="p-2.5 bg-blue-100 rounded-xl">
-                    <Link2 className="h-5 w-5 text-blue-600" />
+              <CardContent className="p-3 sm:p-5">
+                <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-3">
+                  <div>
+                    <Link2 className="h-5 w-5 text-primary" />
                   </div>
                   <div>
-                    <p className="text-2xl font-bold text-slate-900">{stats.total}</p>
-                    <p className="text-xs text-muted-foreground">ลิงก์ย่อทั้งหมด</p>
+                    <p className="text-2xl font-bold text-foreground">{stats.total}</p>
+                    <p className="text-[11px] leading-tight text-muted-foreground sm:text-xs">ลิงก์ย่อทั้งหมด</p>
                   </div>
                 </div>
               </CardContent>
             </Card>
             <Card>
-              <CardContent className="pt-6">
-                <div className="flex items-center gap-3">
-                  <div className="p-2.5 bg-emerald-100 rounded-xl">
-                    <QrCode className="h-5 w-5 text-emerald-600" />
+              <CardContent className="p-3 sm:p-5">
+                <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-3">
+                  <div>
+                    <QrCode className="h-5 w-5 text-primary" />
                   </div>
                   <div>
-                    <p className="text-2xl font-bold text-slate-900">{stats.active}</p>
-                    <p className="text-xs text-muted-foreground">กิจกรรมเปิดใช้งาน</p>
+                    <p className="text-2xl font-bold text-foreground">{stats.active}</p>
+                    <p className="text-[11px] leading-tight text-muted-foreground sm:text-xs">กิจกรรมเปิดใช้งาน</p>
                   </div>
                 </div>
               </CardContent>
             </Card>
             <Card>
-              <CardContent className="pt-6">
-                <div className="flex items-center gap-3">
-                  <div className="p-2.5 bg-purple-100 rounded-xl">
-                    <MonitorPlay className="h-5 w-5 text-purple-600" />
+              <CardContent className="p-3 sm:p-5">
+                <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-3">
+                  <div>
+                    <MonitorPlay className="h-5 w-5 text-primary" />
                   </div>
                   <div>
-                    <p className="text-2xl font-bold text-slate-900">{stats.dynamicQR}</p>
-                    <p className="text-xs text-muted-foreground">Dynamic QR เปิดอยู่</p>
+                    <p className="text-2xl font-bold text-foreground">{stats.dynamicQR}</p>
+                    <p className="text-[11px] leading-tight text-muted-foreground sm:text-xs">Dynamic QR เปิดอยู่</p>
                   </div>
                 </div>
               </CardContent>
@@ -832,13 +852,13 @@ export default function ShortLinkDynamicQRPanel({ currentAdmin }: Props) {
           <Card>
             <CardContent className="pt-6">
               <div className="relative">
-                <Search className="absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-slate-400" />
+                <Search className="absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-muted-foreground" />
                 <input
                   type="text"
                   placeholder="ค้นหาชื่อกิจกรรม, รหัส หรือลิงก์ย่อ..."
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  className="w-full pl-10 pr-4 py-2.5 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all"
+                  className="w-full pl-10 pr-4 py-2.5 border border-border rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all"
                 />
               </div>
             </CardContent>
@@ -846,9 +866,7 @@ export default function ShortLinkDynamicQRPanel({ currentAdmin }: Props) {
 
           {/* Activity List */}
           {loading ? (
-            <div className="flex justify-center py-16">
-              <Spinner />
-            </div>
+            <ListSkeleton rows={4} />
           ) : filtered.length === 0 ? (
             <Card>
               <CardContent className="py-16">
@@ -877,17 +895,15 @@ export default function ShortLinkDynamicQRPanel({ currentAdmin }: Props) {
                     <CardContent className="p-0">
                       <div className="flex flex-col lg:flex-row">
                         {/* QR Thumbnail */}
-                        <div className="lg:w-32 lg:h-auto flex-shrink-0 bg-slate-50 flex items-center justify-center p-4 lg:p-3 border-b lg:border-b-0 lg:border-r border-slate-100">
+                        <div className="lg:w-32 lg:h-auto flex-shrink-0 bg-muted/50 flex items-center justify-center p-4 lg:p-3 border-b lg:border-b-0 lg:border-r border-border">
                           {qrDataUrl ? (
                             <img
                               src={qrDataUrl}
                               alt={`QR ${codeToShow}`}
-                              className="w-24 h-24 lg:w-full lg:h-auto rounded-lg shadow-sm bg-white"
+                              className="w-24 h-24 lg:w-full lg:h-auto rounded-lg shadow-sm bg-card"
                             />
                           ) : (
-                            <div className="w-24 h-24 flex items-center justify-center">
-                              <Spinner />
-                            </div>
+                            <BlockSkeleton className="h-24 w-24 rounded-lg" label="กำลังสร้าง QR" />
                           )}
                         </div>
 
@@ -896,20 +912,20 @@ export default function ShortLinkDynamicQRPanel({ currentAdmin }: Props) {
                           {/* Top row: Name + Status */}
                           <div className="flex items-start justify-between gap-2 mb-2">
                             <div className="min-w-0">
-                              <h3 className="text-sm font-bold text-slate-900 truncate">
+                              <h3 className="text-sm font-bold text-foreground truncate">
                                 {a.activityName}
                               </h3>
                               <div className="flex flex-wrap items-center gap-2 mt-1">
-                                <span className="text-xs text-muted-foreground font-mono bg-slate-100 px-1.5 py-0.5 rounded">
+                                <span className="text-xs text-muted-foreground font-mono bg-muted px-1.5 py-0.5 rounded">
                                   {a.activityCode}
                                 </span>
                                 {a.customCode && (
-                                  <Badge variant="outline" className="text-[10px] py-0 px-1.5 border-blue-200 text-blue-700 bg-blue-50/50">
+                                  <Badge variant="outline" className="text-[10px] py-0 px-1.5 border-primary/30 text-primary bg-primary/10">
                                     ลิงก์ย่อ: {a.customCode}
                                   </Badge>
                                 )}
-                                <Badge variant="outline" className="text-[10px] py-0 px-1.5 border-slate-200 text-slate-700 bg-slate-100 flex items-center gap-1">
-                                  <BarChart2 className="h-3 w-3 text-slate-500" />
+                                <Badge variant="outline" className="text-[10px] py-0 px-1.5 border-border text-muted-foreground bg-muted flex items-center gap-1">
+                                  <BarChart2 className="h-3 w-3 text-muted-foreground" />
                                   สแกน: {a.clicksCount ?? 0} ครั้ง
                                 </Badge>
                                 {a.linkEnabled === false ? (
@@ -928,16 +944,16 @@ export default function ShortLinkDynamicQRPanel({ currentAdmin }: Props) {
                               </div>
                             </div>
                             {a.dynamicQREnabled && (
-                              <Badge variant="secondary" className="bg-purple-100 text-purple-700 text-[10px] shrink-0">
+                              <Badge variant="secondary" className="bg-primary/10 text-primary text-[10px] shrink-0">
                                 Dynamic QR
                               </Badge>
                             )}
                           </div>
 
                           {/* Short URL row */}
-                          <div className="flex items-center gap-1.5 mb-2 p-2 bg-slate-50 rounded-lg border border-slate-100">
-                            <Link2 className="h-3.5 w-3.5 text-slate-400 shrink-0" />
-                            <code className="text-xs text-blue-600 truncate flex-1 select-all">
+                          <div className="flex items-center gap-1.5 mb-2 p-2 bg-muted/50 rounded-lg border border-border">
+                            <Link2 className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+                            <code className="text-xs text-primary truncate flex-1 select-all">
                               {shortUrl}
                             </code>
                             <Tooltip>
@@ -962,9 +978,9 @@ export default function ShortLinkDynamicQRPanel({ currentAdmin }: Props) {
                           </div>
 
                           {/* Full URL row */}
-                          <div className="flex items-center gap-1.5 mb-3 p-2 bg-slate-50 rounded-lg border border-slate-100">
+                          <div className="flex items-center gap-1.5 mb-3 p-2 bg-muted/50 rounded-lg border border-border">
                             <ExternalLink className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                            <code className="text-[11px] text-slate-500 truncate flex-1 select-all">
+                            <code className="text-[11px] text-muted-foreground truncate flex-1 select-all">
                               {registerUrl}
                             </code>
                             <Tooltip>
@@ -1005,7 +1021,7 @@ export default function ShortLinkDynamicQRPanel({ currentAdmin }: Props) {
                             <Button
                               variant="outline"
                               size="sm"
-                              className="gap-1.5 text-xs h-8 text-blue-700 border-blue-200 hover:bg-blue-50"
+                              className="gap-1.5 text-xs h-8 text-primary border-primary/30 hover:bg-primary/10"
                               onClick={() => openEditCustomCode(a)}
                             >
                               <Pencil className="h-3.5 w-3.5" />
@@ -1016,10 +1032,10 @@ export default function ShortLinkDynamicQRPanel({ currentAdmin }: Props) {
                             <Button
                               variant="outline"
                               size="sm"
-                              className="gap-1.5 text-xs h-8 text-slate-700 border-slate-200 hover:bg-slate-50"
+                              className="gap-1.5 text-xs h-8 text-muted-foreground border-border hover:bg-muted/50"
                               onClick={() => openSettings('activity', a.id, a.activityName, a.linkEnabled, a.linkStartAt, a.linkEndAt)}
                             >
-                              <Settings2 className="h-3.5 w-3.5 text-slate-500" />
+                              <Settings2 className="h-3.5 w-3.5 text-muted-foreground" />
                               ตั้งเวลา/สถานะ
                             </Button>
 
@@ -1065,7 +1081,7 @@ export default function ShortLinkDynamicQRPanel({ currentAdmin }: Props) {
                                 <Button
                                   variant="secondary"
                                   size="sm"
-                                  className="gap-1.5 text-xs h-8 bg-purple-100 text-purple-700 hover:bg-purple-200"
+                                  className="gap-1.5 text-xs h-8 bg-primary/10 text-primary hover:bg-purple-200"
                                   onClick={() => window.open(makeDynamicQrUrl(a.activityCode), '_blank')}
                                 >
                                   <MonitorPlay className="h-3.5 w-3.5" />
@@ -1140,13 +1156,13 @@ export default function ShortLinkDynamicQRPanel({ currentAdmin }: Props) {
           <Card>
             <CardContent className="pt-6">
               <div className="relative">
-                <Search className="absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-slate-400" />
+                <Search className="absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-muted-foreground" />
                 <input
                   type="text"
                   placeholder="ค้นหาชื่อลิงก์ย่อ หรือ URL ปลายทาง..."
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  className="w-full pl-10 pr-4 py-2.5 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all"
+                  className="w-full pl-10 pr-4 py-2.5 border border-border rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all"
                 />
               </div>
             </CardContent>
@@ -1154,9 +1170,7 @@ export default function ShortLinkDynamicQRPanel({ currentAdmin }: Props) {
 
           {/* General Links List */}
           {customLinksLoading ? (
-            <div className="flex justify-center py-16">
-              <Spinner />
-            </div>
+            <ListSkeleton rows={4} />
           ) : filteredCustomLinks.length === 0 ? (
             <Card>
               <CardContent className="py-16">
@@ -1187,17 +1201,15 @@ export default function ShortLinkDynamicQRPanel({ currentAdmin }: Props) {
                     <CardContent className="p-0">
                       <div className="flex flex-col lg:flex-row">
                         {/* QR Thumbnail */}
-                        <div className="lg:w-32 lg:h-auto flex-shrink-0 bg-slate-50 flex items-center justify-center p-4 lg:p-3 border-b lg:border-b-0 lg:border-r border-slate-100">
+                        <div className="lg:w-32 lg:h-auto flex-shrink-0 bg-muted/50 flex items-center justify-center p-4 lg:p-3 border-b lg:border-b-0 lg:border-r border-border">
                           {qrDataUrl ? (
                             <img
                               src={qrDataUrl}
                               alt={`QR ${l.customCode}`}
-                              className="w-24 h-24 lg:w-full lg:h-auto rounded-lg shadow-sm bg-white"
+                              className="w-24 h-24 lg:w-full lg:h-auto rounded-lg shadow-sm bg-card"
                             />
                           ) : (
-                            <div className="w-24 h-24 flex items-center justify-center">
-                              <Spinner />
-                            </div>
+                            <BlockSkeleton className="h-24 w-24 rounded-lg" label="กำลังสร้าง QR" />
                           )}
                         </div>
 
@@ -1206,15 +1218,15 @@ export default function ShortLinkDynamicQRPanel({ currentAdmin }: Props) {
                           {/* Top row: Slug Name + Actions */}
                           <div className="flex items-start justify-between gap-2 mb-2">
                             <div className="min-w-0">
-                              <h3 className="text-sm font-bold text-slate-900 truncate">
+                              <h3 className="text-sm font-bold text-foreground truncate">
                                 /{l.customCode}
                               </h3>
                               <div className="flex flex-wrap items-center gap-2 mt-1">
-                                <span className="text-[10px] text-muted-foreground bg-slate-100 px-1.5 py-0.5 rounded">
+                                <span className="text-[10px] text-muted-foreground bg-muted px-1.5 py-0.5 rounded">
                                   ลิงก์ทั่วไป (ภายนอก)
                                 </span>
-                                <Badge variant="outline" className="text-[10px] py-0 px-1.5 border-slate-200 text-slate-700 bg-slate-100 flex items-center gap-1">
-                                  <BarChart2 className="h-3 w-3 text-slate-500" />
+                                <Badge variant="outline" className="text-[10px] py-0 px-1.5 border-border text-muted-foreground bg-muted flex items-center gap-1">
+                                  <BarChart2 className="h-3 w-3 text-muted-foreground" />
                                   สแกน: {l.clicksCount ?? 0} ครั้ง
                                 </Badge>
                                 {l.linkEnabled === false ? (
@@ -1255,9 +1267,9 @@ export default function ShortLinkDynamicQRPanel({ currentAdmin }: Props) {
                           </div>
 
                           {/* Short URL row */}
-                          <div className="flex items-center gap-1.5 mb-2 p-2 bg-slate-50 rounded-lg border border-slate-100">
-                            <Link2 className="h-3.5 w-3.5 text-slate-400 shrink-0" />
-                            <code className="text-xs text-blue-600 truncate flex-1 select-all">
+                          <div className="flex items-center gap-1.5 mb-2 p-2 bg-muted/50 rounded-lg border border-border">
+                            <Link2 className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+                            <code className="text-xs text-primary truncate flex-1 select-all">
                               {shortUrl}
                             </code>
                             <Tooltip>
@@ -1282,9 +1294,9 @@ export default function ShortLinkDynamicQRPanel({ currentAdmin }: Props) {
                           </div>
 
                           {/* Destination URL row */}
-                          <div className="flex items-center gap-1.5 mb-3 p-2 bg-slate-50 rounded-lg border border-slate-100">
+                          <div className="flex items-center gap-1.5 mb-3 p-2 bg-muted/50 rounded-lg border border-border">
                             <ExternalLink className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                            <code className="text-[11px] text-slate-500 truncate flex-1 select-all">
+                            <code className="text-[11px] text-muted-foreground truncate flex-1 select-all">
                               {l.targetUrl}
                             </code>
                             <Tooltip>
@@ -1325,10 +1337,10 @@ export default function ShortLinkDynamicQRPanel({ currentAdmin }: Props) {
                             <Button
                               variant="outline"
                               size="sm"
-                              className="gap-1.5 text-xs h-8 text-slate-700 border-slate-200 hover:bg-slate-50"
+                              className="gap-1.5 text-xs h-8 text-muted-foreground border-border hover:bg-muted/50"
                               onClick={() => openSettings('general', l.id, `/${l.customCode}`, l.linkEnabled, l.linkStartAt, l.linkEndAt)}
                             >
-                              <Settings2 className="h-3.5 w-3.5 text-slate-500" />
+                              <Settings2 className="h-3.5 w-3.5 text-muted-foreground" />
                               ตั้งเวลา/สถานะ
                             </Button>
 
@@ -1428,7 +1440,7 @@ export default function ShortLinkDynamicQRPanel({ currentAdmin }: Props) {
             <div className="space-y-1.5">
               <Label>รหัสลิงก์ย่อ (Slug)</Label>
               <div className="flex items-center gap-2">
-                <span className="text-sm font-semibold text-slate-400">/r/</span>
+                <span className="text-sm font-semibold text-muted-foreground">/r/</span>
                 <Input
                   value={generalCodeInput}
                   onChange={(e) => setGeneralCodeInput(e.target.value.toUpperCase().trim())}
@@ -1439,7 +1451,7 @@ export default function ShortLinkDynamicQRPanel({ currentAdmin }: Props) {
                 {!editingGeneralLink && (
                   <Button
                     variant="ghost"
-                    className="h-8 shrink-0 gap-1 px-2 text-xs text-slate-600 hover:text-slate-900"
+                    className="h-8 shrink-0 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
                     onClick={() => setGeneralCodeInput(randomSlug())}
                     type="button"
                   >
@@ -1599,7 +1611,7 @@ export default function ShortLinkDynamicQRPanel({ currentAdmin }: Props) {
             <DialogTitle className="font-bold">ตั้งเวลา & ควบคุมลิงก์ ({settingsLinkName})</DialogTitle>
           </DialogHeader>
           <div className="space-y-4">
-            <div className="mt-2 flex items-center justify-between rounded-xl border border-slate-100 bg-slate-50 p-3">
+            <div className="mt-2 flex items-center justify-between rounded-xl border border-border bg-muted/50 p-3">
               <div>
                 <p className="text-sm font-semibold">เปิดใช้งานลิงก์ย่อ</p>
                 <p className="text-xs text-muted-foreground">หากปิด ผู้ใช้จะไม่สามารถเข้าลิงก์นี้ได้</p>
@@ -1611,24 +1623,20 @@ export default function ShortLinkDynamicQRPanel({ currentAdmin }: Props) {
             </div>
             <div className="space-y-3 pt-2">
               <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-500">เวลาเริ่มต้นเปิดใช้งาน (Start Time)</label>
-                <input
-                  type="datetime-local"
+                <label className="mb-1 block text-xs font-semibold text-muted-foreground">เวลาเริ่มต้นเปิดใช้งาน (Start Time)</label>
+                <DateTimeField
                   value={settingsLinkStartAt}
-                  onChange={(e) => setSettingsLinkStartAt(e.target.value)}
-                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
+                  onChange={(value) => setSettingsLinkStartAt(value)}
                 />
-                <span className="mt-0.5 block text-[10px] text-slate-400">ปล่อยว่างไว้หากต้องการให้ใช้งานได้ทันที</span>
+                <span className="mt-0.5 block text-[10px] text-muted-foreground">ปล่อยว่างไว้หากต้องการให้ใช้งานได้ทันที</span>
               </div>
               <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-500">เวลาหมดอายุการใช้งาน (End Time)</label>
-                <input
-                  type="datetime-local"
+                <label className="mb-1 block text-xs font-semibold text-muted-foreground">เวลาหมดอายุการใช้งาน (End Time)</label>
+                <DateTimeField
                   value={settingsLinkEndAt}
-                  onChange={(e) => setSettingsLinkEndAt(e.target.value)}
-                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
+                  onChange={(value) => setSettingsLinkEndAt(value)}
                 />
-                <span className="mt-0.5 block text-[10px] text-slate-400">ปล่อยว่างไว้หากไม่มีวันหมดอายุ</span>
+                <span className="mt-0.5 block text-[10px] text-muted-foreground">ปล่อยว่างไว้หากไม่มีวันหมดอายุ</span>
               </div>
             </div>
           </div>
@@ -1645,14 +1653,14 @@ export default function ShortLinkDynamicQRPanel({ currentAdmin }: Props) {
 
       {/* Analytics Dialog */}
       <Dialog open={openAnalyticsDialog} onOpenChange={(v) => !v && setOpenAnalyticsDialog(false)}>
-        <DialogContent className="max-w-lg rounded-3xl border border-slate-200/80 shadow-2xl">
+        <DialogContent className="max-w-lg rounded-3xl border border-border shadow-2xl">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-3">
-              <div className="rounded-xl bg-indigo-50 p-2 text-indigo-600">
+              <div className="rounded-xl text-primary">
                 <BarChart3 className="h-5 w-5" />
               </div>
               <div>
-                <p className="text-lg font-extrabold leading-tight text-slate-900">
+                <p className="text-lg font-extrabold leading-tight text-foreground">
                   วิเคราะห์สถิติมุมมองผู้ใช้
                 </p>
                 <p className="text-xs font-medium text-muted-foreground">
@@ -1661,20 +1669,22 @@ export default function ShortLinkDynamicQRPanel({ currentAdmin }: Props) {
               </div>
             </DialogTitle>
           </DialogHeader>
-          <div className="space-y-6 border-t border-slate-100 py-3">
+          <div className="space-y-6 border-t border-border py-3">
           {analyticsLoading ? (
-            <div className="flex flex-col items-center justify-center py-20 gap-3">
-              <div className="relative flex items-center justify-center">
-                <Spinner size="lg" className="h-11 w-11 text-indigo-600" />
-                <ActivityIcon className="h-5 w-5 text-indigo-500 absolute animate-pulse" />
+            <div className="flex flex-col gap-3 py-4">
+              <div className="grid grid-cols-3 gap-3">
+                <BlockSkeleton className="h-20" />
+                <BlockSkeleton className="h-20" />
+                <BlockSkeleton className="h-20" />
               </div>
+              <BlockSkeleton className="h-48" />
               <p className="text-sm font-semibold text-muted-foreground">กำลังรวบรวมและวิเคราะห์ข้อมูลสถิติ...</p>
             </div>
           ) : visitsData.length === 0 ? (
-            <div className="text-center py-16 text-muted-foreground bg-slate-50/50 rounded-2xl border border-dashed border-slate-200">
-              <BarChart2 className="h-14 w-14 mx-auto mb-4 text-slate-300" />
-              <p className="font-bold text-slate-800 text-base">ยังไม่มีประวัติการเข้าใช้งานลิงก์นี้</p>
-              <p className="text-xs text-slate-500 mt-1 max-w-xs mx-auto">สถิติจะอัปเดตแบบเรียลไทม์เมื่อมีผู้ใช้งานสแกนคิวอาร์หรือเปิดใช้ลิงก์ย่อนี้</p>
+            <div className="text-center py-16 text-muted-foreground bg-muted/50 rounded-2xl border border-dashed border-border">
+              <BarChart2 className="h-14 w-14 mx-auto mb-4 text-muted-foreground" />
+              <p className="font-bold text-foreground text-base">ยังไม่มีประวัติการเข้าใช้งานลิงก์นี้</p>
+              <p className="text-xs text-muted-foreground mt-1 max-w-xs mx-auto">สถิติจะอัปเดตแบบเรียลไทม์เมื่อมีผู้ใช้งานสแกนคิวอาร์หรือเปิดใช้ลิงก์ย่อนี้</p>
             </div>
           ) : (() => {
             const total = visitsData.length;
@@ -1709,7 +1719,7 @@ export default function ShortLinkDynamicQRPanel({ currentAdmin }: Props) {
                 {/* Total Scans Card - Sleek Dark Gradient Banner */}
                 <div className="relative overflow-hidden p-6 bg-gradient-to-br from-slate-900 via-indigo-950 to-slate-900 rounded-3xl border border-slate-800 shadow-lg text-center flex flex-col items-center justify-center">
                   {/* Decorative glowing backdrops */}
-                  <div className="absolute top-0 right-0 w-32 h-32 bg-indigo-500/10 rounded-full blur-3xl pointer-events-none" />
+                  <div className="absolute top-0 right-0 w-32 h-32 bg-primary/10 rounded-full blur-3xl pointer-events-none" />
                   <div className="absolute bottom-0 left-0 w-32 h-32 bg-emerald-500/10 rounded-full blur-3xl pointer-events-none" />
                   
                   <span className="text-[11px] font-black text-indigo-400 uppercase tracking-widest block mb-2 flex items-center gap-1.5">
@@ -1719,16 +1729,16 @@ export default function ShortLinkDynamicQRPanel({ currentAdmin }: Props) {
                   <span className="text-5xl font-black text-transparent bg-clip-text bg-gradient-to-r from-indigo-300 via-emerald-300 to-cyan-300 font-mono tracking-tight my-1">
                     {total}
                   </span>
-                  <span className="text-[11px] text-slate-400 font-medium block mt-1">
+                  <span className="text-[11px] text-muted-foreground font-medium block mt-1">
                     ครั้ง (อัปเดตแบบ Real-time จากฐานข้อมูลสำเร็จ)
                   </span>
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                   {/* Provinces Card */}
-                  <div className="bg-slate-50/50 hover:bg-slate-50 transition-colors border border-slate-100 rounded-2xl p-4 shadow-sm flex flex-col justify-between">
+                  <div className="bg-muted/50 hover:bg-muted/50 transition-colors border border-border rounded-2xl p-4 shadow-sm flex flex-col justify-between">
                     <div>
-                      <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider mb-4 flex items-center gap-1.5">
+                      <h4 className="text-xs font-bold text-foreground uppercase tracking-wider mb-4 flex items-center gap-1.5">
                         <MapPin className="h-4 w-4 text-rose-500 shrink-0" />
                         5 จังหวัดสูงสุด
                       </h4>
@@ -1737,11 +1747,11 @@ export default function ShortLinkDynamicQRPanel({ currentAdmin }: Props) {
                           const pct = Math.round((count / total) * 100);
                           return (
                             <div key={name} className="space-y-1">
-                              <div className="flex items-center justify-between text-xs font-semibold text-slate-700">
+                              <div className="flex items-center justify-between text-xs font-semibold text-muted-foreground">
                                 <span className="truncate pr-2">{name}</span>
-                                <span className="font-mono text-slate-500 text-[11px]">{count} ครั้ง ({pct}%)</span>
+                                <span className="font-mono text-muted-foreground text-[11px]">{count} ครั้ง ({pct}%)</span>
                               </div>
-                              <div className="w-full bg-slate-200/60 rounded-full h-2 overflow-hidden">
+                              <div className="w-full bg-muted rounded-full h-2 overflow-hidden">
                                 <div className="bg-gradient-to-r from-rose-400 to-rose-600 h-full rounded-full transition-all duration-500" style={{ width: `${pct}%` }} />
                               </div>
                             </div>
@@ -1752,10 +1762,10 @@ export default function ShortLinkDynamicQRPanel({ currentAdmin }: Props) {
                   </div>
 
                   {/* Devices Card */}
-                  <div className="bg-slate-50/50 hover:bg-slate-50 transition-colors border border-slate-100 rounded-2xl p-4 shadow-sm flex flex-col justify-between">
+                  <div className="bg-muted/50 hover:bg-muted/50 transition-colors border border-border rounded-2xl p-4 shadow-sm flex flex-col justify-between">
                     <div>
-                      <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider mb-4 flex items-center gap-1.5">
-                        <Smartphone className="h-4 w-4 text-purple-600 shrink-0" />
+                      <h4 className="text-xs font-bold text-foreground uppercase tracking-wider mb-4 flex items-center gap-1.5">
+                        <Smartphone className="h-4 w-4 text-primary shrink-0" />
                         อุปกรณ์ที่ใช้สแกน
                       </h4>
                       <div className="space-y-3.5">
@@ -1764,14 +1774,14 @@ export default function ShortLinkDynamicQRPanel({ currentAdmin }: Props) {
                           const isMobile = name.toLowerCase() === 'mobile';
                           return (
                             <div key={name} className="space-y-1">
-                              <div className="flex items-center justify-between text-xs font-semibold text-slate-700">
+                              <div className="flex items-center justify-between text-xs font-semibold text-muted-foreground">
                                 <span className="flex items-center gap-1.5 truncate">
-                                  {isMobile ? <Smartphone className="h-3.5 w-3.5 text-purple-500" /> : <Monitor className="h-3.5 w-3.5 text-indigo-500" />}
+                                  {isMobile ? <Smartphone className="h-3.5 w-3.5 text-primary" /> : <Monitor className="h-3.5 w-3.5 text-primary" />}
                                   {name}
                                 </span>
-                                <span className="font-mono text-slate-500 text-[11px]">{count} ครั้ง ({pct}%)</span>
+                                <span className="font-mono text-muted-foreground text-[11px]">{count} ครั้ง ({pct}%)</span>
                               </div>
-                              <div className="w-full bg-slate-200/60 rounded-full h-2 overflow-hidden">
+                              <div className="w-full bg-muted rounded-full h-2 overflow-hidden">
                                 <div className="bg-gradient-to-r from-purple-500 to-indigo-600 h-full rounded-full transition-all duration-500" style={{ width: `${pct}%` }} />
                               </div>
                             </div>
@@ -1782,10 +1792,10 @@ export default function ShortLinkDynamicQRPanel({ currentAdmin }: Props) {
                   </div>
 
                   {/* Platforms (OS) Card */}
-                  <div className="bg-slate-50/50 hover:bg-slate-50 transition-colors border border-slate-100 rounded-2xl p-4 shadow-sm flex flex-col justify-between">
+                  <div className="bg-muted/50 hover:bg-muted/50 transition-colors border border-border rounded-2xl p-4 shadow-sm flex flex-col justify-between">
                     <div>
-                      <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider mb-4 flex items-center gap-1.5">
-                        <Cpu className="h-4 w-4 text-blue-600 shrink-0" />
+                      <h4 className="text-xs font-bold text-foreground uppercase tracking-wider mb-4 flex items-center gap-1.5">
+                        <Cpu className="h-4 w-4 text-primary shrink-0" />
                         ระบบปฏิบัติการ (OS)
                       </h4>
                       <div className="space-y-3.5">
@@ -1793,11 +1803,11 @@ export default function ShortLinkDynamicQRPanel({ currentAdmin }: Props) {
                           const pct = Math.round((count / total) * 100);
                           return (
                             <div key={name} className="space-y-1">
-                              <div className="flex items-center justify-between text-xs font-semibold text-slate-700">
+                              <div className="flex items-center justify-between text-xs font-semibold text-muted-foreground">
                                 <span className="truncate">{name}</span>
-                                <span className="font-mono text-slate-500 text-[11px]">{count} ครั้ง ({pct}%)</span>
+                                <span className="font-mono text-muted-foreground text-[11px]">{count} ครั้ง ({pct}%)</span>
                               </div>
-                              <div className="w-full bg-slate-200/60 rounded-full h-2 overflow-hidden">
+                              <div className="w-full bg-muted rounded-full h-2 overflow-hidden">
                                 <div className="bg-gradient-to-r from-blue-400 to-indigo-600 h-full rounded-full transition-all duration-500" style={{ width: `${pct}%` }} />
                               </div>
                             </div>
@@ -1808,9 +1818,9 @@ export default function ShortLinkDynamicQRPanel({ currentAdmin }: Props) {
                   </div>
 
                   {/* Browsers Card */}
-                  <div className="bg-slate-50/50 hover:bg-slate-50 transition-colors border border-slate-100 rounded-2xl p-4 shadow-sm flex flex-col justify-between">
+                  <div className="bg-muted/50 hover:bg-muted/50 transition-colors border border-border rounded-2xl p-4 shadow-sm flex flex-col justify-between">
                     <div>
-                      <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider mb-4 flex items-center gap-1.5">
+                      <h4 className="text-xs font-bold text-foreground uppercase tracking-wider mb-4 flex items-center gap-1.5">
                         <Globe className="h-4 w-4 text-amber-500 shrink-0" />
                         อินเทอร์เน็ตบราวเซอร์
                       </h4>
@@ -1819,11 +1829,11 @@ export default function ShortLinkDynamicQRPanel({ currentAdmin }: Props) {
                           const pct = Math.round((count / total) * 100);
                           return (
                             <div key={name} className="space-y-1">
-                              <div className="flex items-center justify-between text-xs font-semibold text-slate-700">
+                              <div className="flex items-center justify-between text-xs font-semibold text-muted-foreground">
                                 <span className="truncate">{name}</span>
-                                <span className="font-mono text-slate-500 text-[11px]">{count} ครั้ง ({pct}%)</span>
+                                <span className="font-mono text-muted-foreground text-[11px]">{count} ครั้ง ({pct}%)</span>
                               </div>
-                              <div className="w-full bg-slate-200/60 rounded-full h-2 overflow-hidden">
+                              <div className="w-full bg-muted rounded-full h-2 overflow-hidden">
                                 <div className="bg-gradient-to-r from-amber-400 to-orange-500 h-full rounded-full transition-all duration-500" style={{ width: `${pct}%` }} />
                               </div>
                             </div>
@@ -1840,7 +1850,7 @@ export default function ShortLinkDynamicQRPanel({ currentAdmin }: Props) {
           <DialogFooter>
             <Button
               onClick={() => setOpenAnalyticsDialog(false)}
-              className="h-10 rounded-xl border border-slate-200 px-5 shadow-sm"
+              className="h-10 rounded-xl border border-border px-5 shadow-sm"
             >
               ปิดหน้าต่างสถิติ
             </Button>

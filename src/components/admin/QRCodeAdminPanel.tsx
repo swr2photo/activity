@@ -12,6 +12,7 @@ import { Badge } from '@/components/ui/badge';
 import { Card, CardContent } from '@/components/ui/card';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Spinner } from '@/components/ui/spinner';
+import { CardGridSkeleton, ListSkeleton } from '@/components/ui/loading-skeletons';
 import { Switch } from '@/components/ui/switch';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Separator } from '@/components/ui/separator';
@@ -117,6 +118,7 @@ import { adminFetchJson } from '@/lib/adminApiClient';
 import { adminStorage as storage } from '../../lib/firebaseAdminStorage';
 import { ref, uploadBytes, getDownloadURL, deleteObject } from 'firebase/storage';
 import { blobToDataUrl, compressImageFile } from '../../utils/cropImage';
+import { DateTimeField } from '@/components/ui/date-time-field';
 
 import GeofenceMap from '../maps/GeofenceMap';
 import PlaceSearchInput, { reverseGeocodePlace } from '../maps/PlaceSearchInput';
@@ -256,15 +258,11 @@ function DayjsDateTimeInput({
       ? value.format('YYYY-MM-DDTHH:mm')
       : '';
   return (
-    <Input
-      type="datetime-local"
+    <DateTimeField
       aria-label={placeholder}
-      title={placeholder}
+      placeholder={placeholder}
       value={formatted}
-      onChange={(e) => {
-        const raw = e.target.value;
-        onChange(raw ? dayjs(raw) : null);
-      }}
+      onChange={(raw) => onChange(raw ? dayjs(raw) : null)}
       className={cn('w-full', className)}
     />
   );
@@ -468,6 +466,8 @@ type CreateForm = {
   headerTitle: string;
   description: string;
   location: string;
+  /** ห้อง / จุดจัดกิจกรรมจริง (แยกจากตำแหน่งบนแผนที่) */
+  venueRoom?: string;
   latitude?: number;
   longitude?: number;
   checkInRadius: number;
@@ -537,6 +537,7 @@ const defaultForm: CreateForm = {
   headerTitle: '',
   description: '',
   location: '',
+  venueRoom: '',
   latitude: undefined,
   longitude: undefined,
   checkInRadius: 100,
@@ -872,6 +873,7 @@ const QrPreviewCard: React.FC<{
   qr?: string;
   dept: string;
   when: string;
+  room?: string;
   place?: string;
   scanEnabled: boolean;
   bannerUrl?: string;
@@ -882,6 +884,7 @@ const QrPreviewCard: React.FC<{
   qr,
   dept,
   when,
+  room,
   place,
   scanEnabled,
   bannerUrl,
@@ -904,11 +907,27 @@ const QrPreviewCard: React.FC<{
             {title}
           </p>
           <span className="text-xs text-muted-foreground text-center px-1">{when}</span>
-          {place && (
-            <span className="text-xs text-muted-foreground text-center flex items-center gap-1">
-              <PlaceIcon className="h-3 w-3" />
-              {place}
-            </span>
+          {(room?.trim() || place?.trim()) && (
+            <div className="flex flex-col items-center gap-0.5 text-center px-1">
+              {room?.trim() ? (
+                <>
+                  <span className="text-xs font-semibold text-foreground flex items-center gap-1">
+                    <PlaceIcon className="h-3 w-3 shrink-0" />
+                    {room.trim()}
+                  </span>
+                  {place?.trim() && place.trim() !== room.trim() && (
+                    <span className="text-[11px] text-muted-foreground">
+                      ตำแหน่งบนแผนที่: {place.trim()}
+                    </span>
+                  )}
+                </>
+              ) : (
+                <span className="text-xs text-muted-foreground flex items-center gap-1">
+                  <PlaceIcon className="h-3 w-3 shrink-0" />
+                  {place?.trim()}
+                </span>
+              )}
+            </div>
           )}
           <div className="mt-2 p-1.5 sm:p-2 rounded-lg border border-dashed border-border relative w-[min(200px,70vw)] aspect-square">
             {qr ? (
@@ -1159,6 +1178,7 @@ const QRCodeAdminPanel: React.FC<QRCodeAdminPanelProps> = ({ currentAdmin }) => 
           String(saved.data.description || '').trim() ||
           String(saved.data.headerTitle || '').trim() ||
           String(saved.data.location || '').trim() ||
+          String(saved.data.venueRoom || '').trim() ||
           (Array.isArray(saved.data.sessions) && saved.data.sessions.length > 0) ||
           (Array.isArray(saved.data.surveyConfig?.questions) && saved.data.surveyConfig.questions.length > 0))
     );
@@ -1200,6 +1220,7 @@ const QRCodeAdminPanel: React.FC<QRCodeAdminPanelProps> = ({ currentAdmin }) => 
           form.headerTitle.trim() ||
           form.description.trim() ||
           form.location.trim() ||
+          (form.venueRoom || '').trim() ||
           form.sessions.length > 0 ||
           (form.surveyConfig?.questions?.length || 0) > 0
       );
@@ -1424,6 +1445,7 @@ const QRCodeAdminPanel: React.FC<QRCodeAdminPanelProps> = ({ currentAdmin }) => 
         bannerTintColor: form.bannerTintColor,
         bannerTintOpacity: form.bannerTintOpacity,
         location: form.location,
+        venueRoom: form.venueRoom || '',
         latitude: lat,
         longitude: lng,
         checkInRadius: radius,
@@ -1534,6 +1556,7 @@ const QRCodeAdminPanel: React.FC<QRCodeAdminPanelProps> = ({ currentAdmin }) => 
         headerTitle: qr?.headerTitle || '',
         description: a.description || qr?.description || '',
         location: a.location || qr?.location || '',
+        venueRoom: (qr ? (qr as any).venueRoom : (a as { venueRoom?: string }).venueRoom) || '',
         latitude: qr?.latitude,
         longitude: qr?.longitude,
         checkInRadius: a.checkInRadius ?? qr?.checkInRadius ?? 100,
@@ -1839,6 +1862,7 @@ const QRCodeAdminPanel: React.FC<QRCodeAdminPanelProps> = ({ currentAdmin }) => 
           activityName: form.activityName,
           headerTitle: form.headerTitle,
           location: form.location,
+          venueRoom: form.venueRoom || '',
           latitude: lat,
           longitude: lng,
           checkInRadius: radius,
@@ -1882,6 +1906,9 @@ const QRCodeAdminPanel: React.FC<QRCodeAdminPanelProps> = ({ currentAdmin }) => 
             label: form.activityName || form.activityCode,
           },
         });
+        // คงฟิลด์สถานที่ไว้เสมอ (แม้ลบเป็นค่าว่าง) เพื่อให้ล้างค่าเดิมออกจากฐานข้อมูลได้จริง
+        updates.location = (form.location || '').trim();
+        updates.venueRoom = (form.venueRoom || '').trim();
 
         await adminFetchJson(`/api/admin/activities/${encodeURIComponent(targetId)}`, {
           method: 'PATCH',
@@ -1958,6 +1985,7 @@ const QRCodeAdminPanel: React.FC<QRCodeAdminPanelProps> = ({ currentAdmin }) => 
           startDateTime: a.startDateTime,
           endDateTime: a.endDateTime,
           location: a.location,
+          venueRoom: a.venueRoom,
           bannerUrl: a.bannerUrl,
           bannerColor: a.bannerColor,
           bannerTintColor: a.bannerTintColor,
@@ -2366,7 +2394,7 @@ const QRCodeAdminPanel: React.FC<QRCodeAdminPanelProps> = ({ currentAdmin }) => 
         subtitle={
           <span className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-x-2 gap-y-0.5">
             <span>สังกัด: {deptLabelOf(currentAdmin.department)}</span>
-            <span className="hidden sm:inline text-slate-300 dark:text-slate-600">|</span>
+            <span className="hidden sm:inline text-muted-foreground ">|</span>
             <span className="truncate max-w-full sm:max-w-[min(420px,60vw)]" title={getBaseUrl()}>
               ฐาน: {getBaseUrl()}
             </span>
@@ -2374,8 +2402,8 @@ const QRCodeAdminPanel: React.FC<QRCodeAdminPanelProps> = ({ currentAdmin }) => 
         }
         icon={<QrCodeIcon className="h-6 w-6" />}
         actions={
-          <div className="flex flex-col xs:flex-row sm:flex-row items-stretch sm:items-center gap-2 w-full sm:w-auto">
-            <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 overflow-hidden self-start">
+          <div className="flex flex-row items-center gap-2 w-full sm:w-auto">
+            <div className="inline-flex shrink-0 rounded-lg border border-border overflow-hidden">
               <button
                 type="button"
                 title="มุมมองการ์ด"
@@ -2383,7 +2411,7 @@ const QRCodeAdminPanel: React.FC<QRCodeAdminPanelProps> = ({ currentAdmin }) => 
                 className={`px-3 py-2 text-sm font-medium inline-flex items-center gap-1.5 transition-colors ${
                   view === 'cards'
                     ? 'bg-primary text-white'
-                    : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                    : 'bg-card text-muted-foreground hover:bg-muted/50 '
                 }`}
               >
                 <GridIcon className="h-4 w-4" />
@@ -2393,10 +2421,10 @@ const QRCodeAdminPanel: React.FC<QRCodeAdminPanelProps> = ({ currentAdmin }) => 
                 type="button"
                 title="มุมมองตาราง"
                 onClick={() => setView('table')}
-                className={`px-3 py-2 text-sm font-medium inline-flex items-center gap-1.5 border-l border-slate-200 dark:border-slate-700 transition-colors ${
+                className={`px-3 py-2 text-sm font-medium inline-flex items-center gap-1.5 border-l border-border transition-colors ${
                   view === 'table'
                     ? 'bg-primary text-white'
-                    : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                    : 'bg-card text-muted-foreground hover:bg-muted/50 '
                 }`}
               >
                 <TableIcon className="h-4 w-4" />
@@ -2404,7 +2432,7 @@ const QRCodeAdminPanel: React.FC<QRCodeAdminPanelProps> = ({ currentAdmin }) => 
               </button>
             </div>
             <Button
-              className="gap-2 w-full sm:w-auto whitespace-nowrap"
+              className="gap-2 flex-1 sm:flex-none whitespace-nowrap"
               onClick={handleOpenCreate}
             >
               <AddIcon className="h-4 w-4" /> สร้างกิจกรรมใหม่
@@ -2443,7 +2471,7 @@ const QRCodeAdminPanel: React.FC<QRCodeAdminPanelProps> = ({ currentAdmin }) => 
         const nowTs = Date.now();
         const filteredActivities = activities.filter((a) => {
           if (q) {
-            const hay = `${a.activityName || ''} ${a.activityCode || ''} ${(a as any).location || ''}`.toLowerCase();
+            const hay = `${a.activityName || ''} ${a.activityCode || ''} ${(a as any).location || ''} ${(a as any).venueRoom || ''}`.toLowerCase();
             if (!hay.includes(q)) return false;
           }
           const endMs = a.endDateTime ? new Date(a.endDateTime as any).getTime() : 0;
@@ -2503,9 +2531,7 @@ const QRCodeAdminPanel: React.FC<QRCodeAdminPanelProps> = ({ currentAdmin }) => 
           )}
 
           {loading ? (
-            <div className="text-center py-12 flex justify-center">
-              <Spinner size="lg" />
-            </div>
+            <CardGridSkeleton count={3} />
           ) : activities.length === 0 ? (
             <div className="text-center py-10 sm:py-12 px-2">
               <QrCodeIcon className="mx-auto h-12 w-12 sm:h-16 sm:w-16 text-muted-foreground/40" />
@@ -2529,7 +2555,7 @@ const QRCodeAdminPanel: React.FC<QRCodeAdminPanelProps> = ({ currentAdmin }) => 
                 return (
                   <div
                     key={a.id}
-                    className="flex flex-col rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 overflow-hidden shadow-sm"
+                    className="flex flex-col rounded-2xl border border-border bg-card overflow-hidden shadow-sm"
                   >
                     <QrPreviewCard
                       title={a.activityName || 'กิจกรรม'}
@@ -2537,13 +2563,14 @@ const QRCodeAdminPanel: React.FC<QRCodeAdminPanelProps> = ({ currentAdmin }) => 
                       qr={a.qrUrl}
                       dept={deptLabelOf((a as any).department ?? currentAdmin.department)}
                       when={when}
+                      room={(a as any).venueRoom || ''}
                       place={(a as any).location || ''}
                       scanEnabled={true}
                       bannerUrl={(a as any).bannerUrl}
                       bannerColor={bannerColor}
                     />
 
-                    <div className="px-3 pb-3 pt-1 space-y-2 border-t border-slate-100 dark:border-slate-800 mt-auto">
+                    <div className="px-3 pb-3 pt-1 space-y-2 border-t border-border mt-auto">
                       <div className="flex justify-center">
                         <Badge variant={st.color === 'default' ? 'secondary' : st.color}>{st.label}</Badge>
                       </div>
@@ -2590,7 +2617,7 @@ const QRCodeAdminPanel: React.FC<QRCodeAdminPanelProps> = ({ currentAdmin }) => 
                               <Button
                                 variant="ghost"
                                 size="icon"
-                                className="h-9 w-9 border border-border text-blue-600 dark:text-blue-400"
+                                className="h-9 w-9 border border-border text-primary "
                                 onClick={() => window.open(`/admin/records?activity=${encodeURIComponent(a.activityCode)}`, '_blank')}
                               >
                                 <PeopleIcon className="h-4 w-4" />
@@ -2600,7 +2627,7 @@ const QRCodeAdminPanel: React.FC<QRCodeAdminPanelProps> = ({ currentAdmin }) => 
                           </Tooltip>
                           <Tooltip>
                             <TooltipTrigger asChild>
-                              <Button variant="ghost" size="icon" className="h-9 w-9 border border-border text-blue-600 dark:text-blue-400" onClick={() => window.open(makeRegisterUrl(a.activityCode), '_blank')}>
+                              <Button variant="ghost" size="icon" className="h-9 w-9 border border-border text-primary " onClick={() => window.open(makeRegisterUrl(a.activityCode), '_blank')}>
                                 <ViewIcon className="h-4 w-4" />
                               </Button>
                             </TooltipTrigger>
@@ -2705,21 +2732,22 @@ const QRCodeAdminPanel: React.FC<QRCodeAdminPanelProps> = ({ currentAdmin }) => 
           />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start">
-          <DropdownMenuItem onClick={() => handleDownloadQr(512)}>
-            <DownloadIcon className="h-4 w-4" /> QR PNG (512px)
+          {/* ภาพกราฟิกพร้อมใช้ก่อน (ใช้บ่อยกว่า) แล้วค่อย QR เปล่า */}
+          <DropdownMenuItem onClick={() => handleDownloadPoster('card')}>
+            <ImageIcon className="h-4 w-4" /> การ์ด QR (สี่เหลี่ยม · แชร์ในแชต)
           </DropdownMenuItem>
-          <DropdownMenuItem onClick={() => handleDownloadQr(1024)}>
-            <DownloadIcon className="h-4 w-4" /> QR PNG (1024px)
-          </DropdownMenuItem>
-          <DropdownMenuItem onClick={() => handleDownloadQr(2048)}>
-            <DownloadIcon className="h-4 w-4" /> QR PNG (2048px)
-          </DropdownMenuItem>
-          <DropdownMenuSeparator />
           <DropdownMenuItem onClick={() => handleDownloadPoster('square')}>
-            <ImageIcon className="h-4 w-4" /> โปสเตอร์ใหม่ (แนวตั้ง)
+            <ImageIcon className="h-4 w-4" /> โปสเตอร์แนวตั้ง (โซเชียล)
           </DropdownMenuItem>
           <DropdownMenuItem onClick={() => handleDownloadPoster('a4')}>
-            <ImageIcon className="h-4 w-4" /> โปสเตอร์ใหม่ (A4)
+            <ImageIcon className="h-4 w-4" /> โปสเตอร์ A4 (พิมพ์ติดบอร์ด)
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem onClick={() => handleDownloadQr(1024)}>
+            <DownloadIcon className="h-4 w-4" /> QR อย่างเดียว (1024px)
+          </DropdownMenuItem>
+          <DropdownMenuItem onClick={() => handleDownloadQr(2048)}>
+            <DownloadIcon className="h-4 w-4" /> QR อย่างเดียว (2048px · พิมพ์ใหญ่)
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
@@ -3006,18 +3034,32 @@ const QRCodeAdminPanel: React.FC<QRCodeAdminPanelProps> = ({ currentAdmin }) => 
                 />
               </div>
 
-              <div className="col-span-12">
-                <PlaceSearchInput
-                  value={form.location || ''}
-                  onChange={(address, lat, lng) => {
-                    updateForm('location', address as any);
-                    if (lat !== undefined && lng !== undefined) {
-                      updateForm('latitude', lat as any);
-                      updateForm('longitude', lng as any);
-                    }
-                  }}
-                />
-              </div>
+              {/* แยก "ห้องจัดจริง" ออกจาก "ตำแหน่งบนแผนที่" (ชื่อหมุด) กันผู้เข้าร่วมเข้าใจผิด */}
+              <div className="col-span-12 grid gap-3 sm:grid-cols-2">
+                  <div className="flex flex-col gap-1.5">
+                    <Label className="text-xs">ห้อง / จุดจัดกิจกรรม (ที่ผู้เข้าร่วมเห็น)</Label>
+                    <Input
+                      value={form.venueRoom || ''}
+                      maxLength={160}
+                      placeholder="เช่น ห้อง SC1102 ชั้น 1 / ลานหน้าตึกฟักทอง"
+                      onChange={(e) => updateForm('venueRoom', e.target.value)}
+                    />
+                    <p className="text-[11px] text-muted-foreground">แสดงเป็นสถานที่หลักบนหน้ากิจกรรม การ์ด และโปสเตอร์</p>
+                  </div>
+                  <div className="min-w-0">
+                    <PlaceSearchInput
+                      label="ตำแหน่งบนแผนที่ (ใช้ตรวจ GPS ตอนเช็กอิน)"
+                      value={form.location || ''}
+                      onChange={(address, lat, lng) => {
+                        updateForm('location', address as any);
+                        if (lat !== undefined && lng !== undefined) {
+                          updateForm('latitude', lat as any);
+                          updateForm('longitude', lng as any);
+                        }
+                      }}
+                    />
+                  </div>
+                </div>
 
               {/* แผนที่ */}
               <div className="col-span-12">
@@ -3166,6 +3208,7 @@ const QRCodeAdminPanel: React.FC<QRCodeAdminPanelProps> = ({ currentAdmin }) => 
                     qr={form.qrDataUrl}
                     dept={deptLabelOf(currentAdmin.department)}
                     when={`${fmt(form.startDateTime)} - ${fmt(form.endDateTime)}`}
+                    room={form.venueRoom || ''}
                     place={form.location || ''}
                     scanEnabled={form.scanEnabled}
                     bannerUrl={form.bannerUrl}
@@ -3235,10 +3278,16 @@ const QRCodeAdminPanel: React.FC<QRCodeAdminPanelProps> = ({ currentAdmin }) => 
           <div className="flex flex-row flex-wrap gap-2 mb-2">
             <Badge variant="secondary">{`สังกัด: ${deptLabelOf(currentAdmin.department)}`}</Badge>
             <Badge variant="secondary">{`${fmt(form.startDateTime)} - ${fmt(form.endDateTime)}`}</Badge>
-            {form.location && (
-              <Badge variant="secondary" className="gap-1">
+            {form.venueRoom?.trim() && (
+              <Badge variant="secondary" className="gap-1 font-semibold">
                 <PlaceIcon className="h-3 w-3" />
-                {form.location}
+                ห้อง / จุดจัดกิจกรรม: {form.venueRoom.trim()}
+              </Badge>
+            )}
+            {form.location?.trim() && form.location.trim() !== form.venueRoom?.trim() && (
+              <Badge variant="outline" className="gap-1">
+                <PlaceIcon className="h-3 w-3" />
+                {form.venueRoom?.trim() ? `ตำแหน่งบนแผนที่: ${form.location.trim()}` : form.location.trim()}
               </Badge>
             )}
             <Badge variant={form.isActive ? 'success' : 'secondary'}>{form.isActive ? 'เปิดใช้งาน' : 'ปิดใช้งาน'}</Badge>
@@ -3261,6 +3310,7 @@ const QRCodeAdminPanel: React.FC<QRCodeAdminPanelProps> = ({ currentAdmin }) => 
               qr={form.qrDataUrl}
               dept={deptLabelOf(currentAdmin.department)}
               when={`${fmt(form.startDateTime)} - ${fmt(form.endDateTime)}`}
+              room={form.venueRoom || ''}
               place={form.location || ''}
               scanEnabled={form.scanEnabled}
               bannerUrl={form.bannerUrl}
@@ -3581,18 +3631,31 @@ const QRCodeAdminPanel: React.FC<QRCodeAdminPanelProps> = ({ currentAdmin }) => 
 
                 {editSection === 'location' && (
                   <div className="grid grid-cols-12 gap-4">
-                    <div className="col-span-12">
-                      <PlaceSearchInput
-                        value={form.location || ''}
-                        onChange={(address, lat, lng) => {
-                          updateForm('location', address as any);
-                          if (lat !== undefined && lng !== undefined) {
-                            updateForm('latitude', lat as any);
-                            updateForm('longitude', lng as any);
-                          }
-                        }}
-                      />
-                    </div>
+                    <div className="col-span-12 grid gap-3 sm:grid-cols-2">
+                      <div className="flex flex-col gap-1.5">
+                        <Label className="text-xs">ห้อง / จุดจัดกิจกรรม (ที่ผู้เข้าร่วมเห็น)</Label>
+                        <Input
+                          value={form.venueRoom || ''}
+                          maxLength={160}
+                          placeholder="เช่น ห้อง SC1102 ชั้น 1 / ลานหน้าตึกฟักทอง"
+                          onChange={(e) => updateForm('venueRoom', e.target.value)}
+                        />
+                        <p className="text-[11px] text-muted-foreground">แสดงเป็นสถานที่หลักบนหน้ากิจกรรม การ์ด และโปสเตอร์</p>
+                      </div>
+                      <div className="min-w-0">
+                        <PlaceSearchInput
+                          label="ตำแหน่งบนแผนที่ (ใช้ตรวจ GPS ตอนเช็กอิน)"
+                          value={form.location || ''}
+                            onChange={(address, lat, lng) => {
+                              updateForm('location', address as any);
+                              if (lat !== undefined && lng !== undefined) {
+                                updateForm('latitude', lat as any);
+                                updateForm('longitude', lng as any);
+                              }
+                            }}
+                          />
+                        </div>
+                      </div>
                     <div className="col-span-12">
                       <GeofenceMap
                         center={{
@@ -3686,7 +3749,7 @@ const QRCodeAdminPanel: React.FC<QRCodeAdminPanelProps> = ({ currentAdmin }) => 
                       </Button>
                       <Button
                         variant={form.singleUserMode ? 'default' : 'outline'}
-                        className={form.singleUserMode ? 'bg-blue-600 hover:bg-blue-700 text-white' : ''}
+                        className={form.singleUserMode ? 'bg-primary hover:bg-primary/90 text-white' : ''}
                         onClick={() => updateForm('singleUserMode', !form.singleUserMode as any)}
                         size="sm"
                       >
@@ -3826,9 +3889,7 @@ const QRCodeAdminPanel: React.FC<QRCodeAdminPanelProps> = ({ currentAdmin }) => 
                 )}
               </div>
             ) : versionsLoading ? (
-              <div className="flex items-center justify-center gap-2 py-10 text-sm text-muted-foreground">
-                <Spinner size="sm" /> กำลังโหลดประวัติ…
-              </div>
+              <ListSkeleton rows={3} className="py-2" />
             ) : versions.length === 0 ? (
               <div className="py-10 text-center text-sm text-muted-foreground">
                 ยังไม่มีประวัติเวอร์ชัน — จะถูกสร้างเมื่อบันทึก/เผยแพร่ครั้งถัดไป

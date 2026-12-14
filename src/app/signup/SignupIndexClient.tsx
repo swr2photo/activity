@@ -580,7 +580,7 @@ function FormCard({
           </Link>
         </h2>
 
-        {when || f.eventLocation ? (
+        {when || f.eventLocation || f.eventRoom ? (
           <div className={cn('mt-1.5 space-y-1 text-sm', grey ? 'text-muted-foreground' : 'text-[var(--page-text-secondary)]')}>
             {when && (
               <p className="flex items-center gap-1.5">
@@ -588,11 +588,26 @@ function FormCard({
                 <span className={cn('truncate', !grey && 'font-semibold text-[var(--page-text)]')}>{when}</span>
               </p>
             )}
-            {f.eventLocation && (
-              <p className="flex min-w-0 items-center gap-1.5">
-                <MapPin className={cn('h-4 w-4 shrink-0', grey ? 'opacity-70' : 'signup-accent-text')} />
-                <span className="truncate">{f.eventLocation}</span>
-              </p>
+            {(f.eventRoom?.trim() || f.eventLocation?.trim()) && (
+              <div className="flex min-w-0 items-start gap-1.5">
+                <MapPin className={cn('mt-0.5 h-4 w-4 shrink-0', grey ? 'opacity-70' : 'signup-accent-text')} />
+                <div className="min-w-0 flex-1">
+                  {f.eventRoom?.trim() ? (
+                    <>
+                      <p className={cn('truncate', !grey && 'font-semibold text-[var(--page-text)]')}>
+                        {f.eventRoom.trim()}
+                      </p>
+                      {f.eventLocation?.trim() && f.eventLocation.trim() !== f.eventRoom.trim() && (
+                        <p className="truncate text-xs text-muted-foreground">
+                          ตำแหน่งบนแผนที่: {f.eventLocation.trim()}
+                        </p>
+                      )}
+                    </>
+                  ) : (
+                    <p className="truncate">{f.eventLocation?.trim()}</p>
+                  )}
+                </div>
+              </div>
             )}
           </div>
         ) : (

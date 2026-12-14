@@ -270,7 +270,7 @@ export default function SystemSettingsPanel({ currentAdmin }: Props) {
                           className={`cursor-pointer rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-colors ${
                             active
                               ? 'border-primary bg-primary/10 text-primary'
-                              : 'border-slate-200 bg-white text-muted-foreground hover:border-slate-300 hover:text-foreground'
+                              : 'border-border bg-card text-muted-foreground hover:border-border hover:text-foreground'
                           }`}
                         >
                           {preset.label}
@@ -283,11 +283,11 @@ export default function SystemSettingsPanel({ currentAdmin }: Props) {
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <div
                       className={`flex items-center justify-between gap-3 rounded-xl border p-4 transition-colors ${
-                        lp.microsoft ? 'border-primary/35 bg-primary/5' : 'border-slate-200 bg-white opacity-75'
+                        lp.microsoft ? 'border-primary/35 bg-primary/5' : 'border-border bg-card opacity-75'
                       }`}
                     >
                       <div className="flex min-w-0 items-center gap-3">
-                        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white">
+                        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-border bg-card">
                           <MicrosoftMiniIcon />
                         </span>
                         <div className="min-w-0">
@@ -308,11 +308,11 @@ export default function SystemSettingsPanel({ currentAdmin }: Props) {
 
                     <div
                       className={`flex items-center justify-between gap-3 rounded-xl border p-4 transition-colors ${
-                        lp.google ? 'border-primary/35 bg-primary/5' : 'border-slate-200 bg-white opacity-75'
+                        lp.google ? 'border-primary/35 bg-primary/5' : 'border-border bg-card opacity-75'
                       }`}
                     >
                       <div className="flex min-w-0 items-center gap-3">
-                        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white">
+                        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-border bg-card">
                           <GoogleMiniIcon />
                         </span>
                         <div className="min-w-0">
@@ -358,7 +358,7 @@ export default function SystemSettingsPanel({ currentAdmin }: Props) {
             </p>
 
             <div className={`rounded-xl border p-5 space-y-4 transition-colors ${
-              settings.maintenanceEnabled ? 'bg-rose-50/50 border-rose-200' : 'bg-white border-slate-200'
+              settings.maintenanceEnabled ? 'bg-rose-50/50 border-rose-200' : 'bg-card border-border'
             }`}>
               <div className="flex items-center justify-between">
                 <Label htmlFor="maintenance-switch" className={settings.maintenanceEnabled ? 'font-bold text-rose-700' : ''}>

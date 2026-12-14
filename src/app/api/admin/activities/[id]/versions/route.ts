@@ -202,6 +202,7 @@ export async function POST(req: NextRequest, ctx: Ctx) {
           activity_name = ${String(snap.activityName || existingRow.activity_name)},
           description = ${String(snap.description || '')},
           location = ${String(snap.location || '')},
+          venue_room = ${'venueRoom' in snap ? String(snap.venueRoom || '').trim().slice(0, 160) || null : existingRow.venue_room ?? null},
           latitude = ${Number.isFinite(Number(snap.latitude)) ? Number(snap.latitude) : Number(existingRow.latitude ?? 7.007373)},
           longitude = ${Number.isFinite(Number(snap.longitude)) ? Number(snap.longitude) : Number(existingRow.longitude ?? 100.4925)},
           check_in_radius = ${Number.isFinite(Number(snap.checkInRadius)) ? Math.round(Number(snap.checkInRadius)) : 100},

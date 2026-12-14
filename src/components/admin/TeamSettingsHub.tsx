@@ -7,13 +7,9 @@ import type { AdminProfile } from '@/types/admin';
 import { can } from '@/types/admin';
 import { PageHeader } from './shared/PageHeader';
 import { cn } from '@/lib/utils';
-import { Spinner } from '@/components/ui/spinner';
+import { ListSkeleton } from '@/components/ui/loading-skeletons';
 
-const TabLoader = () => (
-  <div className="flex min-h-[260px] items-center justify-center rounded-2xl border border-border bg-card/50">
-    <Spinner size="lg" />
-  </div>
-);
+const TabLoader = () => <ListSkeleton rows={4} />;
 
 const AdminManagement = dynamic(
   () => import('./AdminManagement').then((m) => m.AdminManagement),
@@ -106,7 +102,8 @@ export default function TeamSettingsHub({
         icon={<Settings className="h-6 w-6" />}
       />
 
-      <div className="flex flex-wrap gap-1.5 rounded-2xl border border-border bg-card p-1.5 shadow-sm">
+      {/* มือถือ: แถบเลื่อนแนวนอนแถวเดียว (เดิมปุ่มซ้อนกัน 4 แถว) */}
+      <div className="-mx-1 flex gap-1.5 overflow-x-auto rounded-2xl border border-border bg-card p-1.5 shadow-sm [scrollbar-width:none] sm:mx-0 sm:flex-wrap [&::-webkit-scrollbar]:hidden">
         {allowedTabs.map((t) => {
           const isActive = activeTab === t.id;
           return (
@@ -117,7 +114,7 @@ export default function TeamSettingsHub({
               data-state={isActive ? 'active' : undefined}
               aria-pressed={isActive}
               className={cn(
-                'motion-trigger flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition-[background-color,color,box-shadow,scale] duration-300 active:scale-95',
+                'motion-trigger flex shrink-0 items-center gap-2 whitespace-nowrap rounded-xl px-3 py-2.5 text-sm font-semibold transition-[background-color,color,box-shadow,scale] duration-300 active:scale-95 sm:px-4',
                 isActive
                   ? 'bg-brand-gradient text-white shadow-[0_6px_16px_-6px_rgba(10,107,207,0.6)]'
                   : 'text-muted-foreground hover:bg-muted hover:text-foreground'

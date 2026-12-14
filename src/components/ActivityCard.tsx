@@ -18,6 +18,8 @@ type ActivityCardProps = {
   activityCode: string;
   activityName: string;
   location?: string;
+  /** ห้อง / จุดจัดกิจกรรมจริง */
+  venueRoom?: string;
   startDateTime?: any;
   endDateTime?: any;
   maxParticipants?: number;
@@ -81,6 +83,7 @@ const ActivityCard: React.FC<ActivityCardProps> = ({
   activityCode,
   activityName,
   location,
+  venueRoom,
   startDateTime,
   endDateTime,
   maxParticipants,
@@ -143,7 +146,7 @@ const ActivityCard: React.FC<ActivityCardProps> = ({
                 fill
                 priority={priority}
                 fetchPriority={priority ? 'high' : 'auto'}
-                unoptimized={bannerUrl.startsWith('data:')}
+                unoptimized={bannerUrl.startsWith('data:') || bannerUrl.startsWith('/api/media/')}
                 sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 400px"
                 style={{ objectFit: bannerAspect as any }}
                 onLoad={() => setImageLoaded(true)}
@@ -193,10 +196,25 @@ const ActivityCard: React.FC<ActivityCardProps> = ({
               ))}
             </span>
           </li>
-          {location && (
-            <li className="flex items-center gap-2">
-              <MapPin className={cn('h-4 w-4 shrink-0', isPast ? 'text-muted-foreground' : 'text-primary/70')} />
-              <span className="truncate">{location}</span>
+          {(venueRoom?.trim() || location?.trim()) && (
+            <li className="flex items-start gap-2">
+              <MapPin className={cn('mt-0.5 h-4 w-4 shrink-0', isPast ? 'text-muted-foreground' : 'text-primary/70')} />
+              <span className="min-w-0 flex-1">
+                {venueRoom?.trim() ? (
+                  <>
+                    <span className={cn('block truncate font-semibold', !isPast && 'text-[var(--page-text)]')}>
+                      {venueRoom.trim()}
+                    </span>
+                    {location?.trim() && location.trim() !== venueRoom.trim() && (
+                      <span className="block truncate text-[0.75rem] text-[var(--page-text-secondary)]">
+                        ตำแหน่งบนแผนที่: {location.trim()}
+                      </span>
+                    )}
+                  </>
+                ) : (
+                  <span className="block truncate">{location?.trim()}</span>
+                )}
+              </span>
             </li>
           )}
         </ul>

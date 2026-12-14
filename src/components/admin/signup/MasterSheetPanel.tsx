@@ -379,8 +379,8 @@ const errMsg = (e: unknown, fallback: string) => (e instanceof Error && e.messag
         {[
           { label: 'ผู้ลงทะเบียนรวม', value: summary.total, tone: 'text-foreground' },
           { label: 'เข้าร่วม', value: summary.attending, tone: 'text-emerald-600 dark:text-emerald-400' },
-          { label: 'เช็กอินหน้างาน', value: summary.checkedIn, tone: 'text-sky-600 dark:text-sky-400' },
-          { label: 'จับคู่แล้ว', value: summary.pairs, tone: 'text-violet-600 dark:text-violet-400' },
+          { label: 'เช็กอินหน้างาน', value: summary.checkedIn, tone: 'text-primary ' },
+          { label: 'จับคู่แล้ว', value: summary.pairs, tone: 'text-primary ' },
           { label: 'รอสุ่มจับคู่', value: summary.unmatchedJuniors, tone: summary.unmatchedJuniors > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-muted-foreground' },
           { label: 'แท็บในชีตรวม', value: tabs.length, tone: 'text-primary' },
         ].map((stat) => (

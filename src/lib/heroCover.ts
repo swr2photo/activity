@@ -153,6 +153,8 @@ export function resolveHeroCover(
 /** ตรวจว่า URL ใช้กับ next/image optimizer ได้โดยไม่ติดข้อจำกัด remotePatterns */
 export function isOptimizableNextImage(url: string): boolean {
   if (!url) return false;
+  // /api/media/* เสิร์ฟไฟล์ที่บีบอัดแล้ว ไม่ต้องผ่านตัวย่อรูป
+  if (url.startsWith('/api/media/')) return false;
   if (url.startsWith('/')) return !url.startsWith('//');
   if (url.startsWith('data:')) return false;
   try {

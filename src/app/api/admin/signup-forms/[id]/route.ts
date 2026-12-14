@@ -114,7 +114,7 @@ export async function PUT(req: NextRequest, { params }: Ctx) {
         confirm_message = ${text(b.confirmMessage, 1000)}, accent = ${accent},
         contact_info = ${text(b.contactInfo, 300)}, clue_question_ids = ${clueIds},
         event_starts_at = ${eventStartsAt}, event_ends_at = ${eventEndsAt},
-        event_location = ${text(b.eventLocation, 200)}, event_map_url = ${mapUrl || null},
+        event_location = ${text(b.eventLocation, 200)}, event_room = ${text(b.eventRoom, 160)}, event_map_url = ${mapUrl || null},
         event_dress = ${text(b.eventDress, 200)}, event_bring = ${text(b.eventBring, 500)},
         form = ${content}::jsonb, updated_at = now()
       where id = ${id}

@@ -3,10 +3,17 @@ import { unstable_cache } from 'next/cache';
 import { getSql, isDbConfigured } from '@/lib/db';
 import type { ActivityListItem } from '@/lib/activitiesList';
 import { mapActivityListRow, toEpochMs } from '@/lib/activitiesDb';
+import { publicBannerUrl } from '@/lib/inlineMediaCore';
 import type { PublicActivityAccessRules } from '@/lib/activityEligibility';
 import { resolvePublicActivityAccess } from '@/lib/activityAccessServer';
 
 const MAX_ITEMS = 200;
+
+/** แบนเนอร์ base64 → ลิงก์รูปแยก (ไม่ฝังรูปซ้ำในทุกหน้า) */
+const toPublicItem = (row: Parameters<typeof mapActivityListRow>[0]): ActivityListItem => {
+  const item = mapActivityListRow(row);
+  return { ...item, bannerUrl: publicBannerUrl(item.activityCode, item.bannerUrl) };
+};
 
 async function loadActivitiesFromDb(): Promise<ActivityListItem[]> {
   if (!isDbConfigured()) return [];
@@ -17,6 +24,7 @@ async function loadActivitiesFromDb(): Promise<ActivityListItem[]> {
       activity_code,
       activity_name,
       location,
+      venue_room,
       start_date_time,
       end_date_time,
       is_active,
@@ -31,7 +39,7 @@ async function loadActivitiesFromDb(): Promise<ActivityListItem[]> {
     order by start_date_time desc nulls last, created_at desc
     limit ${MAX_ITEMS}
   `) as Record<string, any>[];
-  return rows.map(mapActivityListRow);
+  return rows.map(toPublicItem);
 }
 
 export async function loadActivitiesUpdatedSince(sinceMs: number): Promise<ActivityListItem[]> {
@@ -44,6 +52,7 @@ export async function loadActivitiesUpdatedSince(sinceMs: number): Promise<Activ
       activity_code,
       activity_name,
       location,
+      venue_room,
       start_date_time,
       end_date_time,
       is_active,
@@ -59,7 +68,7 @@ export async function loadActivitiesUpdatedSince(sinceMs: number): Promise<Activ
     order by updated_at desc
     limit ${MAX_ITEMS}
   `) as Record<string, any>[];
-  return rows.map(mapActivityListRow);
+  return rows.map(toPublicItem);
 }
 
 /** รายการกิจกรรม + เวลาที่อ่านจาก Neon DB (จุดเริ่มของ delta sync ฝั่ง client) */
@@ -92,7 +101,10 @@ export type ServerActivityDetail = {
   geoGuard?: unknown;
   activityName: string;
   description: string;
+  /** ตำแหน่งบนแผนที่ (ใช้ตรวจ GPS) */
   location: string;
+  /** ห้อง / จุดจัดกิจกรรมจริง */
+  venueRoom?: string;
   latitude: number;
   longitude: number;
   checkInRadius: number;
@@ -152,6 +164,7 @@ export async function getPublicActivityByCode(
       activityName: String(r.activity_name || code),
       description: String(r.description || ''),
       location: String(r.location || ''),
+      venueRoom: r.venue_room ? String(r.venue_room) : undefined,
       latitude: Number(r.latitude ?? 7.007373),
       longitude: Number(r.longitude ?? 100.4925),
       checkInRadius: Number(r.check_in_radius ?? 100),
@@ -162,10 +175,10 @@ export async function getPublicActivityByCode(
       maxParticipants: Number(r.max_participants || 0),
       currentParticipants: Number(r.current_participants || 0),
       requiresUniversityLogin: Boolean(r.requires_university_login),
-      bannerUrl:
-        bannerUrl && (!bannerUrl.startsWith('data:') || bannerUrl.length < 450_000)
-          ? bannerUrl
-          : undefined,
+      bannerUrl: publicBannerUrl(
+        String(r.activity_code),
+        bannerUrl && (!bannerUrl.startsWith('data:') || bannerUrl.length < 450_000) ? bannerUrl : undefined
+      ),
       bannerColor: r.banner_color ? String(r.banner_color) : undefined,
       bannerTintColor: r.banner_tint_color ? String(r.banner_tint_color) : undefined,
       bannerTintOpacity:

@@ -694,7 +694,7 @@ const AdminUserManagement: React.FC<Props> = ({ currentAdmin }) => {
                             setOpen(true);
                             await logAdminEvent('VIEW_USER_DETAIL', { targetUid: u.uid }, { uid: currentAdmin.uid, email: currentAdmin.email });
                           }}>
-                            <Eye className="h-4 w-4 text-blue-500" />
+                            <Eye className="h-4 w-4 text-primary" />
                           </Button>
                         </TooltipTrigger>
                         <TooltipContent>ดูรายละเอียด</TooltipContent>
@@ -740,7 +740,7 @@ const AdminUserManagement: React.FC<Props> = ({ currentAdmin }) => {
                         <Tooltip>
                           <TooltipTrigger asChild>
                             <Button variant="ghost" size="icon" onClick={() => openPromote(u)}>
-                              <ShieldAlert className="h-4 w-4 text-indigo-500" />
+                              <ShieldAlert className="h-4 w-4 text-primary" />
                             </Button>
                           </TooltipTrigger>
                           <TooltipContent>ตั้งเป็นแอดมิน</TooltipContent>
@@ -849,7 +849,7 @@ const AdminUserManagement: React.FC<Props> = ({ currentAdmin }) => {
                 </div>
                 <div>
                   <p className="text-xs text-muted-foreground">UID</p>
-                  <p className="text-xs font-mono text-slate-500 break-all">{showSensitive ? sel.uid : `${sel.uid.slice(0, 8)}…`}</p>
+                  <p className="text-xs font-mono text-muted-foreground break-all">{showSensitive ? sel.uid : `${sel.uid.slice(0, 8)}…`}</p>
                 </div>
               </div>
 
@@ -891,7 +891,7 @@ const AdminUserManagement: React.FC<Props> = ({ currentAdmin }) => {
         <DialogContent className="max-w-2xl max-h-[min(90dvh,90vh)] overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
-              <ShieldAlert className="h-5 w-5 text-indigo-500" /> ตั้งผู้ใช้งานให้เป็น "แอดมิน"
+              <ShieldAlert className="h-5 w-5 text-primary" /> ตั้งผู้ใช้งานให้เป็น "แอดมิน"
             </DialogTitle>
           </DialogHeader>
           

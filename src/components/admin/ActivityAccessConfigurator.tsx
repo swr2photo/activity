@@ -30,6 +30,7 @@ import {
   type ActivityAudience,
 } from '@/lib/activityEligibility';
 import { firstYearCohort, yearLabel } from './signup/shared';
+import { AllowListPanel } from '@/components/admin/AllowListPanel';
 
 type SignupFormLite = {
   id: string;
@@ -67,9 +68,7 @@ export default function ActivityAccessConfigurator({
   const rules = useMemo(() => normalizeActivityAccessRules(value), [value]);
   const [forms, setForms] = useState<SignupFormLite[]>([]);
   const [customPrefix, setCustomPrefix] = useState('');
-  const [showExceptions, setShowExceptions] = useState(
-    () => rules.allowList.length > 0 || rules.denyList.length > 0
-  );
+  const [showExceptions, setShowExceptions] = useState(() => rules.denyList.length > 0);
 
   useEffect(() => {
     let alive = true;
@@ -175,7 +174,7 @@ export default function ActivityAccessConfigurator({
     <div className="col-span-12 space-y-4 rounded-2xl border border-border bg-muted/25 p-4">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="flex items-start gap-2.5">
-          <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
+          <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-primary">
             <ShieldCheck className="h-4 w-4" />
           </span>
           <div>
@@ -452,7 +451,15 @@ export default function ActivityAccessConfigurator({
         </div>
       </div>
 
-      {/* 3) ข้อยกเว้นรายบุคคล (Walk-in / Allowlist / Denylist) */}
+      {/* 2.5) เลือกบุคคลที่ลงทะเบียนได้ (ค้นจากรายชื่อในระบบ) */}
+      <AllowListPanel
+        subject="ลงทะเบียน"
+        list={rules.allowList}
+        only={rules.allowListOnly}
+        onChange={({ list, only }) => set({ allowList: list, allowListOnly: only })}
+      />
+
+      {/* 3) บล็อกรายบุคคล */}
       <div className="overflow-hidden rounded-xl border border-border bg-background">
         <button
           type="button"
@@ -461,39 +468,17 @@ export default function ActivityAccessConfigurator({
         >
           <span className="flex items-center gap-1.5">
             <UserCheck className="h-3.5 w-3.5 text-primary" />
-            ข้อยกเว้นรายบุคคล (อนุญาตพิเศษ / บล็อกรายคน)
-            {(rules.allowList.length > 0 || rules.denyList.length > 0) && (
+            บล็อกรายบุคคล
+            {rules.denyList.length > 0 && (
               <Badge variant="secondary" className="text-[10px]">
-                อนุญาต {rules.allowList.length} · บล็อก {rules.denyList.length}
+                บล็อก {rules.denyList.length}
               </Badge>
             )}
           </span>
           {showExceptions ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
         </button>
         {showExceptions && (
-          <div className="grid gap-3 border-t border-border p-3.5 sm:grid-cols-2">
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
-                <Label className="text-xs font-semibold">อนุญาตเป็นกรณีพิเศษ (Walk-in / สต๊าฟ)</Label>
-                {rules.allowList.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => set({ allowList: [] })}
-                    className="inline-flex items-center gap-0.5 text-[11px] text-muted-foreground hover:text-foreground"
-                  >
-                    <X className="h-3 w-3" /> ล้าง
-                  </button>
-                )}
-              </div>
-              <Textarea
-                rows={3}
-                value={rules.allowList.join('\n')}
-                onChange={(e) => set({ allowList: parseAccessIdentityList(e.target.value) })}
-                placeholder="ใส่รหัสนักศึกษาหรืออีเมล บรรทัดละ 1 รายการ&#10;เช่น 6710210317"
-                className="font-mono text-xs"
-              />
-              <p className="text-[10px] text-muted-foreground">รายชื่อนี้ลงทะเบียนได้ทันทีแม้ไม่ได้สมัครล่วงหน้าหรืออยู่นอกชั้นปีที่กำหนด</p>
-            </div>
+          <div className="grid gap-3 border-t border-border p-3.5">
             <div className="space-y-1.5">
               <div className="flex items-center justify-between">
                 <Label className="text-xs font-semibold">ไม่อนุญาตให้ลงทะเบียน (บล็อก)</Label>

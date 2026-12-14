@@ -49,6 +49,7 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Spinner } from '@/components/ui/spinner';
+import { BlockSkeleton } from '@/components/ui/loading-skeletons';
 import { cn } from '@/lib/utils';
 import { glassCardClass, pageColors, pageLayoutClass } from '@/lib/uiTheme';
 import { auth } from '@/lib/firebase';
@@ -62,6 +63,7 @@ import {
   type UniversityUserProfile,
 } from '@/lib/firebaseAuth';
 import type { ServerActivityDetail } from '@/lib/activitiesServer';
+import { venueLabel } from '@/lib/eventDetails';
 import { getSurveyWindowStatus } from '@/lib/surveyWindow';
 import { normalizeGeoGuard, toleranceFor, type GeoSample } from '@/lib/geoGuardCore';
 import { collectGeoFix, deviceFingerprint, GeoCollectError, getDeviceId, type GeoProgress } from '@/lib/geoCollect';
@@ -83,9 +85,7 @@ const noopSubscribe = () => () => {};
 const GeofenceMap = dynamic(() => import('@/components/maps/GeofenceMap'), {
   ssr: false,
   loading: () => (
-    <div className="flex h-[320px] items-center justify-center rounded-2xl border border-border bg-muted/30">
-      <Spinner size="lg" />
-    </div>
+    <BlockSkeleton className="h-[320px]" label="กำลังโหลดแผนที่" />
   ),
 });
 
@@ -97,9 +97,7 @@ const ProfileEditDialog = dynamic(() => import('@/components/profile/ProfileEdit
 const SurveyPopup = dynamic(() => import('@/components/activity/SurveyPopup'), {
   ssr: false,
   loading: () => (
-    <div className="flex items-center justify-center py-8">
-      <Spinner size="default" />
-    </div>
+    <BlockSkeleton className="h-40" />
   ),
 });
 
@@ -127,6 +125,15 @@ const formatDateTime = (d: any) => {
   const dd = toDateSafe(d);
   if (!dd) return '-';
   return formatThai(dd, { dateStyle: 'medium', timeStyle: 'short' });
+};
+
+/** ช่วงเวลา: วันเดียวกันแสดงวันที่ครั้งเดียว เช่น "20 ธ.ค. 2569 · 19:50–20:30" */
+const formatDateRange = (start: Parameters<typeof formatDateTime>[0], end: Parameters<typeof formatDateTime>[0]) => {
+  const a = toDateSafe(start);
+  const b = toDateSafe(end);
+  if (!a || !b) return `${formatDateTime(start)} – ${formatDateTime(end)}`;
+  if (a.toDateString() !== b.toDateString()) return `${formatDateTime(start)} – ${formatDateTime(end)}`;
+  return `${formatThai(a, { dateStyle: 'medium' })} · ${formatThai(a, { timeStyle: 'short' })}–${formatThai(b, { timeStyle: 'short' })} น.`;
 };
 
 type StatusKind = 'active' | 'upcoming' | 'full' | 'ended' | 'inactive';
@@ -334,6 +341,7 @@ export default function RegisterClient({
       activityName: String(data.activityName || activityCode),
       description: String(data.description || ''),
       location: String(data.location || ''),
+      venueRoom: data.venueRoom ? String(data.venueRoom) : undefined,
       latitude: typeof data.latitude === 'number' ? data.latitude : 7.007373,
       longitude: typeof data.longitude === 'number' ? data.longitude : 100.4925,
       checkInRadius: typeof data.checkInRadius === 'number' ? data.checkInRadius : 100,
@@ -434,7 +442,7 @@ export default function RegisterClient({
       const expireCtx = (reason: DynamicQrExpiredContext['reason']): DynamicQrExpiredContext => ({
         dynamicQREnabled: true,
         onsiteRegistrationPoint: activity.onsiteRegistrationPoint,
-        location: activity.location,
+        location: venueLabel(activity.venueRoom, activity.location) || activity.location,
         reason,
       });
 
@@ -499,7 +507,7 @@ export default function RegisterClient({
     return () => {
       cancelled = true;
     };
-  }, [activity?.activityCode, activity?.dynamicQREnabled, activity?.location, activity?.onsiteRegistrationPoint, initialDt, scannedDt, sessionScope]);
+  }, [activity?.activityCode, activity?.dynamicQREnabled, activity?.location, activity?.venueRoom, activity?.onsiteRegistrationPoint, initialDt, scannedDt, sessionScope]);
 
   /** สแกน QR หน้าจอจุดลงทะเบียนในหน้านี้ → ใช้รหัสเวลาใหม่ตรวจซ้ำทันที (ไม่ต้องออกจากหน้า) */
   const onVenueScan = useCallback(
@@ -962,7 +970,11 @@ export default function RegisterClient({
         {/* 1. Compact Banner + Essential Summary */}
         <Card className={cn(glassCardClass, 'mb-4 animate-fade-up overflow-hidden border-0 p-0 shadow-[var(--page-shadow-lg)]')}>
           <div
-            className="relative h-[160px] overflow-hidden sm:h-[200px]"
+            // มีรูปแบนเนอร์: แสดงเต็มสัดส่วน 16:9 (โปสเตอร์ไม่ถูกตัด) แล้วย้ายชื่อกิจกรรมไปใต้รูป ไม่ทับตัวหนังสือบนโปสเตอร์
+            className={cn(
+              'relative overflow-hidden',
+              activity.bannerUrl ? 'aspect-[16/9] max-h-[340px] w-full' : 'h-[160px] sm:h-[200px]'
+            )}
             style={{
               background: activity.bannerColor
                 ? `linear-gradient(135deg, ${activity.bannerColor}, color-mix(in srgb, ${activity.bannerColor} 50%, #050914))`
@@ -977,12 +989,13 @@ export default function RegisterClient({
                   fill
                   priority
                   fetchPriority="high"
-                  unoptimized={activity.bannerUrl.startsWith('data:')}
+                  unoptimized={activity.bannerUrl.startsWith('data:') || activity.bannerUrl.startsWith('/api/media/')}
                   sizes="(max-width: 768px) 100vw, 672px"
                   className="animate-[scale-in_1.2s_cubic-bezier(0.16,1,0.3,1)_both]"
                   style={{ objectFit: activity.bannerAspect === 'contain' ? 'contain' : 'cover' }}
                 />
-                <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/25 to-transparent" />
+                {/* เงาบาง ๆ ด้านบนให้ป้ายสถานะอ่านง่าย (ชื่อกิจกรรมอยู่ใต้รูปแล้ว) */}
+                <div className="absolute inset-x-0 top-0 h-20 bg-gradient-to-b from-black/45 to-transparent" />
               </>
             ) : (
               <>
@@ -1013,19 +1026,41 @@ export default function RegisterClient({
               )}
             </div>
 
-            <div className="absolute inset-x-0 bottom-0 p-4 text-white">
-              <h1 className="line-clamp-2 text-lg font-extrabold leading-snug drop-shadow sm:text-2xl">
-                {activity.activityName}
-              </h1>
-            </div>
+            {!activity.bannerUrl && (
+              <div className="absolute inset-x-0 bottom-0 p-4 text-white">
+                <h1 className="line-clamp-2 text-lg font-extrabold leading-snug drop-shadow sm:text-2xl">
+                  {activity.activityName}
+                </h1>
+              </div>
+            )}
           </div>
+          {activity.bannerUrl && (
+            <h1 className="px-3.5 pt-3.5 text-lg font-extrabold leading-snug text-foreground sm:px-5 sm:pt-4 sm:text-2xl">
+              {activity.activityName}
+            </h1>
+          )}
 
           <CardContent className="flex flex-wrap items-center gap-x-4 gap-y-2 p-3.5 text-xs font-semibold text-muted-foreground sm:px-5">
-            {activity.location && (
-              <span className="inline-flex items-center gap-1.5 text-foreground">
-                <MapPin className="h-3.5 w-3.5 text-amber-500" />
-                {activity.location}
+            {/* ห้องจัดจริงเด่นกว่า ตำแหน่งบนแผนที่เป็นข้อมูลรอง (ใช้ตรวจ GPS) */}
+            {activity.venueRoom?.trim() ? (
+              <span className="inline-flex w-full flex-col gap-0.5 text-foreground">
+                <span className="inline-flex items-center gap-1.5 text-sm font-bold">
+                  <MapPin className="h-3.5 w-3.5 shrink-0 text-amber-500" />
+                  {activity.venueRoom.trim()}
+                </span>
+                {activity.location?.trim() && activity.location.trim() !== activity.venueRoom.trim() && (
+                  <span className="pl-5 text-[11px] font-medium text-muted-foreground">
+                    ตำแหน่งบนแผนที่: {activity.location.trim()}
+                  </span>
+                )}
               </span>
+            ) : (
+              activity.location?.trim() && (
+                <span className="inline-flex items-center gap-1.5 text-foreground">
+                  <MapPin className="h-3.5 w-3.5 shrink-0 text-amber-500" />
+                  {activity.location.trim()}
+                </span>
+              )
             )}
             <span className="inline-flex items-center gap-1.5">
               <CalendarCheck className="h-3.5 w-3.5 text-emerald-500" />
@@ -1098,9 +1133,9 @@ export default function RegisterClient({
             )}
 
             {qrChecking || authLoading || checkingRecord ? (
-              <div className="flex items-center justify-center gap-3 py-6 text-sm text-muted-foreground">
-                <Spinner size="default" />
-                กำลังตรวจสอบสิทธิ์และสถานะการลงทะเบียน...
+              <div className="space-y-3 py-2" aria-busy="true" aria-label="กำลังตรวจสอบสิทธิ์และสถานะการลงทะเบียน">
+                <BlockSkeleton className="h-12 rounded-xl" />
+                <BlockSkeleton className="h-11 w-2/3 rounded-xl" />
               </div>
             ) : stepDone ? (
               /* State D: ลงทะเบียน / เช็กอินรอบปัจจุบันสำเร็จแล้ว */
@@ -1459,7 +1494,7 @@ export default function RegisterClient({
                       <div className="min-w-0">
                         <p className="font-bold">{s.name || `รอบที่ ${idx + 1}`}</p>
                         <p className="text-xs text-muted-foreground">
-                          {formatDateTime(s.startDateTime)} – {formatDateTime(s.endDateTime)}
+                          {formatDateRange(s.startDateTime, s.endDateTime)}
                         </p>
                       </div>
                       <Badge variant={done ? 'success' : 'secondary'} className="shrink-0">
@@ -1511,9 +1546,12 @@ export default function RegisterClient({
               </div>
 
               {needsGps && (
-                <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                  <Radar className="h-3.5 w-3.5" />
-                  จุดเช็กอิน: {activity.location || 'ตามพิกัดที่กำหนด'} (รัศมี {actRadius} เมตร)
+                <div className="flex items-start gap-1.5 text-xs text-muted-foreground">
+                  <Radar className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                  <span>
+                    จุดตรวจ GPS: {activity.location || 'ตามพิกัดที่กำหนด'} (รัศมี {actRadius} เมตร)
+                    {activity.venueRoom?.trim() ? ` · ห้อง / จุดจัดกิจกรรม: ${activity.venueRoom.trim()}` : ''}
+                  </span>
                 </div>
               )}
 

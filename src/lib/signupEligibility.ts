@@ -24,6 +24,8 @@ export type EligibilityRules = {
   allowList?: string[];
   /** รายการไม่อนุญาต/บล็อก (รหัสนักศึกษา หรือ อีเมล) — บล็อกแม้ตรงเงื่อนไขหลัก */
   denyList?: string[];
+  /** รับเฉพาะคนใน allowList เท่านั้น (เลือกบุคคลเอง) */
+  allowListOnly?: boolean;
   /** ข้อความแจ้งเตือนเมื่อไม่มีสิทธิ์สมัคร (เว้นว่าง = ใช้ข้อความอัตโนมัติ) */
   ineligibleMessage?: string;
 };
@@ -31,7 +33,7 @@ export type EligibilityRules = {
 /** กฎที่ปลอดภัยสำหรับส่งออกให้ฝั่งสาธารณะ (ไม่เปิดเผย allowList / denyList) */
 export type PublicEligibilityRules = Pick<
   EligibilityRules,
-  'cohorts' | 'facultyCodes' | 'psuAccountType' | 'allowedDomains'
+  'cohorts' | 'facultyCodes' | 'psuAccountType' | 'allowedDomains' | 'allowListOnly'
 >;
 
 export type RosterLike = {
@@ -135,7 +137,7 @@ export function normalizeEligibilityRules(raw: unknown): EligibilityRules {
           .map((x) => String(x ?? '').trim().toLowerCase())
           .filter((t) => /^\d{8,12}$/.test(t) || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(t))
       )
-    ).slice(0, 300);
+    ).slice(0, 2000);
     if (list.length > 0) out.allowList = list;
   }
 
@@ -149,6 +151,8 @@ export function normalizeEligibilityRules(raw: unknown): EligibilityRules {
     ).slice(0, 300);
     if (list.length > 0) out.denyList = list;
   }
+
+  if (obj.allowListOnly === true) out.allowListOnly = true;
 
   if (typeof obj.ineligibleMessage === 'string') {
     const msg = obj.ineligibleMessage.trim().slice(0, 300);
@@ -170,6 +174,7 @@ export function publicEligibilityRules(rules: EligibilityRules | undefined | nul
   if (clean.facultyCodes?.length) pub.facultyCodes = clean.facultyCodes;
   if (clean.psuAccountType && clean.psuAccountType !== 'all') pub.psuAccountType = clean.psuAccountType;
   if (clean.allowedDomains?.length) pub.allowedDomains = clean.allowedDomains;
+  if (clean.allowListOnly) pub.allowListOnly = true;
   return Object.keys(pub).length > 0 ? pub : undefined;
 }
 
@@ -227,6 +232,11 @@ export function evaluateEligibility(input: {
   // 2) Allowlist อนุญาตกรณีพิเศษแม้ไม่ตรงเงื่อนไขหลัก
   if (matchesIdentifierList(rules.allowList, mail, studentId)) {
     return { eligible: true, studentId, matchedBy: 'allowlist' };
+  }
+
+  // 2.1) โหมดรับเฉพาะรายชื่อที่กำหนด
+  if (rules.allowListOnly) {
+    return reject('ฟอร์มนี้เปิดให้เฉพาะรายชื่อที่ผู้จัดกำหนดไว้ — ติดต่อผู้จัดหากคิดว่าควรมีชื่อของคุณ');
   }
 
   const facultyText = rules.facultyCodes?.length
@@ -313,6 +323,7 @@ export function describeEligibility(input: {
   rules?: PublicEligibilityRules | EligibilityRules | null;
 }): string {
   const rules = input.rules || {};
+  if (rules.allowListOnly) return 'เฉพาะรายชื่อที่ผู้จัดกำหนด';
   const facultySuffix = rules.facultyCodes?.length
     ? ` · ${rules.facultyCodes.map((c) => FACULTY_LABEL_MAP.get(c) || `รหัสคณะ ${c}`).join(', ')}`
     : '';

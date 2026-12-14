@@ -146,7 +146,7 @@ export default function RosterEditDialog({
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
-            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-brand-gradient text-white">
+            <span className="flex h-9 w-9 items-center justify-center rounded-xl text-primary">
               {editing ? <Save className="h-4 w-4" /> : <UserPlus className="h-4 w-4" />}
             </span>
             {editing ? 'แก้ไขรายชื่อ' : 'เพิ่มรายชื่อนักศึกษา'}

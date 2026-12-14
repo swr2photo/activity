@@ -1,4 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { publicBannerUrl } from '@/lib/inlineMediaCore';
+import { resolveBannerLinkInput } from '@/lib/inlineMediaServer';
 import crypto from 'crypto';
 import { ApiAuthError, verifyAdminToken } from '@/lib/apiAuth';
 import { canAccessDepartment } from '@/types/admin';
@@ -48,7 +50,9 @@ export async function GET(req: NextRequest) {
       if (!canAccessDepartment(admin, act.department)) {
         return NextResponse.json({ error: 'Forbidden: activity belongs to another department' }, { status: 403 });
       }
-      return NextResponse.json({ activity: act, activities: [act] });
+      // ไม่ส่งรูปแบนเนอร์ base64 (~100 kB) — หน้าจอ QR ไม่ใช้ และฟอร์มแก้ไขแปลงลิงก์กลับเป็นรูปจริงตอนบันทึก
+      const slim = { ...act, bannerUrl: publicBannerUrl(act.activityCode, act.bannerUrl) };
+      return NextResponse.json({ activity: slim, activities: [slim] });
     }
 
     const rows = effectiveDept
@@ -62,8 +66,12 @@ export async function GET(req: NextRequest) {
           order by created_at desc
         `) as Array<Record<string, any>>);
 
+    // รายการไม่ฝังรูป base64 (เดิม ~100 kB ต่อแบนเนอร์ และหน้าแอดมินโหลดซ้ำทุก 20 วินาที)
     return NextResponse.json({
-      activities: rows.map(mapActivityRow),
+      activities: rows.map((r) => {
+        const a = mapActivityRow(r);
+        return { ...a, bannerUrl: publicBannerUrl(a.activityCode, a.bannerUrl) };
+      }),
     });
   } catch (err: any) {
     if (err instanceof ApiAuthError) {
@@ -100,6 +108,10 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: `รหัสกิจกรรม "${activityCode}" มีอยู่แล้วในระบบ` }, { status: 409 });
     }
 
+    // คัดลอกกิจกรรม: แบนเนอร์อาจมาเป็นลิงก์ /api/media/... → ใช้รูปจริงของกิจกรรมต้นทาง
+    const resolvedBanner = await resolveBannerLinkInput(body.bannerUrl);
+    const bannerInput = resolvedBanner !== undefined ? resolvedBanner : body.bannerUrl ? String(body.bannerUrl) : null;
+
     const customCodeRaw =
       typeof body.customCode === 'string' && body.customCode.trim()
         ? body.customCode.trim().toLowerCase()
@@ -134,7 +146,7 @@ export async function POST(req: NextRequest) {
 
     const inserted = (await sql`
       insert into activities (
-        id, activity_code, activity_name, description, location,
+        id, activity_code, activity_name, description, location, venue_room,
         latitude, longitude, check_in_radius, user_code, qr_url,
         start_date_time, end_date_time, is_active, max_participants, current_participants,
         requires_university_login, single_user_mode, close_reason, department,
@@ -149,6 +161,7 @@ export async function POST(req: NextRequest) {
         ${activityName},
         ${String(body.description || '')},
         ${String(body.location || '')},
+        ${String(body.venueRoom || '').trim().slice(0, 160) || null},
         ${Number.isFinite(Number(body.latitude)) ? Number(body.latitude) : 7.007373},
         ${Number.isFinite(Number(body.longitude)) ? Number(body.longitude) : 100.4925},
         ${Number.isFinite(Number(body.checkInRadius)) ? Math.round(Number(body.checkInRadius)) : 100},
@@ -163,7 +176,7 @@ export async function POST(req: NextRequest) {
         ${Boolean(body.singleUserMode)},
         ${String(body.closeReason || '')},
         ${department},
-        ${body.bannerUrl ? String(body.bannerUrl) : null},
+        ${bannerInput},
         ${body.bannerColor ? String(body.bannerColor) : null},
         ${body.bannerTintColor ? String(body.bannerTintColor) : null},
         ${body.bannerTintOpacity != null && Number.isFinite(Number(body.bannerTintOpacity)) ? Number(body.bannerTintOpacity) : null},

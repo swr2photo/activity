@@ -7,7 +7,7 @@ import { ArrowLeft, ShieldAlert, Users } from "lucide-react";
 import { useAdminAuth } from "@/hooks/useAdminAuth";
 import AdminAttendancePanel from "@/components/admin/AdminAttendancePanel";
 import { Button } from "@/components/ui/button";
-import { Spinner } from "@/components/ui/spinner";
+import { PageSkeleton } from '@/components/ui/loading-skeletons';
 
 export default function RecordsClient() {
   const router = useRouter();
@@ -17,16 +17,14 @@ export default function RecordsClient() {
 
   if (loading) {
     return (
-      <div className="flex min-h-[60vh] items-center justify-center">
-        <Spinner size="lg" />
-      </div>
+      <PageSkeleton />
     );
   }
 
   if (!currentAdmin) {
     return (
       <div className="mx-auto flex min-h-[60vh] max-w-md flex-col items-center justify-center gap-4 p-6 text-center">
-        <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-destructive/10 text-destructive">
+        <div className="flex h-14 w-14 items-center justify-center rounded-2xl text-destructive">
           <ShieldAlert className="h-7 w-7" />
         </div>
         <h1 className="text-xl font-bold">ต้องเข้าสู่ระบบผู้ดูแลระบบ</h1>

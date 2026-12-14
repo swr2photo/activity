@@ -103,3 +103,12 @@ describe('signupEligibility', () => {
     ]);
   });
 });
+
+it('allowListOnly: form accepts only listed people', () => {
+  const rules = { allowList: ['6710210317'], allowListOnly: true };
+  assert.equal(evaluateEligibility({ eligibility: 'anyone', rules, email: '6710210317@psu.ac.th' }).eligible, true);
+  assert.equal(evaluateEligibility({ eligibility: 'anyone', rules, email: '6710210318@psu.ac.th' }).eligible, false);
+  assert.equal(normalizeEligibilityRules({ allowListOnly: 'yes' }).allowListOnly, undefined);
+  assert.equal(publicEligibilityRules(rules)?.allowListOnly, true);
+  assert.equal(describeEligibility({ eligibility: 'anyone', rules }), 'เฉพาะรายชื่อที่ผู้จัดกำหนด');
+});

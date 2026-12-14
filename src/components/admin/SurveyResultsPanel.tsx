@@ -929,8 +929,8 @@ const SurveyResultsPanel: React.FC<Props> = ({ currentAdmin }) => {
             <StatCard
               label="อัตราการตอบ"
               value={loading ? '…' : responseRate != null ? `${responseRate}%` : '-'}
-              icon={<BarChart3 className="h-5 w-5 text-violet-600 dark:text-violet-400" />}
-              iconBg="bg-violet-500/10"
+              icon={<BarChart3 className="h-5 w-5 text-primary " />}
+              iconBg="bg-primary/10"
               extra={responseRate != null ? <Progress value={Math.min(100, responseRate)} className="mt-2 h-1.5" /> : null}
             />
             <StatCard

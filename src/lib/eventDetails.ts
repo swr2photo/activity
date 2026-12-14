@@ -1,11 +1,14 @@
 /** รายละเอียดงาน (วันเวลา/สถานที่ ฯลฯ) — ฟังก์ชันล้วน ใช้ได้ทั้งฝั่งผู้ใช้ แอดมิน และเทสต์ */
-import { formatThai } from '@/lib/datetime';
+import { formatThai } from './datetime.ts';
 
 export type EventDetailsData = {
   title: string;
   eventStartsAt: string | null;
   eventEndsAt: string | null;
+  /** ตำแหน่งบนแผนที่ */
   eventLocation: string | null;
+  /** ห้อง / จุดจัดงานจริง */
+  eventRoom?: string | null;
   eventMapUrl: string | null;
   eventDress: string | null;
   eventBring: string | null;
@@ -49,7 +52,7 @@ export const timeOf = (d: Date) => formatThai(d, { hour: '2-digit', minute: '2-d
 /** มีรายละเอียดอะไรให้แสดงไหม (ใช้ตัดสินว่าจะโชว์การ์ดหรือไม่) */
 export const hasEventDetails = (e: Partial<EventDetailsData>) =>
   Boolean(
-    e.eventStartsAt || e.eventLocation || e.eventDress || e.eventBring || e.description?.trim() || e.eventSchedule?.some((x) => x.title.trim())
+    e.eventStartsAt || e.eventLocation || e.eventRoom || e.eventDress || e.eventBring || e.description?.trim() || e.eventSchedule?.some((x) => x.title.trim())
   );
 
 /** แยกรายการ “สิ่งที่ต้องเตรียม” เป็นข้อ ๆ (คั่นด้วยขึ้นบรรทัด / จุลภาค / •) */
@@ -64,6 +67,21 @@ export const splitList = (text: string | null | undefined): string[] =>
  * URL แผนที่สำหรับฝังใน iframe (ไม่ต้องใช้ API key)
  * ใช้พิกัดจากลิงก์แผนที่ถ้ามี (…query=lat,lng / @lat,lng) ไม่งั้นค้นจากชื่อสถานที่
  */
+/**
+ * ข้อความสถานที่ที่ผู้เข้าร่วมเห็น: ห้อง/จุดจัดงานก่อน แล้วตามด้วยตำแหน่งบนแผนที่
+ * เช่น "ห้อง SC1102 ชั้น 1 · อาคารเรียนรวม" — ไม่มีห้อง = ชื่อตำแหน่ง, ไม่มีตำแหน่ง = ชื่อห้อง
+ */
+export function venueLabel(room?: string | null, place?: string | null): string | null {
+  const r = room?.trim() || '';
+  const p = place?.trim() || '';
+  if (r && p) {
+    if (r.includes(p)) return r;
+    if (p.includes(r)) return p;
+    return `${r} · ${p}`;
+  }
+  return r || p || null;
+}
+
 export function mapEmbedUrl(location: string | null | undefined, mapUrl: string | null | undefined): string | null {
   const m = mapUrl?.match(/(?:query=|q=|@)(-?\d{1,2}\.\d+),\s*(-?\d{1,3}\.\d+)/);
   const q = m ? `${m[1]},${m[2]}` : location?.trim();
@@ -122,7 +140,7 @@ export function eventWhenShort(startsAt: string | null, endsAt: string | null): 
 }
 
 /** ลิงก์ “เพิ่มลง Google Calendar” (ไม่มีเวลาสิ้นสุด → ถือว่า 2 ชั่วโมง) */
-export function googleCalendarUrl(d: Pick<EventDetailsData, 'title' | 'eventStartsAt' | 'eventEndsAt' | 'eventLocation'>): string | null {
+export function googleCalendarUrl(d: Pick<EventDetailsData, 'title' | 'eventStartsAt' | 'eventEndsAt' | 'eventLocation' | 'eventRoom'>): string | null {
   if (!d.eventStartsAt) return null;
   const fmt = (iso: string) => new Date(iso).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
   const end = d.eventEndsAt ?? new Date(Date.parse(d.eventStartsAt) + 2 * 3600_000).toISOString();
@@ -130,7 +148,7 @@ export function googleCalendarUrl(d: Pick<EventDetailsData, 'title' | 'eventStar
     action: 'TEMPLATE',
     text: d.title,
     dates: `${fmt(d.eventStartsAt)}/${fmt(end)}`,
-    ...(d.eventLocation ? { location: d.eventLocation } : {}),
+    ...(venueLabel(d.eventRoom, d.eventLocation) ? { location: venueLabel(d.eventRoom, d.eventLocation)! } : {}),
   });
   return `https://calendar.google.com/calendar/render?${q.toString()}`;
 }

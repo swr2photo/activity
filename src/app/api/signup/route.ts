@@ -42,7 +42,7 @@ export async function GET() {
         select p.slug, p.title, p.description, p.closes_at, p.capacity, p.eligibility, p.cohort, p.id_prefixes,
                p.form->'eligibilityRules' as eligibility_rules,
                p.form->>'pairKind' as pair_kind,
-               p.show_count, p.role, p.accent, p.cover_version, p.event_starts_at, p.event_ends_at, p.event_location,
+               p.show_count, p.role, p.accent, p.cover_version, p.event_starts_at, p.event_ends_at, p.event_location, p.event_room,
                (select count(*)::int from signup_applications a
                  where a.form_id = p.id and a.status <> 'cancelled' and a.attending) as active
         from picked p
@@ -84,6 +84,7 @@ export async function GET() {
           eventStartsAt: iso(r.event_starts_at),
           eventEndsAt: iso(r.event_ends_at),
           eventLocation: r.event_location ?? null,
+          eventRoom: r.event_room ?? null,
           coverUrl: coverUrlOf(r.slug, r.cover_version != null ? Number(r.cover_version) : null),
         })),
         upcoming: upcoming.map((r: any) => ({ slug: r.slug, title: r.title, opensAt: iso(r.opens_at), role: r.role })),
