@@ -1,7 +1,8 @@
 /**
- * โหลดค่าตั้งค่า "โหมดเฉพาะเน็ต ม.อ." จาก Neon PostgreSQL พร้อมแคชในหน่วยความจำแบบสั้น (15 วินาที)
- * - ใช้ใน src/proxy.ts (Next.js 16 Node.js runtime), src/app/robots.ts และหน้า /psu-network-only
- * - หากฐานข้อมูลมีปัญหาจะ fail-open (ใช้ค่าล่าสุดหรือค่าเริ่มต้น) เพื่อไม่ให้เว็บล่มทั้งหมด
+ * โหลดค่าตั้งค่า "โหมดเฉพาะเน็ต ม.อ." จาก Neon PostgreSQL ด้วยกลยุทธ์ Stale-While-Revalidate (SWR)
+ * - ช่วงสด (FRESH_TTL_MS = 10 วิ): คืนค่าจากหน่วยความจำทันที (0ms) ไม่แตะฐานข้อมูล
+ * - ช่วง stale (สูงสุด STALE_TTL_MS = 10 นาที): คืนค่าล่าสุดทันที (0ms ไม่บล็อกคำขอ!) แล้วรีเฟรชเบื้องหลังผ่าน event.waitUntil
+ * - เฉพาะ cold start ครั้งแรกของ instance เท่านั้นที่รอ DB (พร้อม timeout สั้น 2 วิ กันเว็บค้างเมื่อ DB ตื่นช้า)
  */
 import 'server-only';
 import { getSql, isDbConfigured } from '@/lib/db';
@@ -13,10 +14,14 @@ import {
 
 type CachedValue = {
   value: PsuNetworkAccessSettings;
-  expiresAt: number;
+  freshUntil: number;
+  staleUntil: number;
 };
 
-const CACHE_TTL_MS = 5_000;
+const FRESH_TTL_MS = 10_000;
+const STALE_TTL_MS = 10 * 60_000;
+const COLD_START_TIMEOUT_MS = 2_000;
+
 let cached: CachedValue | null = null;
 let inflight: Promise<PsuNetworkAccessSettings> | null = null;
 
@@ -24,16 +29,8 @@ export function invalidatePsuNetworkCache() {
   cached = null;
 }
 
-export async function getPsuNetworkAccessCached(): Promise<PsuNetworkAccessSettings> {
-  const now = Date.now();
-  if (cached && cached.expiresAt > now) {
-    return cached.value;
-  }
-  if (!isDbConfigured()) {
-    return DEFAULT_PSU_NETWORK_ACCESS;
-  }
+function triggerRefresh(): Promise<PsuNetworkAccessSettings> {
   if (inflight) return inflight;
-
   inflight = (async () => {
     try {
       const sql = getSql();
@@ -46,7 +43,12 @@ export async function getPsuNetworkAccessCached(): Promise<PsuNetworkAccessSetti
       const normalized = rows.length
         ? normalizePsuNetworkAccess(rows[0].psu_network_access)
         : { ...DEFAULT_PSU_NETWORK_ACCESS };
-      cached = { value: normalized, expiresAt: Date.now() + CACHE_TTL_MS };
+      const now = Date.now();
+      cached = {
+        value: normalized,
+        freshUntil: now + FRESH_TTL_MS,
+        staleUntil: now + STALE_TTL_MS,
+      };
       return normalized;
     } catch (err) {
       console.warn('[psuNetworkServer] failed to load settings:', err instanceof Error ? err.message : err);
@@ -56,6 +58,49 @@ export async function getPsuNetworkAccessCached(): Promise<PsuNetworkAccessSetti
       inflight = null;
     }
   })();
-
   return inflight;
+}
+
+/**
+ * สำหรับ Next.js Proxy (src/proxy.ts) — คืนทั้งค่าตั้งค่าและ backgroundRefresh (ถ้ามี)
+ * เพื่อให้ proxy ส่งต่อเข้า event.waitUntil(backgroundRefresh) โดยไม่หน่วงเวลาตอบผู้ใช้เลย
+ */
+export async function getPsuNetworkAccessFast(): Promise<{
+  settings: PsuNetworkAccessSettings;
+  backgroundRefresh?: Promise<unknown>;
+}> {
+  if (!isDbConfigured()) {
+    return { settings: DEFAULT_PSU_NETWORK_ACCESS };
+  }
+  const now = Date.now();
+  if (cached) {
+    if (now < cached.freshUntil) {
+      return { settings: cached.value };
+    }
+    if (now < cached.staleUntil) {
+      // คืนค่าเดิมทันที (0ms) แล้วอัปเดตแคชเบื้องหลัง
+      return { settings: cached.value, backgroundRefresh: triggerRefresh() };
+    }
+  }
+
+  // Cold start หรือแคชเก่ากว่า 10 นาที: รอ DB สูงสุด COLD_START_TIMEOUT_MS
+  const refresh = triggerRefresh();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const fallback = cached?.value ?? DEFAULT_PSU_NETWORK_ACCESS;
+  const settings = await Promise.race<PsuNetworkAccessSettings>([
+    refresh,
+    new Promise<PsuNetworkAccessSettings>((resolve) => {
+      timer = setTimeout(() => resolve(fallback), COLD_START_TIMEOUT_MS);
+    }),
+  ]);
+  if (timer) clearTimeout(timer);
+  return {
+    settings,
+    backgroundRefresh: cached ? undefined : refresh,
+  };
+}
+
+export async function getPsuNetworkAccessCached(): Promise<PsuNetworkAccessSettings> {
+  const { settings } = await getPsuNetworkAccessFast();
+  return settings;
 }

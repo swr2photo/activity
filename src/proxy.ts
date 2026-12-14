@@ -1,26 +1,35 @@
-import { NextResponse, type NextRequest } from 'next/server';
+import { NextResponse, type NextFetchEvent, type NextRequest } from 'next/server';
 import {
   evaluateNetworkAccess,
   extractClientIpFromHeaders,
   PRIMARY_PUBLIC_ORIGIN,
 } from '@/lib/psuNetworkAccess';
-import { getPsuNetworkAccessCached } from '@/lib/psuNetworkServer';
+import { getPsuNetworkAccessFast } from '@/lib/psuNetworkServer';
 
 const NOINDEX_VALUE = 'noindex, nofollow, noarchive, nosnippet';
 
-/** ป้องกัน Cloudflare / Vercel CDN แคชผลลัพธ์ข้าม IP เมื่อเปิดโหมดจำกัดเครือข่าย */
-function setNoCdnCache(res: NextResponse) {
-  res.headers.set('Cache-Control', 'private, no-store');
+/** ป้องกัน Cloudflare / Vercel CDN แคชผลลัพธ์ข้าม IP เมื่อเปิดโหมดจำกัดเครือข่าย (ไม่ปิด bfcache ของเบราว์เซอร์) */
+function setNoSharedCdnCache(res: NextResponse) {
   res.headers.set('CDN-Cache-Control', 'no-store');
   res.headers.set('Cloudflare-CDN-Cache-Control', 'no-store');
 }
 
+/** สำหรับคำตอบ 403 — ปิดแคชทั้งเบราว์เซอร์และ CDN เพื่อให้ผู้ใช้ที่สลับมาต่อเน็ต ม.อ. รีเฟรชเข้าได้ทันที */
+function setBlockedNoCache(res: NextResponse) {
+  res.headers.set('Cache-Control', 'private, no-store');
+  setNoSharedCdnCache(res);
+}
+
 /**
  * Next.js 16 Proxy — บังคับใช้ "โหมดเฉพาะเน็ต ม.อ. (AS9464)", บล็อกโดเมน *.vercel.app และส่ง X-Robots-Tag: noindex
- * (ทำงานบน Node.js runtime ตามมาตรฐาน Next.js 16)
+ * ใช้ SWR + event.waitUntil เพื่อไม่ให้คำขอของผู้ใช้ต้องรอฐานข้อมูล
  */
-export async function proxy(request: NextRequest) {
-  const settings = await getPsuNetworkAccessCached();
+export async function proxy(request: NextRequest, event: NextFetchEvent) {
+  const { settings, backgroundRefresh } = await getPsuNetworkAccessFast();
+  if (backgroundRefresh) {
+    event.waitUntil(backgroundRefresh);
+  }
+
   const host =
     request.headers.get('x-forwarded-host') ||
     request.headers.get('host') ||
@@ -54,7 +63,7 @@ export async function proxy(request: NextRequest) {
         { status: 403 }
       );
       res.headers.set('X-Robots-Tag', NOINDEX_VALUE);
-      setNoCdnCache(res);
+      setBlockedNoCache(res);
       return res;
     }
 
@@ -65,7 +74,7 @@ export async function proxy(request: NextRequest) {
     }
     const res = NextResponse.rewrite(rewriteUrl, { status: 403 });
     res.headers.set('X-Robots-Tag', NOINDEX_VALUE);
-    setNoCdnCache(res);
+    setBlockedNoCache(res);
     return res;
   }
 
@@ -74,14 +83,14 @@ export async function proxy(request: NextRequest) {
     res.headers.set('X-Robots-Tag', NOINDEX_VALUE);
   }
   if (settings.enabled && pathname !== '/robots.txt') {
-    setNoCdnCache(res);
+    setNoSharedCdnCache(res);
   }
   return res;
 }
 
 export const config = {
   matcher: [
-    // ข้ามไฟล์ static ของ Next.js และไอคอนสาธารณะเพื่อให้หน้าแจ้งเตือนโหลดรูป/สไตล์ได้ครบ
-    '/((?!_next/static|_next/image|favicon\\.ico|favicon\\.png|icon-.*\\.png|apple-icon.*\\.png|logo\\.png|manifest\\.json).*)',
+    // ข้ามไฟล์ static ของ Next.js, รูปสาธารณะ และสื่อที่มีเวอร์ชันแฮช (/api/media/*) เพื่อให้โหลดตรงจาก CDN ได้ทันที
+    '/((?!_next/static|_next/image|api/media/|api/signup-cover/|api/card-art/|manifest\\.json|.*\\.(?:png|jpg|jpeg|webp|gif|svg|ico|woff|woff2|css|js|map)$).*)',
   ],
 };

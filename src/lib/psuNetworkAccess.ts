@@ -38,6 +38,35 @@ export const PSU_AS9464_CIDRS: readonly string[] = [
   ...PSU_COMMERCIAL_UPLINK_CIDRS,
 ];
 
+type CompiledRule =
+  | { kind: 'v4'; rule: string; net: number; mask: number }
+  | { kind: 'v6'; rule: string; groups: number[]; prefix: number };
+
+let compiledDefaultPsuRules: CompiledRule[] | null = null;
+function getCompiledDefaultPsuRules(): CompiledRule[] {
+  if (compiledDefaultPsuRules) return compiledDefaultPsuRules;
+  const out: CompiledRule[] = [];
+  for (const raw of PSU_AS9464_CIDRS) {
+    const slashIdx = raw.indexOf('/');
+    const entryIp = normalizeIp(slashIdx === -1 ? raw : raw.slice(0, slashIdx));
+    const prefixRaw = slashIdx === -1 ? null : raw.slice(slashIdx + 1).trim();
+    const v4 = parseIpv4ToInt(entryIp);
+    if (v4 !== null) {
+      const prefix = prefixRaw === null ? 32 : Number(prefixRaw);
+      const mask = prefix === 0 ? 0 : prefix === 32 ? 0xffffffff : (~0 << (32 - prefix)) >>> 0;
+      out.push({ kind: 'v4', rule: raw, net: (v4 & mask) >>> 0, mask });
+      continue;
+    }
+    const v6 = parseIpv6ToGroups(entryIp);
+    if (v6 !== null) {
+      const prefix = prefixRaw === null ? 128 : Number(prefixRaw);
+      out.push({ kind: 'v6', rule: raw, groups: v6, prefix });
+    }
+  }
+  compiledDefaultPsuRules = out;
+  return out;
+}
+
 export const PRIMARY_PUBLIC_ORIGIN = 'https://event.psuscc.club';
 
 export type PsuNetworkAccessSettings = {
@@ -334,23 +363,39 @@ export function checkIpAgainstPsuSettings(
   clientIp: string,
   settings: PsuNetworkAccessSettings
 ): { allowed: boolean; matchedBy: 'localhost' | 'admin_allow' | 'psu_default' | 'psu_extra' | null; matchedRule: string | null } {
-  if (isLocalhostIp(clientIp)) {
-    return { allowed: true, matchedBy: 'localhost', matchedRule: clientIp };
+  const ip = normalizeIp(clientIp);
+  if (!ip) {
+    return { allowed: false, matchedBy: null, matchedRule: null };
+  }
+  if (ip === '127.0.0.1' || ip === '::1') {
+    return { allowed: true, matchedBy: 'localhost', matchedRule: ip };
   }
   for (const rule of settings.adminAllowIps) {
-    if (ipMatchesEntry(clientIp, rule)) {
+    if (ipMatchesEntry(ip, rule)) {
       return { allowed: true, matchedBy: 'admin_allow', matchedRule: rule };
     }
   }
   if (settings.includeDefaultPsuCidrs) {
-    for (const rule of PSU_AS9464_CIDRS) {
-      if (ipMatchesEntry(clientIp, rule)) {
-        return { allowed: true, matchedBy: 'psu_default', matchedRule: rule };
+    const v4 = parseIpv4ToInt(ip);
+    if (v4 !== null) {
+      for (const r of getCompiledDefaultPsuRules()) {
+        if (r.kind === 'v4' && ((v4 & r.mask) >>> 0) === r.net) {
+          return { allowed: true, matchedBy: 'psu_default', matchedRule: r.rule };
+        }
+      }
+    } else {
+      const v6 = parseIpv6ToGroups(ip);
+      if (v6 !== null) {
+        for (const r of getCompiledDefaultPsuRules()) {
+          if (r.kind === 'v6' && (r.prefix === 0 || ipv6GroupsMatchPrefix(v6, r.groups, r.prefix))) {
+            return { allowed: true, matchedBy: 'psu_default', matchedRule: r.rule };
+          }
+        }
       }
     }
   }
   for (const rule of settings.extraCidrs) {
-    if (ipMatchesEntry(clientIp, rule)) {
+    if (ipMatchesEntry(ip, rule)) {
       return { allowed: true, matchedBy: 'psu_extra', matchedRule: rule };
     }
   }
