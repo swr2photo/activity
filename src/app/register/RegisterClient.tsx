@@ -25,7 +25,6 @@ import {
   Radar,
   RefreshCw,
   ShieldAlert,
-  ShieldCheck,
   Users,
 } from 'lucide-react';
 
@@ -1073,16 +1072,6 @@ export default function RegisterClient({
                 {seatsLeft > 0 ? ` (เหลือ ${seatsLeft})` : ' (เต็ม)'}
               </span>
             )}
-            {(activity.accessRules?.requirePreSignup ||
-              (activity.accessRules?.allowedPrefixes?.length ?? 0) > 0 ||
-              activity.accessRules?.requireRoster ||
-              (activity.accessRules?.audience && activity.accessRules.audience !== 'all')) &&
-              activity.accessSummary && (
-                <span className="inline-flex w-full items-center gap-1.5 rounded-lg bg-primary/8 px-2.5 py-1.5 text-xs font-semibold text-primary">
-                  <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
-                  สิทธิ์ผู้เข้าร่วม: {activity.accessSummary}
-                </span>
-              )}
           </CardContent>
         </Card>
 
