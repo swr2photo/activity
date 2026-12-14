@@ -16,7 +16,7 @@ type CachedValue = {
   expiresAt: number;
 };
 
-const CACHE_TTL_MS = 15_000;
+const CACHE_TTL_MS = 5_000;
 let cached: CachedValue | null = null;
 let inflight: Promise<PsuNetworkAccessSettings> | null = null;
 

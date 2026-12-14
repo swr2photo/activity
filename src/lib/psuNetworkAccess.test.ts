@@ -6,10 +6,12 @@ import {
   extractClientIpFromHeaders,
   ipMatchesEntry,
   isValidIpOrCidr,
+  isValidSingleIp,
   isVercelPreviewHost,
   normalizePsuNetworkAccess,
   parseIpEntryList,
   partitionIpEntries,
+  suggestSubnetCidr,
 } from './psuNetworkAccess.ts';
 
 test('ipMatchesEntry รองรับ IPv4/IPv6 CIDR และ IPv4-mapped IPv6 ของ ม.อ. (AS9464) ครบถ้วน', () => {
@@ -62,7 +64,7 @@ test('evaluateNetworkAccess ตัดสินใจอนุญาต/บล็
   assert.equal(rPsu.matchedBy, 'psu_default');
   assert.equal(rPsu.shouldNoIndex, true);
 
-  // 1b) นศ. ต่อ PSU VPN แล้วเกตเวย์ ม.อ. โยนออก Commercial Uplink (2403:6200:7802::/48 หรือ 110.164.247.24) -> ผ่าน
+  // 1b) นศ. ต่อ PSU Wi-Fi / PSU VPN แล้วเกตเวย์ ม.อ. โยนออก Commercial Uplink (110.164.246.0/23 หรือ 2403:6200:7802::/48) -> ผ่าน
   const rPsuVpnV6 = evaluateNetworkAccess({
     settings: strictPsu,
     clientIp: '2403:6200:7802:85a8:b00a:458:b00a:459',
@@ -72,6 +74,16 @@ test('evaluateNetworkAccess ตัดสินใจอนุญาต/บล็
   assert.equal(rPsuVpnV6.allowed, true);
   assert.equal(rPsuVpnV6.matchedBy, 'psu_default');
 
+  const rPsuWifiCommercialV4 = evaluateNetworkAccess({
+    settings: strictPsu,
+    clientIp: '110.164.246.195',
+    host: 'event.psuscc.club',
+    pathname: '/activities',
+  });
+  assert.equal(rPsuWifiCommercialV4.allowed, true);
+  assert.equal(rPsuWifiCommercialV4.matchedBy, 'psu_default');
+  assert.equal(rPsuWifiCommercialV4.matchedRule, '110.164.246.0/23');
+
   const rPsuVpnV4 = evaluateNetworkAccess({
     settings: strictPsu,
     clientIp: '110.164.247.24',
@@ -80,6 +92,16 @@ test('evaluateNetworkAccess ตัดสินใจอนุญาต/บล็
   });
   assert.equal(rPsuVpnV4.allowed, true);
   assert.equal(rPsuVpnV4.matchedBy, 'psu_default');
+
+  // 1c) IP 3BB นอกช่วง /23 ของ ม.อ. ต้องยังถูกบล็อก
+  const rOther3bb = evaluateNetworkAccess({
+    settings: strictPsu,
+    clientIp: '110.164.245.10',
+    host: 'event.psuscc.club',
+    pathname: '/activities',
+  });
+  assert.equal(rOther3bb.allowed, false);
+  assert.equal(rOther3bb.reason, 'outside_psu_network');
 
   // 2) นศ. ต่อเน็ตมือถือ 4G/5G นอก ม.อ. -> บล็อก
   const rOutside = evaluateNetworkAccess({
@@ -137,4 +159,33 @@ test('evaluateNetworkAccess ตัดสินใจอนุญาต/บล็
     'x-forwarded-for': '184.22.1.1, 10.0.0.1',
   };
   assert.equal(extractClientIpFromHeaders((k) => headers[k.toLowerCase()] ?? null), '202.29.145.9');
+
+  // 7) Cron ทำงานได้เสมอ และพาธสื่อของหน้าแอดมินผ่านเมื่อ allowAdminOutsidePsu=true
+  const rCron = evaluateNetworkAccess({
+    settings: strictPsu,
+    clientIp: '76.76.21.21',
+    host: 'event.psuscc.club',
+    pathname: '/api/cron/notifications',
+  });
+  assert.equal(rCron.allowed, true);
+  assert.equal(rCron.matchedBy, 'always_allowed');
+
+  const rAdminMedia = evaluateNetworkAccess({
+    settings: strictPsu,
+    clientIp: '184.22.99.10',
+    host: 'event.psuscc.club',
+    pathname: '/api/media/activity-banner/TEST/1',
+  });
+  assert.equal(rAdminMedia.allowed, true);
+  assert.equal(rAdminMedia.matchedBy, 'admin_bypass');
+
+  // 8) header ที่ส่งมาเป็น CIDR แทน IP เดี่ยวต้องถูกข้าม และ suggestSubnetCidr แนะนำช่วงถูก
+  const badHeaders: Record<string, string> = {
+    'cf-connecting-ip': '202.29.144.0/24',
+    'x-vercel-forwarded-for': '110.164.246.195',
+  };
+  assert.equal(isValidSingleIp('202.29.144.0/24'), false);
+  assert.equal(extractClientIpFromHeaders((k) => badHeaders[k.toLowerCase()] ?? null), '110.164.246.195');
+  assert.equal(suggestSubnetCidr('110.164.246.195'), '110.164.246.0/24');
+  assert.equal(suggestSubnetCidr('2403:6200:7802:85a8::1'), '2403:6200:7802::/48');
 });

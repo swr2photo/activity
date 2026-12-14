@@ -20,6 +20,7 @@ import {
   PSU_AS9464_IPV4_CIDRS,
   PSU_AS9464_IPV6_CIDRS,
   PSU_COMMERCIAL_UPLINK_CIDRS,
+  suggestSubnetCidr,
   type PsuNetworkAccessSettings,
 } from '@/lib/psuNetworkAccess';
 import { Button } from '@/components/ui/button';
@@ -61,6 +62,11 @@ export default function PsuNetworkSettingsSection({ value, clientIp, onChange }:
     [clientIp, liveSettings]
   );
 
+  const suggestedSubnet = useMemo(
+    () => (clientIp ? suggestSubnetCidr(clientIp) : null),
+    [clientIp]
+  );
+
   const selfLockoutRisk = Boolean(
     liveSettings.enabled && !liveSettings.allowAdminOutsidePsu && clientIp && selfCheck && !selfCheck.allowed
   );
@@ -74,6 +80,14 @@ export default function PsuNetworkSettingsSection({ value, clientIp, onChange }:
     const nextList = Array.from(new Set([...adminParsed.valid, clientIp]));
     setAdminDraft(nextList.join('\n'));
     onChange({ ...liveSettings, adminAllowIps: nextList });
+  };
+
+  const addMySubnetToPsuExtra = () => {
+    const entry = suggestedSubnet || clientIp;
+    if (!entry) return;
+    const nextList = Array.from(new Set([...extraParsed.valid, entry]));
+    setExtraDraft(nextList.join('\n'));
+    onChange({ ...liveSettings, extraCidrs: nextList });
   };
 
   const syncExtra = (raw: string) => {
@@ -121,10 +135,10 @@ export default function PsuNetworkSettingsSection({ value, clientIp, onChange }:
               <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/12 px-2.5 py-0.5 font-semibold text-emerald-700 dark:text-emerald-300">
                 <CheckCircle2 className="h-3.5 w-3.5" />
                 {selfCheck.matchedBy === 'admin_allow'
-                  ? 'อยู่ในข้อยกเว้นแอดมินแล้ว'
+                  ? `อยู่ในข้อยกเว้นแอดมินแล้ว${selfCheck.matchedRule ? ` (${selfCheck.matchedRule})` : ''}`
                   : selfCheck.matchedBy === 'localhost'
                     ? 'Localhost'
-                    : 'อยู่ในเครือข่าย ม.อ. แล้ว'}
+                    : `อยู่ในเครือข่าย ม.อ. แล้ว${selfCheck.matchedRule ? ` (${selfCheck.matchedRule})` : ''}`}
               </span>
             ) : (
               <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2.5 py-0.5 font-semibold text-amber-800 dark:text-amber-300">
@@ -134,10 +148,18 @@ export default function PsuNetworkSettingsSection({ value, clientIp, onChange }:
             )}
           </div>
           {!selfCheck?.allowed && (
-            <Button type="button" size="sm" variant="outline" onClick={addMyIpToAdminAllow} className="h-7 gap-1 text-xs">
-              <Plus className="h-3.5 w-3.5" />
-              เพิ่ม IP นี้เข้าข้อยกเว้นแอดมิน
-            </Button>
+            <div className="flex flex-wrap items-center gap-2">
+              {suggestedSubnet && (
+                <Button type="button" size="sm" variant="outline" onClick={addMySubnetToPsuExtra} className="h-7 gap-1 text-xs">
+                  <Plus className="h-3.5 w-3.5" />
+                  เพิ่มช่วง {suggestedSubnet} เป็นเน็ต ม.อ.
+                </Button>
+              )}
+              <Button type="button" size="sm" variant="outline" onClick={addMyIpToAdminAllow} className="h-7 gap-1 text-xs">
+                <Plus className="h-3.5 w-3.5" />
+                เพิ่ม IP นี้เข้าข้อยกเว้นแอดมิน
+              </Button>
+            </div>
           )}
         </div>
       )}
@@ -220,9 +242,20 @@ export default function PsuNetworkSettingsSection({ value, clientIp, onChange }:
           {/* Extra CIDRs + Admin Allow IPs */}
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             <div className="space-y-1.5">
-              <Label htmlFor="psu-extra-cidrs" className="text-xs font-semibold">
-                ช่วง IP / CIDR ของเครือข่าย ม.อ. เพิ่มเติม
-              </Label>
+              <div className="flex items-center justify-between gap-2">
+                <Label htmlFor="psu-extra-cidrs" className="text-xs font-semibold">
+                  ช่วง IP / CIDR ของเครือข่าย ม.อ. เพิ่มเติม
+                </Label>
+                {suggestedSubnet && !extraParsed.valid.includes(suggestedSubnet) && !selfCheck?.allowed && (
+                  <button
+                    type="button"
+                    onClick={addMySubnetToPsuExtra}
+                    className="cursor-pointer text-[11px] font-semibold text-primary hover:underline"
+                  >
+                    + ใส่ช่วงนี้ ({suggestedSubnet})
+                  </button>
+                )}
+              </div>
               <Textarea
                 id="psu-extra-cidrs"
                 placeholder={'เช่น 103.x.x.0/24\nใส่บรรทัดละ 1 รายการ หรือคั่นด้วยจุลภาค (,)'}

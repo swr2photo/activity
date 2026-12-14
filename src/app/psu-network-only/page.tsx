@@ -1,9 +1,13 @@
 import type { Metadata } from 'next';
 import { headers } from 'next/headers';
 import Link from 'next/link';
-import { ExternalLink, GlobeLock, ShieldAlert, Wifi } from 'lucide-react';
+import { CheckCircle2, ExternalLink, GlobeLock, Home, ShieldAlert, Wifi } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { extractClientIpFromHeaders, PRIMARY_PUBLIC_ORIGIN } from '@/lib/psuNetworkAccess';
+import {
+  checkIpAgainstPsuSettings,
+  extractClientIpFromHeaders,
+  PRIMARY_PUBLIC_ORIGIN,
+} from '@/lib/psuNetworkAccess';
 import { getPsuNetworkAccessCached } from '@/lib/psuNetworkServer';
 import { CopyIpButton, ReloadPageButton } from './RetryClient';
 
@@ -27,6 +31,8 @@ export default async function PsuNetworkOnlyPage({ searchParams }: Props) {
 
   const isVercelHostBlocked = sp.reason === 'vercel_host';
   const clientIp = extractClientIpFromHeaders((name) => h.get(name));
+  const ipCheck = clientIp ? checkIpAgainstPsuSettings(clientIp, settings) : null;
+  const isAllowedNow = Boolean(!isVercelHostBlocked && ipCheck?.allowed);
 
   return (
     <main className="relative flex min-h-dvh flex-col items-center justify-center bg-[var(--page-bg)] px-4 py-12 text-[var(--page-text)]">
@@ -77,7 +83,16 @@ export default async function PsuNetworkOnlyPage({ searchParams }: Props) {
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[var(--page-border)] bg-background/70 px-4 py-3 text-xs">
               <div>
                 <span className="text-muted-foreground">หมายเลข IP ปัจจุบันของคุณ</span>
-                <p className="mt-0.5 font-mono text-sm font-bold text-foreground">{clientIp}</p>
+                <div className="mt-0.5 flex flex-wrap items-center gap-2">
+                  <p className="font-mono text-sm font-bold text-foreground">{clientIp}</p>
+                  {isAllowedNow && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/12 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+                      <CheckCircle2 className="h-3 w-3" />
+                      อยู่ในเครือข่าย ม.อ. แล้ว
+                      {ipCheck?.matchedRule ? ` (${ipCheck.matchedRule})` : ''}
+                    </span>
+                  )}
+                </div>
               </div>
               <CopyIpButton ip={clientIp} />
             </div>
@@ -91,6 +106,16 @@ export default async function PsuNetworkOnlyPage({ searchParams }: Props) {
                   <ExternalLink className="h-4 w-4" />
                 </a>
               </Button>
+            ) : isAllowedNow ? (
+              <>
+                <Button asChild className="gap-2">
+                  <Link href="/">
+                    <Home className="h-4 w-4" />
+                    เข้าสู่เว็บไซต์
+                  </Link>
+                </Button>
+                <ReloadPageButton />
+              </>
             ) : (
               <ReloadPageButton />
             )}

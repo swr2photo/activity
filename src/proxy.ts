@@ -8,6 +8,13 @@ import { getPsuNetworkAccessCached } from '@/lib/psuNetworkServer';
 
 const NOINDEX_VALUE = 'noindex, nofollow, noarchive, nosnippet';
 
+/** ป้องกัน Cloudflare / Vercel CDN แคชผลลัพธ์ข้าม IP เมื่อเปิดโหมดจำกัดเครือข่าย */
+function setNoCdnCache(res: NextResponse) {
+  res.headers.set('Cache-Control', 'private, no-store');
+  res.headers.set('CDN-Cache-Control', 'no-store');
+  res.headers.set('Cloudflare-CDN-Cache-Control', 'no-store');
+}
+
 /**
  * Next.js 16 Proxy — บังคับใช้ "โหมดเฉพาะเน็ต ม.อ. (AS9464)", บล็อกโดเมน *.vercel.app และส่ง X-Robots-Tag: noindex
  * (ทำงานบน Node.js runtime ตามมาตรฐาน Next.js 16)
@@ -47,7 +54,7 @@ export async function proxy(request: NextRequest) {
         { status: 403 }
       );
       res.headers.set('X-Robots-Tag', NOINDEX_VALUE);
-      res.headers.set('Cache-Control', 'no-store');
+      setNoCdnCache(res);
       return res;
     }
 
@@ -58,7 +65,7 @@ export async function proxy(request: NextRequest) {
     }
     const res = NextResponse.rewrite(rewriteUrl, { status: 403 });
     res.headers.set('X-Robots-Tag', NOINDEX_VALUE);
-    res.headers.set('Cache-Control', 'no-store');
+    setNoCdnCache(res);
     return res;
   }
 
@@ -66,12 +73,15 @@ export async function proxy(request: NextRequest) {
   if (decision.shouldNoIndex) {
     res.headers.set('X-Robots-Tag', NOINDEX_VALUE);
   }
+  if (settings.enabled && pathname !== '/robots.txt') {
+    setNoCdnCache(res);
+  }
   return res;
 }
 
 export const config = {
   matcher: [
     // ข้ามไฟล์ static ของ Next.js และไอคอนสาธารณะเพื่อให้หน้าแจ้งเตือนโหลดรูป/สไตล์ได้ครบ
-    '/((?!_next/static|_next/image|favicon\\.png|icon-.*\\.png|apple-icon.*\\.png|logo\\.png|manifest\\.json).*)',
+    '/((?!_next/static|_next/image|favicon\\.ico|favicon\\.png|icon-.*\\.png|apple-icon.*\\.png|logo\\.png|manifest\\.json).*)',
   ],
 };

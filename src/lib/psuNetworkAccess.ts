@@ -22,9 +22,13 @@ export const PSU_AS9464_IPV6_CIDRS: readonly string[] = [
   '2001:c38:9718::/48',
 ];
 
-/** ช่วง IP ขาออก Commercial Uplink (AWN/3BB Leased Line) ที่เกตเวย์ ม.อ. ใช้ Load-Balance ร่วมกับ AS9464 (พบจริงจาก PSU VPN / PSU Wi-Fi) */
+/**
+ * ช่วง IP ขาออก Commercial Uplink (AWN/3BB Leased Line · AS45758) ที่เกตเวย์ ม.อ. (192.168.0.114)
+ * ใช้ Load-Balance ร่วมกับ AS9464 (ยืนยันจาก hop 5 gateway 110.164.246.1, NAT 110.164.246.195 บน PSU Wi-Fi
+ * และ 110.164.247.24 / 2403:6200:7802::/48 บน PSU VPN / PSU Wi-Fi)
+ */
 export const PSU_COMMERCIAL_UPLINK_CIDRS: readonly string[] = [
-  '110.164.247.24/32',
+  '110.164.246.0/23',
   '2403:6200:7802::/48',
 ];
 
@@ -154,6 +158,31 @@ function ipv6GroupsMatchPrefix(a: readonly number[], b: readonly number[], prefi
   return true;
 }
 
+/** ตรวจว่าข้อความเป็น IP เดี่ยว (IPv4 หรือ IPv6 ไม่มี /prefix) ที่ถูกต้องหรือไม่ */
+export function isValidSingleIp(raw: string): boolean {
+  const ip = normalizeIp(raw);
+  if (!ip || ip.includes('/')) return false;
+  return parseIpv4ToInt(ip) !== null || parseIpv6ToGroups(ip) !== null;
+}
+
+/** สร้างช่วง CIDR แนะนำจาก IP เดี่ยว (IPv4 -> /24, IPv6 -> /48) สำหรับปุ่มเพิ่มช่วงในหน้าแอดมิน */
+export function suggestSubnetCidr(rawIp: string): string | null {
+  const ip = normalizeIp(rawIp);
+  if (!ip || ip.includes('/')) return null;
+  const v4 = parseIpv4ToInt(ip);
+  if (v4 !== null) {
+    const a = (v4 >>> 24) & 0xff;
+    const b = (v4 >>> 16) & 0xff;
+    const c = (v4 >>> 8) & 0xff;
+    return `${a}.${b}.${c}.0/24`;
+  }
+  const v6 = parseIpv6ToGroups(ip);
+  if (v6 !== null) {
+    return `${v6[0].toString(16)}:${v6[1].toString(16)}:${v6[2].toString(16)}::/48`;
+  }
+  return null;
+}
+
 /** ตรวจว่าข้อความเป็น IP เดี่ยว หรือ CIDR (IPv4/IPv6) ที่ถูกต้องหรือไม่ */
 export function isValidIpOrCidr(entry: string): boolean {
   const s = entry.trim();
@@ -258,18 +287,29 @@ export function normalizePsuNetworkAccess(raw: unknown): PsuNetworkAccessSetting
   };
 }
 
-/** ดึง IP จริงของผู้ใช้จาก Request Headers (ให้สิทธิ์ CF-Connecting-IP ของ Cloudflare ก่อน) */
+/**
+ * ดึง IP จริงของผู้ใช้จาก Request Headers
+ * - ผ่าน Cloudflare (event.psuscc.club): ให้สิทธิ์ CF-Connecting-IP / True-Client-IP ก่อน (เพราะ x-real-ip บน Vercel จะเป็น IP ของ Cloudflare Edge)
+ * - ผ่าน Vercel โดยตรง: ใช้ x-vercel-forwarded-for / x-real-ip / x-forwarded-for
+ */
 export function extractClientIpFromHeaders(getHeader: (name: string) => string | null): string {
-  const cf = normalizeIp(getHeader('cf-connecting-ip'));
-  if (cf && isValidIpOrCidr(cf)) return cf;
+  for (const h of ['cf-connecting-ip', 'true-client-ip']) {
+    const ip = normalizeIp(getHeader(h));
+    if (ip && isValidSingleIp(ip)) return ip;
+  }
 
-  const realIp = normalizeIp(getHeader('x-real-ip'));
-  if (realIp && isValidIpOrCidr(realIp)) return realIp;
+  for (const h of ['x-vercel-forwarded-for', 'x-real-ip']) {
+    const raw = getHeader(h) || '';
+    for (const part of raw.split(',')) {
+      const ip = normalizeIp(part);
+      if (ip && isValidSingleIp(ip)) return ip;
+    }
+  }
 
   const xff = getHeader('x-forwarded-for') || '';
   for (const part of xff.split(',')) {
     const ip = normalizeIp(part);
-    if (ip && isValidIpOrCidr(ip)) return ip;
+    if (ip && isValidSingleIp(ip)) return ip;
   }
 
   return '';
@@ -277,7 +317,8 @@ export function extractClientIpFromHeaders(getHeader: (name: string) => string |
 
 /** ตรวจว่า Host เป็นโดเมน *.vercel.app ที่ควรถูกบล็อกหรือไม่ */
 export function isVercelPreviewHost(rawHost: string | null | undefined): boolean {
-  const host = (rawHost || '').trim().toLowerCase().split(':')[0];
+  const first = (rawHost || '').split(',')[0] ?? '';
+  const host = first.trim().toLowerCase().split(':')[0];
   if (!host) return false;
   return host === 'vercel.app' || host.endsWith('.vercel.app');
 }
@@ -316,13 +357,15 @@ export function checkIpAgainstPsuSettings(
   return { allowed: false, matchedBy: null, matchedRule: null };
 }
 
-/** พาธที่ต้องเข้าได้เสมอเพื่อไม่ให้หน้าแจ้งเตือนหรือระบบแอดมินพัง */
+/** พาธที่ต้องเข้าได้เสมอเพื่อไม่ให้หน้าแจ้งเตือนหรือระบบงานเบื้องหลังพัง */
 function isAlwaysAllowedPath(pathname: string): boolean {
   return (
     pathname === '/psu-network-only' ||
     pathname === '/robots.txt' ||
     pathname === '/manifest.json' ||
-    pathname.startsWith('/_next/')
+    pathname.startsWith('/_next/') ||
+    // Vercel Cron ป้องกันด้วย CRON_SECRET ใน route handler อยู่แล้ว
+    pathname.startsWith('/api/cron/')
   );
 }
 
@@ -333,7 +376,16 @@ function isAdminBypassPath(pathname: string): boolean {
     pathname.startsWith('/admin/') ||
     pathname.startsWith('/api/admin/') ||
     pathname.startsWith('/api/auth/') ||
-    pathname === '/api/site-config'
+    pathname.startsWith('/api/invites/') ||
+    pathname === '/api/site-config' ||
+    pathname === '/api/dynamic-qr/current' ||
+    pathname === '/api/places/search' ||
+    pathname === '/api/ai-image' ||
+    pathname === '/api/images' ||
+    pathname.startsWith('/api/media/') ||
+    pathname.startsWith('/api/signup-cover/') ||
+    pathname.startsWith('/api/card-art/') ||
+    pathname.startsWith('/api/card-photo/')
   );
 }
 
