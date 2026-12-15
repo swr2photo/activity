@@ -18,6 +18,7 @@ import ContactLinksBar from '@/components/event/ContactLinksBar';
 import BuddyScanSettings from './BuddyScanSettings';
 import BuddyGameSettings from './BuddyGameSettings';
 import CsNameTagList from './CsNameTagList';
+import RevealCircleMap from './RevealCircleMap';
 import { api, downloadCsv, Field, firstYearCohort, fromLocalInput, Group, toLocalInput, ToggleRow, yearLabel } from './shared';
 import { DateTimeField } from '@/components/ui/date-time-field';
 
@@ -435,6 +436,24 @@ export default function EventMatchPanel({ eventKey }: { eventKey: string }) {
       : all;
   }, [pairs, q]);
 
+  // ข้อมูลสำหรับผังวงกลม/ลำดับเรียกเฉลย (ใช้สถานะเช็กอินจริง)
+  const revealPairs = useMemo(
+    () =>
+      pairs.map((p) => ({
+        pairId: String(p.id),
+        csNo: p.junior_cs_no ?? null,
+        juniorName: nm(p.junior_title, p.junior_first, p.junior_last),
+        nickname: p.junior_nickname ?? null,
+        juniorSid: p.junior_sid ?? null,
+        juniorPresent: Boolean(p.junior_checked_in_at),
+        seniorKey: String(p.senior_id),
+        seniorName: nm(p.senior_title, p.senior_first, p.senior_last),
+        seniorSid: p.senior_sid ?? null,
+        seniorPresent: Boolean(p.senior_checked_in_at),
+      })),
+    [pairs]
+  );
+
   if (!summary) return <Skeleton className="h-96 rounded-2xl" />;
 
   const labels = pairLabels(summary.pairKind);
@@ -794,6 +813,15 @@ export default function EventMatchPanel({ eventKey }: { eventKey: string }) {
             studentId: p.junior_sid ?? null,
             seniorName: nm(p.senior_title, p.senior_first, p.senior_last),
           }))}
+        />
+      )}
+
+      {summary.pairs > 0 && (
+        <RevealCircleMap
+          eventKey={eventKey}
+          juniorLabel={labels.junior}
+          seniorLabel={labels.senior}
+          pairs={revealPairs}
         />
       )}
 
