@@ -416,6 +416,7 @@ export function checkIpAgainstPsuSettings(
 function isAlwaysAllowedPath(pathname: string): boolean {
   return (
     pathname === '/psu-network-only' ||
+    pathname === '/maintenance' ||
     pathname === '/robots.txt' ||
     pathname === '/manifest.json' ||
     pathname.startsWith('/_next/') ||

@@ -39,6 +39,7 @@ import { DEPARTMENT_LABELS, ROLE_LABELS, effectivePermissions } from '@/types/ad
 import { Button } from '@/components/ui/button';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import NotificationBell from './NotificationBell';
+import SiteStatusQuickControl from './SiteStatusQuickControl';
 import ThemeToggle from '@/components/common/ThemeToggle';
 import {
   Dialog,
@@ -718,6 +719,11 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
               {sectionTitle.label}
             </h1>
           </div>
+
+          <SiteStatusQuickControl
+            currentAdmin={liveAdmin}
+            onOpenFullSettings={() => onSectionChange('settings')}
+          />
 
           <button
             type="button"

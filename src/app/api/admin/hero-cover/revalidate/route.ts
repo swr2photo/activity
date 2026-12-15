@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { revalidatePath, revalidateTag } from 'next/cache';
 import { ApiAuthError, verifyAdminToken } from '@/lib/apiAuth';
+import { invalidateSiteGuardCache } from '@/lib/psuNetworkServer';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -9,9 +10,13 @@ export const dynamic = 'force-dynamic';
 export async function POST(req: NextRequest) {
   try {
     await verifyAdminToken(req, { requiredPermission: 'system_settings' });
+    invalidateSiteGuardCache();
     revalidateTag('hero-cover', 'max');
     revalidateTag('site-config', 'max');
     revalidatePath('/');
+    revalidatePath('/activities');
+    revalidatePath('/register');
+    revalidatePath('/maintenance');
     revalidatePath('/api/site-config');
     return NextResponse.json({ ok: true });
   } catch (err) {

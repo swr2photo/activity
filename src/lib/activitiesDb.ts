@@ -18,12 +18,18 @@ import {
   normalizePsuNetworkAccess,
   type PsuNetworkAccessSettings,
 } from '@/lib/psuNetworkAccess';
+import {
+  DEFAULT_SITE_MAINTENANCE,
+  normalizeSiteMaintenance,
+  type SiteMaintenanceSettings,
+} from '@/lib/siteMaintenance';
 import { hasCustomActivityAccessRules, normalizeActivityAccessRules } from '@/lib/activityEligibility';
 
 export interface DbGlobalSiteSettings {
   maintenanceEnabled: boolean;
   maintenanceMessage: string;
   maintenanceWhitelist: string[];
+  siteMaintenance: SiteMaintenanceSettings;
   bannerStandardWidth: number;
   bannerStandardHeight: number;
   bannerFit: 'cover' | 'contain';
@@ -37,6 +43,10 @@ export const DEFAULT_GLOBAL_SITE_SETTINGS: DbGlobalSiteSettings = {
   maintenanceEnabled: false,
   maintenanceMessage: '',
   maintenanceWhitelist: [],
+  siteMaintenance: {
+    siteClosed: { ...DEFAULT_SITE_MAINTENANCE.siteClosed, allowIps: [] },
+    activitiesMaintenance: { ...DEFAULT_SITE_MAINTENANCE.activitiesMaintenance },
+  },
   bannerStandardWidth: 1600,
   bannerStandardHeight: 600,
   bannerFit: 'cover',
@@ -236,6 +246,9 @@ export function revalidateSiteSettingsCache() {
     revalidateTag('hero-cover', 'max');
     revalidateTag('site-config', 'max');
     revalidatePath('/');
+    revalidatePath('/activities');
+    revalidatePath('/register');
+    revalidatePath('/maintenance');
     revalidatePath('/api/site-config');
   } catch {
     /* ignore outside Next request context */
@@ -356,12 +369,17 @@ export function mapShortLinkVisitRow(r: Record<string, any>) {
 
 export function normalizeGlobalSiteSettings(raw: unknown, updatedAt?: string): DbGlobalSiteSettings {
   const d = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  const siteMaintenance = normalizeSiteMaintenance(d.siteMaintenance, {
+    maintenanceEnabled: d.maintenanceEnabled,
+    maintenanceMessage: d.maintenanceMessage,
+  });
   return {
-    maintenanceEnabled: Boolean(d.maintenanceEnabled),
-    maintenanceMessage: typeof d.maintenanceMessage === 'string' ? d.maintenanceMessage : '',
+    maintenanceEnabled: siteMaintenance.siteClosed.enabled,
+    maintenanceMessage: siteMaintenance.siteClosed.message,
     maintenanceWhitelist: Array.isArray(d.maintenanceWhitelist)
       ? d.maintenanceWhitelist.map((v) => String(v).trim()).filter(Boolean)
       : [],
+    siteMaintenance,
     bannerStandardWidth:
       typeof d.bannerStandardWidth === 'number' && Number.isFinite(d.bannerStandardWidth)
         ? d.bannerStandardWidth
@@ -399,7 +417,19 @@ export async function upsertGlobalSiteSettingsDb(
 ): Promise<DbGlobalSiteSettings> {
   const sql = getSql();
   const current = (await getGlobalSiteSettingsDb()) ?? { ...DEFAULT_GLOBAL_SITE_SETTINGS };
-  const merged = normalizeGlobalSiteSettings({ ...current, ...patch });
+  // กรณี caller ส่งเฉพาะฟิลด์เก่า (maintenanceEnabled/maintenanceMessage) โดยไม่ได้ส่ง siteMaintenance ให้ซิงก์เข้า siteMaintenance ด้วย
+  const nextRaw: Record<string, unknown> = { ...current, ...patch };
+  if (patch.siteMaintenance === undefined && (patch.maintenanceEnabled !== undefined || patch.maintenanceMessage !== undefined)) {
+    nextRaw.siteMaintenance = {
+      ...current.siteMaintenance,
+      siteClosed: {
+        ...current.siteMaintenance.siteClosed,
+        ...(patch.maintenanceEnabled !== undefined ? { enabled: Boolean(patch.maintenanceEnabled) } : {}),
+        ...(patch.maintenanceMessage !== undefined ? { message: String(patch.maintenanceMessage || '') } : {}),
+      },
+    };
+  }
+  const merged = normalizeGlobalSiteSettings(nextRaw);
   const rows = (await sql`
     insert into site_settings (key, value, updated_by, updated_at)
     values ('global', ${JSON.stringify(merged)}::jsonb, ${updatedBy ?? null}, now())

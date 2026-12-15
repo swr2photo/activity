@@ -2,7 +2,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { Save, Settings, AlertTriangle, KeyRound } from 'lucide-react';
+import { Save, Settings, KeyRound } from 'lucide-react';
 
 import type { AdminProfile } from '../../types/admin';
 import {
@@ -27,16 +27,21 @@ import {
   DEFAULT_PSU_NETWORK_ACCESS,
   normalizePsuNetworkAccess,
 } from '@/lib/psuNetworkAccess';
+import {
+  DEFAULT_SITE_MAINTENANCE,
+  normalizeSiteMaintenance,
+  type SiteMaintenanceSettings,
+} from '@/lib/siteMaintenance';
 import { setCachedLoginProviders } from '@/lib/useLoginProviders';
 import { PageHeader } from './shared/PageHeader';
 import MediaMigrationCard from './MediaMigrationCard';
 import HeroCoverSettingsSection from './HeroCoverSettingsSection';
 import PsuNetworkSettingsSection from './PsuNetworkSettingsSection';
+import SiteMaintenanceSettingsSection from './SiteMaintenanceSettingsSection';
 
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Textarea } from '@/components/ui/textarea';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { Separator } from '@/components/ui/separator';
@@ -51,6 +56,10 @@ const defaults: SystemSettings = {
   maintenanceEnabled: false,
   maintenanceMessage: '',
   maintenanceWhitelist: [],
+  siteMaintenance: {
+    siteClosed: { ...DEFAULT_SITE_MAINTENANCE.siteClosed, allowIps: [] },
+    activitiesMaintenance: { ...DEFAULT_SITE_MAINTENANCE.activitiesMaintenance },
+  },
   bannerStandardWidth: 1600,
   bannerStandardHeight: 600,
   bannerFit: 'cover',
@@ -77,14 +86,8 @@ const GoogleMiniIcon = () => (
   </svg>
 );
 
-const toCSV = (arr: string[]) => arr.join(', ');
-
-const parseWhitelist = (v: string) =>
-  v.split(/,|\n/).map((s) => s.trim()).filter(Boolean);
-
 export default function SystemSettingsPanel({ currentAdmin }: Props) {
   const [settings, setSettings] = useState<SystemSettings>(defaults);
-  const [whitelistDraft, setWhitelistDraft] = useState('');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState<{ type: 'success' | 'destructive'; text: string } | null>(null);
@@ -92,11 +95,64 @@ export default function SystemSettingsPanel({ currentAdmin }: Props) {
   useEffect(() => {
     const unsub = subscribeSystemSettings((s) => {
       setSettings((prev) => ({ ...prev, ...s }));
-      setWhitelistDraft(toCSV(s.maintenanceWhitelist || []));
       setLoading(false);
     });
     return () => unsub();
   }, []);
+
+  const triggerPublicRevalidate = async () => {
+    try {
+      const token = await adminAuth.currentUser?.getIdToken();
+      if (token) {
+        await fetch('/api/admin/hero-cover/revalidate', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}` },
+        });
+      }
+    } catch {
+      // best-effort revalidation
+    }
+  };
+
+  const handleQuickSaveMaintenance = async (next: SiteMaintenanceSettings, summary: string) => {
+    try {
+      setSaving(true);
+      const normalized = normalizeSiteMaintenance(next);
+      await updateSystemSettings({
+        siteMaintenance: normalized,
+        maintenanceEnabled: normalized.siteClosed.enabled,
+        maintenanceMessage: normalized.siteClosed.message,
+      });
+      await triggerPublicRevalidate();
+      await logAdminEvent(
+        'SITE_MAINTENANCE_UPDATED',
+        {
+          siteClosed: {
+            enabled: normalized.siteClosed.enabled,
+            title: normalized.siteClosed.title,
+            resumeAt: normalized.siteClosed.resumeAt,
+            allowIpsCount: normalized.siteClosed.allowIps.length,
+          },
+          activitiesMaintenance: {
+            enabled: normalized.activitiesMaintenance.enabled,
+            title: normalized.activitiesMaintenance.title,
+            blockRegistration: normalized.activitiesMaintenance.blockRegistration,
+            resumeAt: normalized.activitiesMaintenance.resumeAt,
+          },
+        },
+        { uid: currentAdmin.uid, email: currentAdmin.email }
+      );
+      setMsg({ type: 'success', text: summary });
+    } catch (e: unknown) {
+      console.error(e);
+      setMsg({
+        type: 'destructive',
+        text: e instanceof Error ? e.message : 'บันทึกสถานะไม่สำเร็จ กรุณาลองใหม่',
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
 
   const handleSave = async () => {
     if (Number(settings.bannerStandardWidth) < 100 || Number(settings.bannerStandardHeight) < 100) {
@@ -136,13 +192,15 @@ export default function SystemSettingsPanel({ currentAdmin }: Props) {
 
     try {
       setSaving(true);
-      const parsedWhitelist = parseWhitelist(whitelistDraft);
       const normalizedHero = normalizeHeroCoverSettings(rawHero);
       const normalizedProviders = normalizeLoginProviders(rawProviders);
+      const normalizedMaintenance = normalizeSiteMaintenance(
+        settings.siteMaintenance ?? DEFAULT_SITE_MAINTENANCE
+      );
       const patch: Partial<SystemSettings> = {
-        maintenanceEnabled: !!settings.maintenanceEnabled,
-        maintenanceMessage: settings.maintenanceMessage || 'ระบบกำลังปิดปรับปรุงชั่วคราว',
-        maintenanceWhitelist: parsedWhitelist,
+        maintenanceEnabled: normalizedMaintenance.siteClosed.enabled,
+        maintenanceMessage: normalizedMaintenance.siteClosed.message,
+        siteMaintenance: normalizedMaintenance,
         bannerStandardWidth: Number(settings.bannerStandardWidth || 1600),
         bannerStandardHeight: Number(settings.bannerStandardHeight || 600),
         bannerFit: settings.bannerFit === 'contain' ? 'contain' : 'cover',
@@ -154,18 +212,8 @@ export default function SystemSettingsPanel({ currentAdmin }: Props) {
       await updateSystemSettings(patch);
       setCachedLoginProviders(normalizedProviders);
 
-      // ล้างแคชหน้าแรกทันทีเพื่อให้ปกใหม่แสดงผลโดยไม่ต้องรอครบ 60 วินาที
-      try {
-        const token = await adminAuth.currentUser?.getIdToken();
-        if (token) {
-          await fetch('/api/admin/hero-cover/revalidate', {
-            method: 'POST',
-            headers: { Authorization: `Bearer ${token}` },
-          });
-        }
-      } catch {
-        // best-effort revalidation
-      }
+      // ล้างแคชหน้าแรก/หน้ากิจกรรมทันทีเพื่อให้ปกและสถานะปิดปรับปรุงแสดงผลโดยไม่ต้องรอครบ 60 วินาที
+      await triggerPublicRevalidate();
 
       await logAdminEvent(
         'SYSTEM_SETTINGS_UPDATED',
@@ -347,67 +395,21 @@ export default function SystemSettingsPanel({ currentAdmin }: Props) {
 
           <Separator />
 
-          {/* Maintenance Mode */}
-          <div className="space-y-4">
-            <div className="flex items-center gap-2">
-              <AlertTriangle className="h-5 w-5 text-rose-500" />
-              <h3 className="font-semibold text-rose-600">โหมดปิดปรับปรุง (Maintenance Mode)</h3>
-            </div>
-            <p className="text-sm text-muted-foreground">
-              เมื่อเปิดใช้งาน ผู้ใช้ทั่วไปจะไม่สามารถเข้าสู่ระบบได้ ยกเว้นผู้ที่มีรายชื่อใน Whitelist
-            </p>
-
-            <div className={`rounded-xl border p-5 space-y-4 transition-colors ${
-              settings.maintenanceEnabled ? 'bg-rose-50/50 border-rose-200' : 'bg-card border-border'
-            }`}>
-              <div className="flex items-center justify-between">
-                <Label htmlFor="maintenance-switch" className={settings.maintenanceEnabled ? 'font-bold text-rose-700' : ''}>
-                  {settings.maintenanceEnabled ? 'กำลังเปิดใช้งานโหมดปิดปรับปรุง' : 'ปิดใช้งาน (ปกติ)'}
-                </Label>
-                <Switch
-                  id="maintenance-switch"
-                  checked={!!settings.maintenanceEnabled}
-                  onCheckedChange={(checked) =>
-                    setSettings((s) => ({ ...s, maintenanceEnabled: checked }))
-                  }
-                  className={settings.maintenanceEnabled ? 'data-[state=checked]:bg-rose-500' : ''}
-                />
-              </div>
-
-              <div className={`space-y-4 transition-opacity ${settings.maintenanceEnabled ? 'opacity-100' : 'opacity-40 pointer-events-none'}`}>
-                <div className="space-y-2">
-                  <Label>ข้อความแจ้งเตือน (Maintenance Message)</Label>
-                  <Textarea
-                    placeholder="เช่น ระบบกำลังปิดปรับปรุงชั่วคราว คาดว่าจะเสร็จเวลา..."
-                    value={settings.maintenanceMessage || ''}
-                    onChange={(e) =>
-                      setSettings((s) => ({ ...s, maintenanceMessage: e.target.value }))
-                    }
-                    rows={3}
-                  />
-                </div>
-
-                <div className="space-y-2">
-                  <Label>Whitelist (Email หรือ UID)</Label>
-                  <Textarea
-                    placeholder="admin@psu.ac.th, 6410110xxx"
-                    value={whitelistDraft}
-                    onChange={(e) => setWhitelistDraft(e.target.value)}
-                    onBlur={() =>
-                      setSettings((s) => ({
-                        ...s,
-                        maintenanceWhitelist: parseWhitelist(whitelistDraft),
-                      }))
-                    }
-                    rows={2}
-                  />
-                  <p className="text-xs text-muted-foreground">
-                    คั่นด้วยเครื่องหมายจุลภาค (,) รองรับทั้ง Email และ UID
-                  </p>
-                </div>
-              </div>
-            </div>
-          </div>
+          {/* Site Shutdown & Activities Maintenance Mode */}
+          <SiteMaintenanceSettingsSection
+            value={settings.siteMaintenance ?? DEFAULT_SITE_MAINTENANCE}
+            clientIp={settings.detectedClientIp}
+            onChange={(siteMaintenance) =>
+              setSettings((s) => ({
+                ...s,
+                siteMaintenance,
+                maintenanceEnabled: siteMaintenance.siteClosed.enabled,
+                maintenanceMessage: siteMaintenance.siteClosed.message,
+              }))
+            }
+            onQuickSave={handleQuickSaveMaintenance}
+            saving={saving}
+          />
 
           <Separator />
 

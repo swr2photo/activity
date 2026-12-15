@@ -55,6 +55,10 @@ import {
   normalizePsuNetworkAccess,
   type PsuNetworkAccessSettings,
 } from '@/lib/psuNetworkAccess';
+import {
+  normalizeSiteMaintenance,
+  type SiteMaintenanceSettings,
+} from '@/lib/siteMaintenance';
 import dayjs from 'dayjs';
 
 /* =========================
@@ -1474,6 +1478,7 @@ export interface SystemSettings {
   maintenanceEnabled: boolean;
   maintenanceMessage?: string;
   maintenanceWhitelist?: string[];
+  siteMaintenance?: SiteMaintenanceSettings;
   bannerStandardWidth?: number;
   bannerStandardHeight?: number;
   bannerFit?: 'cover' | 'contain';
@@ -1488,10 +1493,15 @@ export interface SystemSettings {
 const settingsSubscribers = new Set<(s: SystemSettings) => void>();
 
 function normalizeSystemSettings(d: Record<string, any> = {}, detectedClientIp?: string): SystemSettings {
+  const siteMaintenance = normalizeSiteMaintenance(d.siteMaintenance, {
+    maintenanceEnabled: d.maintenanceEnabled,
+    maintenanceMessage: d.maintenanceMessage,
+  });
   return {
-    maintenanceEnabled: !!d.maintenanceEnabled,
-    maintenanceMessage: d.maintenanceMessage || '',
+    maintenanceEnabled: siteMaintenance.siteClosed.enabled,
+    maintenanceMessage: siteMaintenance.siteClosed.message,
     maintenanceWhitelist: Array.isArray(d.maintenanceWhitelist) ? d.maintenanceWhitelist : [],
+    siteMaintenance,
     bannerStandardWidth: typeof d.bannerStandardWidth === 'number' ? d.bannerStandardWidth : 1600,
     bannerStandardHeight: typeof d.bannerStandardHeight === 'number' ? d.bannerStandardHeight : 600,
     bannerFit: d.bannerFit === 'contain' ? 'contain' : 'cover',
@@ -1508,7 +1518,7 @@ export async function getSystemSettings(): Promise<SystemSettings> {
   return normalizeSystemSettings(res.settings || {}, typeof res.clientIp === 'string' ? res.clientIp : undefined);
 }
 
-export async function updateSystemSettings(patch: Partial<SystemSettings>): Promise<void> {
+export async function updateSystemSettings(patch: Partial<SystemSettings>): Promise<SystemSettings> {
   const { detectedClientIp: _ignoredClientIp, ...rest } = patch;
   void _ignoredClientIp;
   const cleanPatch: Partial<SystemSettings> = {
@@ -1521,6 +1531,9 @@ export async function updateSystemSettings(patch: Partial<SystemSettings>): Prom
       : {}),
     ...(patch.psuNetworkAccess !== undefined
       ? { psuNetworkAccess: normalizePsuNetworkAccess(patch.psuNetworkAccess) }
+      : {}),
+    ...(patch.siteMaintenance !== undefined
+      ? { siteMaintenance: normalizeSiteMaintenance(patch.siteMaintenance) }
       : {}),
   };
   const res = await adminFetchJson<{ settings: Record<string, any>; clientIp?: string }>('/api/admin/site-settings', {
@@ -1535,6 +1548,7 @@ export async function updateSystemSettings(patch: Partial<SystemSettings>): Prom
       /* ignore */
     }
   });
+  return updated;
 }
 
 export function subscribeSystemSettings(cb: (s: SystemSettings) => void) {

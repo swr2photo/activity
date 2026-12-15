@@ -2,9 +2,17 @@
 
 import React, { useEffect, useState } from 'react';
 import dynamic from 'next/dynamic';
-import { CalendarDays, ClipboardCheck, Link2, Users } from 'lucide-react';
+import { CalendarDays, ClipboardCheck, ExternalLink, Link2, PowerOff, Users, Wrench } from 'lucide-react';
 import type { AdminPermission, AdminProfile } from '@/types/admin';
-import { ROLE_PERMISSIONS } from '@/types/admin';
+import { can, ROLE_PERMISSIONS } from '@/types/admin';
+import {
+  logAdminEvent,
+  subscribeSystemSettings,
+  updateSystemSettings,
+} from '@/lib/adminFirebase';
+import { adminAuth } from '@/lib/firebaseAdminClient';
+import { DEFAULT_SITE_MAINTENANCE, type SiteMaintenanceSettings } from '@/lib/siteMaintenance';
+import { Button } from '@/components/ui/button';
 import { PageHeader } from './shared/PageHeader';
 import { cn } from '@/lib/utils';
 import { CardGridSkeleton } from '@/components/ui/loading-skeletons';
@@ -91,6 +99,54 @@ export default function ActivitiesHubPanel({
   const [activeTab, setActiveTab] = useState<ActivitiesHubTab>(resolvedInitial);
   // keep-alive: จำแท็บที่เคยเปิดแล้วไว้ เพื่อสลับแท็บกลับไปมาได้ทันทีโดยไม่ยิง Firestore ใหม่ทุกครั้ง
   const [visited, setVisited] = useState<Set<ActivitiesHubTab>>(() => new Set([resolvedInitial]));
+  const [maintenance, setMaintenance] = useState<SiteMaintenanceSettings>(DEFAULT_SITE_MAINTENANCE);
+  const [togglingMaint, setTogglingMaint] = useState(false);
+  const canSystemSettings = can(currentAdmin, 'system_settings');
+
+  useEffect(() => {
+    const unsub = subscribeSystemSettings((s) => {
+      if (s.siteMaintenance) setMaintenance(s.siteMaintenance);
+    });
+    return () => unsub();
+  }, []);
+
+  const toggleActivitiesMaintenance = async () => {
+    if (!canSystemSettings || togglingMaint) return;
+    const nextEnabled = !maintenance.activitiesMaintenance.enabled;
+    const next: SiteMaintenanceSettings = {
+      ...maintenance,
+      activitiesMaintenance: {
+        ...maintenance.activitiesMaintenance,
+        enabled: nextEnabled,
+      },
+    };
+    try {
+      setTogglingMaint(true);
+      const updated = await updateSystemSettings({ siteMaintenance: next });
+      if (updated.siteMaintenance) setMaintenance(updated.siteMaintenance);
+      try {
+        const token = await adminAuth.currentUser?.getIdToken();
+        if (token) {
+          await fetch('/api/admin/hero-cover/revalidate', {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${token}` },
+          });
+        }
+      } catch {
+        // best-effort
+      }
+      await logAdminEvent(
+        'SITE_MAINTENANCE_UPDATED',
+        {
+          activitiesMaintenance: { enabled: nextEnabled },
+          source: 'activities_hub',
+        },
+        { uid: currentAdmin.uid, email: currentAdmin.email }
+      );
+    } finally {
+      setTogglingMaint(false);
+    }
+  };
 
   useEffect(() => {
     if (allowedTabs.some((t) => t.id === initialTab)) {
@@ -111,7 +167,72 @@ export default function ActivitiesHubPanel({
         title="ศูนย์จัดการกิจกรรม"
         subtitle="สร้าง/แก้ไขกิจกรรม, จัดการลิงก์ย่อ & Dynamic QR, ตรวจรายชื่อผู้ลงทะเบียน และดูผลแบบประเมินครบจบในหน้าเดียว"
         icon={<CalendarDays className="h-6 w-6" />}
+        actions={
+          canSystemSettings ? (
+            <Button
+              type="button"
+              size="sm"
+              variant={maintenance.activitiesMaintenance.enabled ? 'default' : 'outline'}
+              disabled={togglingMaint}
+              onClick={() => void toggleActivitiesMaintenance()}
+              className={cn(
+                'gap-1.5 text-xs font-bold',
+                maintenance.activitiesMaintenance.enabled
+                  ? 'bg-amber-600 text-white hover:bg-amber-700'
+                  : 'border-amber-500/40 text-amber-800 hover:bg-amber-500/10 dark:text-amber-300'
+              )}
+            >
+              <Wrench className="h-3.5 w-3.5" />
+              {togglingMaint
+                ? 'กำลังบันทึก...'
+                : maintenance.activitiesMaintenance.enabled
+                  ? 'ปิดโหมดปรับปรุงหน้ากิจกรรม'
+                  : 'ปิดปรับปรุงหน้ากิจกรรม'}
+            </Button>
+          ) : undefined
+        }
       />
+
+      {(maintenance.siteClosed.enabled || maintenance.activitiesMaintenance.enabled) && (
+        <div
+          className={cn(
+            'flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-xs',
+            maintenance.siteClosed.enabled
+              ? 'border-rose-500/40 bg-rose-500/10 text-rose-800 dark:text-rose-200'
+              : 'border-amber-500/40 bg-amber-500/10 text-amber-900 dark:text-amber-200'
+          )}
+        >
+          <div className="flex items-center gap-2.5">
+            {maintenance.siteClosed.enabled ? (
+              <PowerOff className="h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" />
+            ) : (
+              <Wrench className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+            )}
+            <span>
+              {maintenance.siteClosed.enabled ? (
+                <>
+                  <b>กำลังปิดเว็บไซต์ชั่วคราวทั้งเว็บ:</b> ผู้ใช้ทั่วไปไม่สามารถเข้าหน้าสาธารณะทุกหน้าได้ในขณะนี้
+                </>
+              ) : (
+                <>
+                  <b>กำลังปิดปรับปรุงหน้ากิจกรรม:</b> ผู้ใช้ทั่วไปจะเห็นหน้าปิดปรับปรุงที่ <code>/</code>,{' '}
+                  <code>/activities</code>
+                  {maintenance.activitiesMaintenance.blockRegistration ? ' และ /register' : ''}
+                </>
+              )}
+            </span>
+          </div>
+          <a
+            href={maintenance.siteClosed.enabled ? '/maintenance?preview=site' : '/maintenance?preview=activities'}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex shrink-0 items-center gap-1 font-bold underline underline-offset-2"
+          >
+            ดูตัวอย่างหน้าเว็บ
+            <ExternalLink className="h-3.5 w-3.5" />
+          </a>
+        </div>
+      )}
 
       {/* Unified Activity Sub-Navigation Bar */}
       {/* มือถือ: แถบเลื่อนแนวนอนแถวเดียว (เดิมปุ่มซ้อนกัน 4 แถว) */}
