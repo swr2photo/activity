@@ -214,7 +214,7 @@ const HomePage: React.FC<ActivitiesExplorerProps> = ({
 
   // ── อัปเดตแบบเรียลไทม์ ──────────────────────────────────────────────
   // ฟังเฉพาะกิจกรรมที่เปลี่ยนหลังโหลดหน้า (delta) แล้วรวมเข้ารายการ + ไฮไลต์การ์ดที่เพิ่งเปลี่ยน
-  const [liveStatus, setLiveStatus] = useState<LiveStatus>("connecting");
+  const [pollStatus, setPollStatus] = useState<LiveStatus>("connecting");
   const [flashIds, setFlashIds] = useState<Set<string>>(() => new Set());
 
   useEffect(() => {
@@ -236,7 +236,7 @@ const HomePage: React.FC<ActivitiesExplorerProps> = ({
 
     const start = () => {
       if (stop) return;
-      stop = subscribeActivityChanges(syncedAtRef.current, mergeChanges, setLiveStatus);
+      stop = subscribeActivityChanges(syncedAtRef.current, mergeChanges, setPollStatus);
     };
     const pause = () => {
       stop?.();
@@ -260,18 +260,10 @@ const HomePage: React.FC<ActivitiesExplorerProps> = ({
       }
     };
 
-    // เริ่มหลังหน้าพร้อม (idle) — ไม่แย่งทรัพยากรตอนโหลดครั้งแรก
-    const w = window as typeof window & {
-      requestIdleCallback?: (cb: IdleRequestCallback, opts?: IdleRequestOptions) => number;
-      cancelIdleCallback?: (id: number) => void;
-    };
-    const idle = w.requestIdleCallback
-      ? w.requestIdleCallback(() => document.visibilityState === "visible" && start(), { timeout: 3000 })
-      : window.setTimeout(() => document.visibilityState === "visible" && start(), 1500);
+    // ลงทะเบียนรับสัญญาณ delta ทันที (ไม่มีคำขอเครือข่ายตอนเริ่ม — ยิงเฉพาะเมื่อได้สัญญาณเรียลไทม์หรือครบรอบสำรอง)
+    if (document.visibilityState === "visible") start();
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
-      if (w.cancelIdleCallback) w.cancelIdleCallback(idle as number);
-      else window.clearTimeout(idle as number);
       document.removeEventListener("visibilitychange", onVisibility);
       restartLiveRef.current = null;
       pause();
@@ -279,8 +271,12 @@ const HomePage: React.FC<ActivitiesExplorerProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // แอดมินสร้าง/แก้/ปิดกิจกรรม → สัญญาณเรียลไทม์ → ดึงการเปลี่ยนแปลงทันที (สำรองด้วย delta poll ทุก 25 วินาที)
-  useRealtimeSignal(["activities"], () => pokeActivityChanges(), { fallbackMs: 0, offlinePollMs: 0 });
+  // แอดมินสร้าง/แก้/ปิดกิจกรรม → สัญญาณเรียลไทม์ → ดึง delta ทันที (สำรองทุก 3 นาทีเมื่อเชื่อมต่อสด / 45 วิเมื่อออฟไลน์)
+  const signalStatus = useRealtimeSignal(["activities"], () => pokeActivityChanges(), {
+    fallbackMs: 180_000,
+    offlinePollMs: 45_000,
+  });
+  const liveStatus: LiveStatus = signalStatus === "live" ? "live" : pollStatus;
 
   // ตรงเวลา: สถานะ (กำลังจะเปิด → เปิดรับ → สิ้นสุด) คำนวณจากเวลาปัจจุบัน
   // ตั้งเวลาให้คำนวณใหม่พอดีตอนกิจกรรมถัดไปเริ่ม/จบ ไม่ต้องรอข้อมูลใหม่หรือรีเฟรชหน้า

@@ -31,7 +31,7 @@ type Options = {
 export function useRealtimeSignal(
   channels: Array<string | null | undefined>,
   onSignal: (version: number) => void,
-  { enabled = true, minGapMs = 1000, fallbackMs = 60_000, offlinePollMs = 20_000 }: Options = {}
+  { enabled = true, minGapMs = 1000, fallbackMs = 300_000, offlinePollMs = 45_000 }: Options = {}
 ): RealtimeStatus {
   const [status, setStatus] = useState<RealtimeStatus>('connecting');
   const cbRef = useRef(onSignal);

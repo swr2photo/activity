@@ -90,7 +90,7 @@ export async function proxy(request: NextRequest, event: NextFetchEvent) {
 
 export const config = {
   matcher: [
-    // ข้ามไฟล์ static ของ Next.js, รูปสาธารณะ และสื่อที่มีเวอร์ชันแฮช (/api/media/*) เพื่อให้โหลดตรงจาก CDN ได้ทันที
-    '/((?!_next/static|_next/image|api/media/|api/signup-cover/|api/card-art/|manifest\\.json|.*\\.(?:png|jpg|jpeg|webp|gif|svg|ico|woff|woff2|css|js|map)$).*)',
+    // ข้ามไฟล์ static ของ Next.js, รูปสาธารณะ, ไฟล์ WASM และสื่อที่มีเวอร์ชันแฮช (/api/media/*) เพื่อให้โหลดตรงจาก CDN ได้ทันที
+    '/((?!_next/static|_next/image|api/media/|api/signup-cover/|api/card-art/|manifest\\.json|.*\\.(?:png|jpg|jpeg|webp|gif|svg|ico|woff|woff2|css|js|map|wasm)$).*)',
   ],
 };

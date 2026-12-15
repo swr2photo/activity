@@ -413,6 +413,9 @@ export const subscribeActivities = (
   cb: (activities: Activity[]) => void
 ): () => void => {
   let cancelled = false;
+  let dirty = false;
+  let debounceTimer: number | null = null;
+  let unsubSignal: (() => void) | null = null;
   const load = async (fresh = true) => {
     try {
       const list = !fresh
@@ -425,6 +428,18 @@ export const subscribeActivities = (
       console.warn('[subscribeActivities] load failed:', err);
     }
   };
+  const scheduleFreshLoad = () => {
+    if (cancelled || debounceTimer !== null) return;
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+      dirty = true;
+      return;
+    }
+    dirty = false;
+    debounceTimer = window.setTimeout(() => {
+      debounceTimer = null;
+      if (!cancelled) void load();
+    }, 600);
+  };
 
   // ครั้งแรกใช้ผลร่วมกับส่วนอื่นที่เพิ่งโหลด (แดชบอร์ด ฯลฯ) — ไม่ยิงคำขอซ้ำตอนเปิดหน้า
   void load(false);
@@ -433,20 +448,60 @@ export const subscribeActivities = (
   };
   activitySubscribers.add(listener);
 
+  // ฟังสัญญาณเรียลไทม์จาก realtimeSignals/activities (เมื่อแอดมินคนอื่นสร้าง/แก้/ลบ → อัปเดตทันที)
+  if (typeof window !== 'undefined') {
+    try {
+      let seenInitial = false;
+      unsubSignal = onSnapshot(
+        doc(db, 'realtimeSignals', 'activities'),
+        (snap) => {
+          if (snap.metadata.fromCache) return;
+          if (!seenInitial) {
+            seenInitial = true;
+            return;
+          }
+          scheduleFreshLoad();
+        },
+        () => {
+          /* fallback timer ด้านล่างจะทำงานแทนเมื่อเชื่อมต่อ Firestore ไม่ได้ */
+        }
+      );
+    } catch {
+      /* fallback timer ด้านล่างจะทำงานแทน */
+    }
+  }
+
+  const onVisible = () => {
+    if (typeof document !== 'undefined' && document.visibilityState === 'visible' && dirty) {
+      scheduleFreshLoad();
+    }
+  };
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', onVisible);
+  }
+
+  // poll สำรองทุก 2 นาที (แทน 20 วินาทีเดิม) เพราะมี event bus + Firestore realtime signal คอยอัปเดตทันทีแล้ว
   const timer =
     typeof window !== 'undefined'
       ? window.setInterval(() => {
           if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
           void load();
-        }, 20_000)
+        }, 120_000)
       : null;
 
   return () => {
     cancelled = true;
     activitySubscribers.delete(listener);
+    if (debounceTimer !== null && typeof window !== 'undefined') {
+      window.clearTimeout(debounceTimer);
+    }
     if (timer !== null && typeof window !== 'undefined') {
       window.clearInterval(timer);
     }
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', onVisible);
+    }
+    unsubSignal?.();
   };
 };
 

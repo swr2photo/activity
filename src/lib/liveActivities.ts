@@ -1,27 +1,32 @@
 /**
  * อัปเดตรายการกิจกรรมแบบเรียลไทม์บนหน้าสาธารณะจาก Neon PostgreSQL
  *
- * ใช้ delta polling ไปยัง GET /api/activities?since=<ms> ทุก 25 วินาทีเฉพาะเมื่อแท็บเปิดอยู่
- * - ดึงเฉพาะกิจกรรมที่มี updated_at ใหม่กว่าครั้งก่อน (payload เล็กมาก แทบเป็น 0 ถ้าไม่มีอะไรเปลี่ยน)
- * - ไม่โหลด Firebase SDK เข้าหน้าสาธารณะเลย
+ * ดึง delta จาก GET /api/activities?since=<ms> เมื่อได้รับสัญญาณเรียลไทม์ 'activities' (ผ่าน pokeActivityChanges)
+ * หรือรอบสำรองจาก useRealtimeSignal เฉพาะเมื่อแท็บเปิดอยู่ — ไม่ยิง poll ซ้ำทันทีหลัง SSR และไม่วนทุก 25 วินาทีโดยไม่จำเป็น
  */
 import type { ActivityListItem } from '@/lib/activitiesList';
 
 export type LiveStatus = 'connecting' | 'live' | 'offline';
 
-const POLL_INTERVAL_MS = 25_000;
-
 export function subscribeActivityChanges(
   sinceMs: number,
   onChange: (items: ActivityListItem[]) => void,
-  onStatus: (s: LiveStatus) => void
+  onStatus: (s: LiveStatus) => void,
+  { pollIntervalMs = 0, immediate = false }: { pollIntervalMs?: number; immediate?: boolean } = {}
 ): () => void {
   let cancelled = false;
   let cursor = sinceMs;
   let timer: number | null = null;
   let controller: AbortController | null = null;
 
-  onStatus('connecting');
+  const scheduleNext = () => {
+    if (cancelled || pollIntervalMs <= 0) return;
+    if (timer !== null) window.clearTimeout(timer);
+    timer = window.setTimeout(() => {
+      timer = null;
+      void poll();
+    }, pollIntervalMs);
+  };
 
   const poll = async () => {
     if (cancelled || document.visibilityState !== 'visible') return;
@@ -48,21 +53,26 @@ export function subscribeActivityChanges(
     } catch {
       if (!cancelled) onStatus('offline');
     } finally {
-      if (!cancelled) {
-        timer = window.setTimeout(poll, POLL_INTERVAL_MS);
-      }
+      scheduleNext();
     }
   };
 
-  // สัญญาณเรียลไทม์ (แอดมินแก้กิจกรรม) → ดึง delta ทันที ไม่ต้องรอรอบ 25 วินาที
+  // สัญญาณเรียลไทม์ (แอดมินแก้กิจกรรม) หรือรอบสำรอง → ดึง delta ทันที
   const onPoke = () => {
-    if (timer !== null) window.clearTimeout(timer);
-    timer = null;
+    if (timer !== null) {
+      window.clearTimeout(timer);
+      timer = null;
+    }
     void poll();
   };
   window.addEventListener(POKE_EVENT, onPoke);
 
-  void poll();
+  if (immediate) {
+    onStatus('connecting');
+    void poll();
+  } else {
+    scheduleNext();
+  }
 
   return () => {
     cancelled = true;

@@ -405,7 +405,7 @@ export default function RegisterClient({
   }, [activityCode, initialActivity, fetchActivityFromApi, normalizeApiActivity]);
 
   // อัปเดตข้อมูลกิจกรรมทั้งหมด (ชื่อ เวลา สถานที่ รอบย่อย แบบประเมิน จำนวนผู้เข้าร่วม ฯลฯ)
-  // ทันทีเมื่อแอดมินแก้ไข (สัญญาณเรียลไทม์ 'activities') + สำรองทุก 20 วินาทีเมื่อแท็บเปิดอยู่
+  // ทันทีเมื่อแอดมินแก้ไข (สัญญาณเรียลไทม์ 'activities') + สำรองทุก 2 นาทีเมื่อเชื่อมต่อสด (45 วิเมื่อออฟไลน์)
   const refreshActivity = useCallback(async () => {
     if (!activityCode) return;
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
@@ -419,13 +419,11 @@ export default function RegisterClient({
     }
   }, [activityCode, fetchActivityFromApi, normalizeApiActivity]);
 
-  useEffect(() => {
-    if (!activity?.activityCode) return;
-    const timer = window.setInterval(() => void refreshActivity(), 20_000);
-    return () => window.clearInterval(timer);
-  }, [activity?.activityCode, refreshActivity]);
-
-  useRealtimeSignal(['activities'], () => void refreshActivity(), { enabled: Boolean(activity?.activityCode), fallbackMs: 0, offlinePollMs: 0 });
+  useRealtimeSignal(['activities'], () => void refreshActivity(), {
+    enabled: Boolean(activity?.activityCode),
+    fallbackMs: 120_000,
+    offlinePollMs: 45_000,
+  });
 
   // Dynamic QR validation (ทำงานครั้งเดียว + จำสิทธิ์ claim 15 นาทีไว้ข้ามช่วงล็อกอิน)
   useEffect(() => {
