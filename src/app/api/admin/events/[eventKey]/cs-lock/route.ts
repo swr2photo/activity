@@ -1,9 +1,10 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { after, NextRequest, NextResponse } from 'next/server';
 import { ApiAuthError, verifyAdminToken } from '@/lib/apiAuth';
 import { DbNotConfiguredError } from '@/lib/db';
 import { getCsLockStatus, lockCsNumbers, unlockCsNumbers } from '@/lib/eventMatch';
 import { slugifyEventKey } from '@/lib/signup';
 import { publishEventForms } from '@/lib/realtime';
+import { triggerEventSheetAutoSync } from '@/lib/googleSheetsSync';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -38,6 +39,7 @@ export async function POST(req: NextRequest, { params }: Ctx) {
     const b = (await req.json().catch(() => ({}))) as { lock?: unknown };
     const status = b.lock === false ? await unlockCsNumbers(key) : await lockCsNumbers(key);
     await publishEventForms(key);
+    after(() => triggerEventSheetAutoSync(key));
     return NextResponse.json(status);
   } catch (err) {
     return fail(err);

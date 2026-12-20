@@ -21,6 +21,7 @@ import {
   type EventSheetSyncConfig,
 } from '@/lib/eventMasterSheet';
 import { extractSpreadsheetId, isManagedMasterTabName, type MasterWorkbook } from '@/lib/eventMasterSheetCore';
+import { syncSeniorCheckinSpreadsheetIfLinked } from '@/lib/seniorCheckinSheetSync';
 
 const SHEETS_SCOPES = [
   'https://www.googleapis.com/auth/spreadsheets',
@@ -445,7 +446,8 @@ export async function createAndSyncMasterSpreadsheet(
 
 /** ซิงก์ข้อมูลล่าสุดทุกแท็บไปยัง Google Sheet ที่ผูกไว้แล้ว (ไม่สร้างไฟล์ใหม่) */
 export async function syncMasterSpreadsheet(
-  eventKey: string
+  eventKey: string,
+  opts: { skipCompanion?: boolean } = {}
 ): Promise<{ config: EventSheetSyncConfig; workbook: MasterWorkbook }> {
   const cur = await getOrCreateEventSheetSync(eventKey);
   if (!cur.spreadsheetId) {
@@ -473,6 +475,10 @@ export async function syncMasterSpreadsheet(
       lastSyncError: null,
     });
     publishRealtime(RealtimeChannel.signupForms);
+    // ซิงก์ชีตเช็กอินพี่ฉลากควบคู่ไปด้วยเมื่อกดซิงก์ชีตรวมด้วยตนเอง (triggerEventSheetAutoSync รันคู่ขนานอยู่แล้ว)
+    if (!opts.skipCompanion) {
+      await syncSeniorCheckinSpreadsheet(eventKey).catch(() => {});
+    }
     return { config, workbook };
   } catch (err) {
     const message = formatGoogleApiError(err, readiness.serviceAccountEmail, readiness.projectId);
@@ -516,19 +522,31 @@ export async function linkMasterSpreadsheet(
   }
 }
 
+/** ซิงก์ชีตสถานะเช็กอินสำหรับพี่ฉลาก (ถ้างานนี้ผูกไว้ใน event_sheet_syncs ด้วยคีย์ `${eventKey}:senior-checkin`) */
+export async function syncSeniorCheckinSpreadsheet(eventKey: string) {
+  const readiness = getGoogleSheetsReadiness();
+  return syncSeniorCheckinSpreadsheetIfLinked(
+    eventKey,
+    async () => (await getAuthorizedClients(true)).sheets,
+    (err) => formatGoogleApiError(err, readiness.serviceAccountEmail, readiness.projectId)
+  );
+}
+
 /**
  * เรียกซิงก์อัตโนมัติแบบเบื้องหลัง (ใช้ร่วมกับ next/server `after()`)
- * รองรับส่งได้หลาย eventKey (เช่น ตอนย้ายฟอร์มข้ามงาน) และซิงก์ชีตรวม `_all` ด้วยเสมอ
+ * รองรับส่งได้หลาย eventKey (เช่น ตอนย้ายฟอร์มข้ามงาน) และซิงก์ชีตรวม `_all` + ชีตเช็กอินพี่ฉลากด้วยเสมอ
  * ไม่โยน error ออกไปรบกวนผู้ใช้หาก API ยังไม่พร้อม
  */
 export async function triggerEventSheetAutoSync(...eventKeys: Array<string | null | undefined>): Promise<void> {
-  const keys = Array.from(
-    new Set([...eventKeys.filter((k): k is string => Boolean(k && k.trim())), ALL_EVENTS_KEY])
+  const eventOnly = Array.from(
+    new Set(eventKeys.filter((k): k is string => Boolean(k && k.trim() && k.trim() !== ALL_EVENTS_KEY)))
   );
-  for (const key of keys) {
+  const keys = Array.from(new Set([...eventOnly, ALL_EVENTS_KEY]));
+
+  const syncMasterKey = async (key: string) => {
     try {
       const cfg = await getEventSheetSync(key);
-      if (!cfg || !cfg.spreadsheetId || !cfg.autoSync) continue;
+      if (!cfg || !cfg.spreadsheetId || !cfg.autoSync) return;
       // หากเพิ่งติด error ว่า API ถูกปิดอยู่ เว้นช่วงสั้น ๆ 60 วินาทีแล้วค่อยลองใหม่ (เมื่อเปิด API แล้วจะกลับมาซิงก์เองทันที)
       if (
         cfg.lastSyncStatus === 'error' &&
@@ -536,13 +554,19 @@ export async function triggerEventSheetAutoSync(...eventKeys: Array<string | nul
         /ยังไม่ได้เปิดใช้งาน Google Sheets API/i.test(cfg.lastSyncError) &&
         Date.now() - Date.parse(cfg.updatedAt) < 60_000
       ) {
-        continue;
+        return;
       }
-      await syncMasterSpreadsheet(key);
+      await syncMasterSpreadsheet(key, { skipCompanion: true });
     } catch {
       // บันทึกสถานะ error ไว้ใน event_sheet_syncs แล้ว ไม่ต้องโยนต่อ
     }
-  }
+  };
+
+  // ซิงก์ชีตเช็กอินพี่ฉลากแยกคู่ขนานด้วย เผื่อกรณีชีตรวมหลักยังไม่ผูกหรือปิด autoSync แต่ชีตพี่ฉลากเปิดไว้
+  await Promise.allSettled([
+    ...keys.map((key) => syncMasterKey(key)),
+    ...eventOnly.map((key) => syncSeniorCheckinSpreadsheet(key)),
+  ]);
 }
 
 export async function triggerEventSheetAutoSyncByFormId(formId: string): Promise<void> {
