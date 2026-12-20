@@ -23,6 +23,7 @@ import {
   PartyPopper,
   Pencil,
   Plus,
+  Printer,
   RefreshCw,
   RotateCcw,
   Save,
@@ -47,6 +48,10 @@ import { ContactAnswerLinks } from '@/components/event/ContactLinksBar';
 import { useRealtimeSignal } from '@/lib/useRealtimeSignal';
 import type { FormRole } from '@/lib/signup';
 import { buddyRoleLabel, DEFAULT_CLUE_WINDOW, pairLabels, type ClueWindow, type PairKind } from '@/lib/signupBuddy';
+import { guessNicknameQuestionId } from '@/lib/eventCardDesign';
+import { openBarcodeRosterPrint } from '@/lib/printBarcodeRoster';
+import { extractStudentId } from '@/lib/scan/studentCode';
+import BarcodeBadge from './BarcodeBadge';
 import { useConfirm } from '@/components/providers/ConfirmDialogProvider';
 import { PageHeader } from './shared/PageHeader';
 import { Card, CardContent } from '@/components/ui/card';
@@ -1455,6 +1460,78 @@ function Applicants({ form }: { form: AdminForm }) {
     ]);
   };
 
+  const nickQuestion = useMemo(() => {
+    const qid = guessNicknameQuestionId(form.form.questions);
+    return qid ? (form.form.questions.find((x) => x.id === qid) ?? null) : null;
+  }, [form.form.questions]);
+
+  const printBarcodeList = (picked?: AdminApplication[]) => {
+    if (!picked && filter === 'not_applied') {
+      openBarcodeRosterPrint(
+        notAppliedList.map((r) => ({
+          studentId: r.student_id,
+          name: `${r.title ?? ''}${r.first_name} ${r.last_name}`.trim(),
+          meta: r.linked ? 'เคยเข้าระบบแล้ว' : 'ยังไม่เคยเข้าระบบ',
+          scanCode: extractStudentId(r.student_id) ?? r.student_id,
+          barcodeLabel: r.student_id,
+        })),
+        {
+          title: `รายชื่อที่ยังไม่สมัคร (บาร์โค้ด) — ${form.title}`,
+          subtitle: `ตัวกรอง: ยังไม่สมัคร (${notAppliedList.length} คน)`,
+          showCheckColumn: true,
+        }
+      );
+      return;
+    }
+
+    const source = [...(picked ?? list)].sort((a, b) => {
+      const sa = a.studentId ?? 'zzzzzzzzzz';
+      const sb = b.studentId ?? 'zzzzzzzzzz';
+      if (sa !== sb) return sa.localeCompare(sb);
+      return `${a.firstName ?? ''} ${a.lastName ?? ''}`.localeCompare(`${b.firstName ?? ''} ${b.lastName ?? ''}`, 'th');
+    });
+    const roleText = form.role === 'participant' ? null : buddyRoleLabel(form.role, form.pairKind);
+    const filterName: Record<Filter, string> = {
+      all: 'สมัครแล้วทั้งหมด',
+      attending: 'เฉพาะผู้เข้าร่วม',
+      declined: 'ไม่เข้าร่วม',
+      approved: 'อนุมัติแล้ว',
+      submitted: 'รอตรวจ',
+      rejected: 'ไม่ผ่าน',
+      cancelled: 'ยกเลิกเอง',
+      not_applied: 'ยังไม่สมัคร',
+    };
+    openBarcodeRosterPrint(
+      source.map((a) => {
+        const nick = nickQuestion ? formatAnswerForDisplay(nickQuestion, a.answers[nickQuestion.id], a.otherAnswers[nickQuestion.id]).trim() || null : null;
+        const scanCode = a.checkinCode || (a.studentId ? extractStudentId(a.studentId) ?? a.studentId : null);
+        const note = !a.attending
+          ? 'ไม่เข้าร่วม'
+          : a.status === 'submitted'
+            ? 'รอตรวจ'
+            : a.status === 'rejected'
+              ? 'ไม่ผ่าน'
+              : a.status === 'cancelled'
+                ? 'ยกเลิก'
+                : null;
+        return {
+          studentId: a.studentId,
+          name: `${a.title ?? ''}${a.firstName ?? ''} ${a.lastName ?? ''}`.trim() || a.email || `#${a.id}`,
+          nickname: nick,
+          meta: roleText || a.email || null,
+          scanCode,
+          barcodeLabel: a.studentId || 'เช็กอิน',
+          checkedInAt: a.checkedInAt,
+          note,
+        };
+      }),
+      {
+        title: `ใบรายชื่อบาร์โค้ดเช็กอิน — ${form.title}`,
+        subtitle: picked ? `เลือกพิมพ์ ${source.length} คน` : `ตัวกรอง: ${filterName[filter]}`,
+      }
+    );
+  };
+
   if (apps === null) {
     return (
       <div className="space-y-2">
@@ -1550,6 +1627,10 @@ function Applicants({ form }: { form: AdminForm }) {
             <RefreshCw className="mi mi-spin h-4 w-4" />
             รีเฟรช
           </Button>
+          <Button variant="outline" onClick={() => printBarcodeList()} disabled={(filter === 'not_applied' ? notAppliedList.length : list.length) === 0} className="motion-trigger">
+            <Printer className="h-4 w-4 text-primary" />
+            ใบรายชื่อบาร์โค้ด
+          </Button>
           <Button variant="outline" onClick={exportCsv} className="motion-trigger text-emerald-600">
             <Download className="mi mi-bounce h-4 w-4" />
             CSV
@@ -1568,6 +1649,13 @@ function Applicants({ form }: { form: AdminForm }) {
           </Button>
           <Button size="sm" variant="ghost" disabled={busy} onClick={() => void setStatus([...selected], 'submitted')}>
             คืนเป็นรอตรวจ
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => printBarcodeList(list.filter((a) => selected.has(a.id)))}
+          >
+            <Printer className="h-3.5 w-3.5" /> พิมพ์บาร์โค้ด ({selected.size})
           </Button>
           <Button
             size="sm"
@@ -1702,6 +1790,19 @@ function Applicants({ form }: { form: AdminForm }) {
                           <span className="font-semibold text-foreground">หมายเหตุแอดมิน: </span>
                           {a.adminNote}
                         </p>
+                      )}
+                      {(a.checkinCode || a.studentId) && (
+                        <div className="flex flex-wrap items-center gap-3 rounded-xl border border-border/70 bg-muted/25 px-3 py-2">
+                          <BarcodeBadge
+                            code={a.checkinCode || (a.studentId ? extractStudentId(a.studentId) ?? a.studentId : null)}
+                            label={a.studentId || 'เช็กอิน'}
+                            barHeight={32}
+                          />
+                          <div className="min-w-0 text-xs text-muted-foreground">
+                            <p className="font-semibold text-foreground">บาร์โค้ดเช็กอิน (Code 128)</p>
+                            <p>สแกนจากหน้าจอนี้หรือกด “ใบรายชื่อบาร์โค้ด” เพื่อพิมพ์เช็กอินทั้งรายชื่อ</p>
+                          </div>
+                        </div>
                       )}
                       <div className="flex flex-wrap items-center gap-2 pt-1">
                         <Button size="sm" disabled={busy || a.status === 'approved'} onClick={() => void setStatus([a.id], 'approved')} className="h-8 bg-emerald-600 text-white hover:bg-emerald-700">

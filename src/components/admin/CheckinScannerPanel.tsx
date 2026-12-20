@@ -12,6 +12,7 @@ import {
   Maximize2,
   MonitorSmartphone,
   Minimize2,
+  Printer,
   RefreshCw,
   ScanLine,
   SwitchCamera,
@@ -23,6 +24,9 @@ import {
 import { adminFetchJson } from '@/lib/adminApiClient';
 import { createScanEngine, scanVideoConstraints, startScanLoop, type ScanEngine } from '@/lib/scan/scanEngine';
 import { formatThai } from '@/lib/datetime';
+import { formatCsNo } from '@/lib/signupBuddy';
+import { openBarcodeRosterPrint } from '@/lib/printBarcodeRoster';
+import { enqueueSnackbar } from '@/lib/toast';
 import { useRealtimeSignal } from '@/lib/useRealtimeSignal';
 import { cn } from '@/lib/utils';
 import { PageHeader } from './shared/PageHeader';
@@ -62,6 +66,20 @@ type Summary = {
   attending: number;
   checkedIn: number;
   recent: Array<Person & { checkedInAt: string }>;
+};
+type RosterEntry = {
+  appId: number;
+  formId: string;
+  formTitle: string;
+  eventKey: string | null;
+  role: string;
+  studentId: string | null;
+  name: string;
+  nickname: string | null;
+  csNo: number | null;
+  status: string;
+  checkedInAt: string | null;
+  scanCode: string;
 };
 type LogEntry = ScanResult & { id: number; code: string; at: number };
 
@@ -151,6 +169,7 @@ export default function CheckinScannerPanel() {
   const [summary, setSummary] = useState<Summary | null>(null);
   const [loadError, setLoadError] = useState('');
   const [loading, setLoading] = useState(false);
+  const [printingRoster, setPrintingRoster] = useState(false);
 
   const loadSummary = useCallback(
     () =>
@@ -408,6 +427,46 @@ export default function CheckinScannerPanel() {
     void loadSummary();
   };
 
+  // ── พิมพ์ใบรายชื่อพร้อมบาร์โค้ดเช็กอิน ──
+  const printBarcodeRoster = async () => {
+    setPrintingRoster(true);
+    try {
+      const qs = new URLSearchParams({ list: '1' });
+      if (formId) qs.set('formId', formId);
+      if (eventKey) qs.set('eventKey', eventKey);
+      const res = await adminFetchJson<{ roster: RosterEntry[] }>(`/api/admin/checkin?${qs}`);
+      const list = res.roster ?? [];
+      if (!list.length) {
+        enqueueSnackbar('ยังไม่มีรายชื่อผู้เข้าร่วมในขอบเขตที่เลือก', { variant: 'warning' });
+        return;
+      }
+      const multiForm = new Set(list.map((r) => r.formId)).size > 1;
+      const hasCs = list.some((r) => r.csNo != null);
+      openBarcodeRosterPrint(
+        list.map((r) => ({
+          badge: hasCs ? formatCsNo(r.csNo) || r.role : multiForm ? r.role : null,
+          studentId: r.studentId,
+          name: r.name,
+          nickname: r.nickname,
+          meta: multiForm ? r.formTitle : r.role,
+          scanCode: r.scanCode,
+          barcodeLabel: r.studentId || 'เช็กอิน',
+          checkedInAt: r.checkedInAt,
+          note: r.status === 'submitted' ? 'รออนุมัติ' : null,
+        })),
+        {
+          title: `ใบรายชื่อบาร์โค้ดเช็กอิน — ${kioskTitle}`,
+          subtitle: scope ? undefined : 'รวมทุกฟอร์มที่เปิดใช้งาน',
+          badgeHeader: hasCs ? 'คิว/บทบาท' : 'บทบาท',
+        }
+      );
+    } catch (e) {
+      enqueueSnackbar(errMsg(e, 'โหลดใบรายชื่อไม่สำเร็จ'), { variant: 'error' });
+    } finally {
+      setPrintingRoster(false);
+    }
+  };
+
   // ── พิมพ์/เครื่องสแกนแบบคีย์บอร์ด ──
   const [manual, setManual] = useState('');
   const onManualSubmit = (e: React.FormEvent) => {
@@ -484,10 +543,19 @@ export default function CheckinScannerPanel() {
                 <MonitorSmartphone className="mi mi-pop mr-2 h-4 w-4" />
                 เปิดตู้เช็กอินด้วยตนเอง
               </Button>
+              <Button
+                variant="outline"
+                onClick={() => void printBarcodeRoster()}
+                disabled={printingRoster || attending === 0}
+                className="motion-trigger"
+              >
+                <Printer className="mr-2 h-4 w-4" />
+                {printingRoster ? 'กำลังเตรียมใบรายชื่อ…' : 'พิมพ์ใบรายชื่อบาร์โค้ด'}
+              </Button>
               <span className="text-[11px] text-muted-foreground">
                 {scope
-                  ? 'จอเต็ม ให้ผู้เข้าร่วมสแกนบัตรเอง · เลือกธีมได้ (คริสต์มาส, ปีใหม่ ฯลฯ) · ชื่อบนจอถูกปิดบัง (PDPA)'
-                  : 'ตู้เดียวรับได้ทุกงาน · เลือกธีมได้ · ชื่อบนจอถูกปิดบัง (PDPA)'}
+                  ? 'จอเต็ม ให้ผู้เข้าร่วมสแกนบัตรเอง · หรือพิมพ์ใบรายชื่อพร้อมบาร์โค้ดให้แอดมินยิงสแกนเช็กอินได้ทันที'
+                  : 'ตู้เดียวรับได้ทุกงาน · หรือพิมพ์ใบรายชื่อพร้อมบาร์โค้ดเช็กอินทุกคน'}
               </span>
             </div>
           </div>

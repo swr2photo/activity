@@ -10,10 +10,12 @@
 import 'server-only';
 import { after } from 'next/server';
 import { getSql } from '@/lib/db';
-import { getCardDesign, verifyCardToken } from '@/lib/eventCard';
+import { getCardDesign, makeCardToken, verifyCardToken } from '@/lib/eventCard';
 import { loadSpecialCard, verifySpecialCardToken } from '@/lib/specialCards';
 import { extractStudentId } from '@/lib/scan/studentCode';
-import { ROLE_LABEL } from '@/lib/eventCardDesign';
+import { guessNicknameQuestionId, ROLE_LABEL } from '@/lib/eventCardDesign';
+import { formatAnswerForDisplay, type SurveyAnswerValue, type SurveyQuestion } from '@/lib/surveyModel';
+import { getEventCsNumbers } from '@/lib/eventMatch';
 import { publishRealtime, RealtimeChannel } from '@/lib/realtime';
 import { getAdminDb, FieldValue, isFirebaseAdminConfigured } from '@/lib/firebaseAdmin';
 
@@ -423,4 +425,107 @@ export async function checkinSummary(scope: CheckinScope) {
     checkedIn: Number(stats?.checked_in) || 0,
     recent: recent.map((r) => ({ ...toPerson(r), checkedInAt: iso(r.checked_in_at)! })) as CheckinRecent[],
   };
+}
+
+export type CheckinRosterEntry = {
+  appId: number;
+  formId: string;
+  formTitle: string;
+  eventKey: string | null;
+  role: string;
+  roleKey: keyof typeof ROLE_LABEL;
+  studentId: string | null;
+  name: string;
+  nickname: string | null;
+  csNo: number | null;
+  status: string;
+  checkedInAt: string | null;
+  /** รหัสสำหรับบาร์โค้ด Code 128: รหัสนักศึกษา 8–12 หลัก หรือ token บัตร (สำหรับผู้ไม่มีรหัสนักศึกษาตัวเลข) */
+  scanCode: string;
+};
+
+/** รายชื่อผู้เข้าร่วมทั้งหมดในขอบเขตที่เลือก พร้อมรหัสสแกนเช็กอิน (ใช้พิมพ์ใบรายชื่อบาร์โค้ด) */
+export async function listCheckinRoster(scope: CheckinScope): Promise<CheckinRosterEntry[]> {
+  type RosterRow = Row & {
+    answers: Record<string, SurveyAnswerValue> | null;
+    other_answers: Record<string, string> | null;
+    form_json: { questions?: SurveyQuestion[] } | null;
+  };
+  const sql = getSql();
+  const formId = scope.formId ?? null;
+  const eventKey = scope.eventKey ?? null;
+  const rows = (await sql`
+    select a.id, a.form_id, a.student_id, a.title, a.first_name, a.last_name, a.status, a.attending,
+           a.checked_in_at, a.answers, a.other_answers,
+           f.title as form_title, f.role as form_role, f.event_key, f.form as form_json
+    from signup_applications a join signup_forms f on f.id = a.form_id
+    where a.attending and a.status not in ('cancelled', 'rejected')
+      and (${formId}::uuid is null or a.form_id = ${formId}::uuid)
+      and (${eventKey}::text is null or f.event_key = ${eventKey})
+    order by f.title asc, a.student_id asc nulls last, a.first_name asc, a.id asc
+    limit 5000
+  `) as RosterRow[];
+
+  const eventKeys = Array.from(new Set(rows.map((r) => r.event_key).filter((k): k is string => Boolean(k))));
+  const csByEvent = new Map<string, Map<number, number>>();
+  await Promise.all(
+    eventKeys.map(async (k) => {
+      const m = await getEventCsNumbers(k).catch(() => new Map<number, number>());
+      csByEvent.set(k, m);
+    })
+  );
+
+  // เก็บคำถามชื่อเล่นต่อฟอร์มไว้ครั้งเดียว
+  const nickQByForm = new Map<string, SurveyQuestion | null>();
+  const getNickQ = (r: RosterRow) => {
+    if (nickQByForm.has(r.form_id)) return nickQByForm.get(r.form_id)!;
+    const qs = Array.isArray(r.form_json?.questions) ? r.form_json!.questions! : [];
+    const qid = guessNicknameQuestionId(qs);
+    const q = qid ? (qs.find((x) => x.id === qid) ?? null) : null;
+    nickQByForm.set(r.form_id, q);
+    return q;
+  };
+
+  const roleOrder: Record<string, number> = { junior: 0, senior: 1, participant: 2 };
+  const entries: CheckinRosterEntry[] = rows.map((r) => {
+    const appId = Number(r.id);
+    const nickQ = getNickQ(r);
+    const nickname = nickQ
+      ? formatAnswerForDisplay(nickQ, r.answers?.[nickQ.id], r.other_answers?.[nickQ.id]).trim() || null
+      : null;
+    const csNo = r.event_key && r.form_role === 'junior' ? (csByEvent.get(r.event_key)?.get(appId) ?? null) : null;
+    const numericSid = r.student_id ? extractStudentId(r.student_id) : null;
+    return {
+      appId,
+      formId: r.form_id,
+      formTitle: r.form_title,
+      eventKey: r.event_key,
+      role: ROLE_LABEL[r.form_role] ?? 'ผู้เข้าร่วม',
+      roleKey: r.form_role,
+      studentId: r.student_id,
+      name: `${r.title ?? ''}${r.first_name ?? ''} ${r.last_name ?? ''}`.trim() || '(ไม่ระบุชื่อ)',
+      nickname,
+      csNo,
+      status: r.status,
+      checkedInAt: iso(r.checked_in_at),
+      scanCode: numericSid ?? makeCardToken(appId),
+    };
+  });
+
+  entries.sort((a, b) => {
+    const ro = (roleOrder[a.roleKey] ?? 9) - (roleOrder[b.roleKey] ?? 9);
+    if (ro !== 0) return ro;
+    if (a.formTitle !== b.formTitle) return a.formTitle.localeCompare(b.formTitle, 'th');
+    if (a.csNo != null || b.csNo != null) {
+      const ca = a.csNo ?? Number.MAX_SAFE_INTEGER;
+      const cb = b.csNo ?? Number.MAX_SAFE_INTEGER;
+      if (ca !== cb) return ca - cb;
+    }
+    const sa = a.studentId ?? 'zzzzzzzzzz';
+    const sb = b.studentId ?? 'zzzzzzzzzz';
+    if (sa !== sb) return sa.localeCompare(sb);
+    return a.name.localeCompare(b.name, 'th');
+  });
+
+  return entries;
 }

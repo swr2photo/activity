@@ -2,7 +2,7 @@
 'use client';
 import React, { useEffect, useMemo, useState, useCallback } from 'react';
 import {
-  Download, RefreshCw, Trash2, Eye, Search, Calendar,
+  Download, RefreshCw, Trash2, Eye, Search, Calendar, Printer,
   Activity, Bell, FileText, ChevronDown, CheckSquare, Settings2, Trash,
   AlertTriangle, MapPin, Globe, Mail
 } from 'lucide-react';
@@ -36,6 +36,8 @@ import { useConfirm } from '@/components/providers/ConfirmDialogProvider';
 import { Label } from '@/components/ui/label';
 import { PageHeader } from './shared/PageHeader';
 import { DateTimeField } from '@/components/ui/date-time-field';
+import { openBarcodeRosterPrint } from '@/lib/printBarcodeRoster';
+import { extractStudentId } from '@/lib/scan/studentCode';
 
 // --- Types ---
 interface FilterState {
@@ -521,6 +523,35 @@ const AdminAttendancePanel: React.FC<Props> = ({
     setSelected(prev => prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]);
   };
 
+  const printBarcodeList = () => {
+    if (!filteredRecords.length) return;
+    const actTitle = fixedActivityName
+      ? fixedActivityName
+      : filters.activities.length === 1
+        ? activityNameByCode[filters.activities[0]] || filters.activities[0]
+        : 'ทุกกิจกรรม';
+    openBarcodeRosterPrint(
+      filteredRecords.map((r) => {
+        const sid = (r.studentId || '').trim();
+        const code = extractStudentId(sid) ?? (sid && /^[\x20-\x7E]{1,64}$/.test(sid) ? sid : null);
+        return {
+          studentId: sid || null,
+          name: `${r.firstName || ''} ${r.lastName || ''}`.trim() || r.email || sid || '-',
+          meta: [r.faculty, r.department ? getDepartmentLabel(normalizeDepartment(r.department)) : null, !fixedActivityCode ? activityNameByCode[r.activityCode] || r.activityCode : null]
+            .filter(Boolean)
+            .join(' · '),
+          scanCode: code,
+          barcodeLabel: sid || undefined,
+          checkedInAt: r.timestamp instanceof Date ? r.timestamp.toISOString() : null,
+        };
+      }),
+      {
+        title: `ใบรายชื่อบาร์โค้ด — ${actTitle}`,
+        subtitle: `แสดง ${filteredRecords.length} รายการ`,
+      }
+    );
+  };
+
   return (
     <div className="space-y-6 relative w-full min-w-0 max-w-full overflow-x-hidden">
       {progress > 0 && (
@@ -584,6 +615,10 @@ const AdminAttendancePanel: React.FC<Props> = ({
               <div className="flex gap-2">
                 <Button variant="outline" className="flex-1" onClick={() => { setOffset(0); loadData(false); }} disabled={loading}>
                   <RefreshCw className={cn("h-4 w-4 mr-2", loading && "animate-spin")} /> โหลด
+                </Button>
+                <Button variant="outline" onClick={printBarcodeList} disabled={!filteredRecords.length} title="พิมพ์ใบรายชื่อพร้อมบาร์โค้ด Code 128">
+                  <Printer className="h-4 w-4 sm:mr-1.5" />
+                  <span className="hidden sm:inline">บาร์โค้ด</span>
                 </Button>
                 {canExport && (
                   <Button variant="default" className="flex-1 bg-emerald-600 hover:bg-emerald-700" onClick={() => setExportOpen(true)}>

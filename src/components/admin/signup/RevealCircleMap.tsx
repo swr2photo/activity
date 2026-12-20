@@ -11,6 +11,7 @@ import { CircleDot, Download, List, Map as MapIcon, Printer, UserX } from 'lucid
 import { enqueueSnackbar } from '@/lib/toast';
 import { formatThai } from '@/lib/datetime';
 import { formatCsNo } from '@/lib/signupBuddy';
+import { code128SvgString } from '@/lib/scan/code128Encode';
 import { buildRevealPlan, ringLabel, slotAngle, type RevealCall, type RevealPair, type RevealPlan } from '@/lib/revealPlan';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
@@ -25,32 +26,48 @@ const who = (c: RevealCall) => c.pair.nickname || c.pair.juniorName;
 const spot = (c: RevealCall, rings: number) => `จุด ${c.slot} · ${ringLabel(c.ring, rings)}`;
 
 function printSheet(title: string, plan: RevealPlan, withSenior: boolean) {
-  const w = window.open('', '_blank', 'width=1000,height=1000');
+  const w = window.open('', '_blank', 'width=1060,height=1000');
   if (!w) {
     enqueueSnackbar('เบราว์เซอร์บล็อกหน้าต่างพิมพ์ — อนุญาตป๊อปอัปแล้วลองใหม่', { variant: 'warning' });
     return;
   }
   const rings = plan.juniorRings;
   const rows = plan.calls
-    .map(
-      (c) =>
-        `<tr class="${c.shared ? 'sh' : ''}"><td class="n">${c.callNo}</td><td class="cs">${esc(formatCsNo(c.pair.csNo) ?? '—')}</td><td class="nick">${esc(c.pair.nickname || '')}</td><td>${esc(c.pair.juniorName)}</td><td class="pos">${c.shared ? '★ ' : ''}${esc(spot(c, rings))}</td>${withSenior ? `<td>${esc(c.pair.seniorName)}</td>` : ''}<td class="chk"></td></tr>`
-    )
+    .map((c) => {
+      const sid = (c.pair.juniorSid ?? '').trim();
+      const bc = sid
+        ? code128SvgString(sid, { barHeight: 32, quietModules: 10, padY: 2, label: sid, className: 'bc-svg' })
+        : '';
+      return `<tr class="${c.shared ? 'sh' : ''}"><td class="n">${c.callNo}</td><td class="cs">${esc(formatCsNo(c.pair.csNo) ?? '—')}</td><td class="nick">${esc(c.pair.nickname || '')}</td><td>${esc(c.pair.juniorName)}</td><td class="pos">${c.shared ? '★ ' : ''}${esc(spot(c, rings))}</td>${withSenior ? `<td>${esc(c.pair.seniorName)}</td>` : ''}<td class="bc">${bc || '—'}</td><td class="chk"></td></tr>`;
+    })
     .join('');
   w.document.write(`<!doctype html><html lang="th"><head><meta charset="utf-8"><title>${esc(title)}</title>
 <style>
-  body{font-family:'Sarabun','Noto Sans Thai',Tahoma,sans-serif;margin:22px;color:#0f172a}
+  @page{size:A4 portrait;margin:10mm 10mm}
+  body{font-family:'Sarabun','Noto Sans Thai',Tahoma,sans-serif;margin:20px;color:#0f172a}
+  .bar{display:flex;align-items:center;gap:12px;margin-bottom:12px;padding:8px 12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;font-size:13px}
+  .bar label{display:inline-flex;align-items:center;gap:6px;font-weight:700;cursor:pointer}
+  .bar button{margin-left:auto;border:0;border-radius:8px;background:#2563eb;color:#fff;padding:7px 14px;font-family:inherit;font-size:13px;font-weight:700;cursor:pointer}
   h1{font-size:19px;margin:0 0 4px} p{margin:0 0 12px;color:#475569;font-size:12px}
-  table{width:100%;border-collapse:collapse;font-size:14px}
-  th,td{border:1px solid #cbd5e1;padding:6px 9px;text-align:left}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  thead{display:table-header-group}
+  th,td{border:1px solid #cbd5e1;padding:5px 7px;text-align:left;vertical-align:middle}
   th{background:#f1f5f9;font-size:11px}
-  td.n{width:42px;text-align:center;font-weight:700} td.cs{font-weight:800;font-size:16px;width:66px;font-family:ui-monospace,Consolas,monospace}
-  td.nick{font-weight:700;width:110px} td.pos{width:150px;font-weight:700} td.chk{width:44px}
-  tr.sh td{background:#fff7ed} tr{break-inside:avoid}
+  td.n{width:38px;text-align:center;font-weight:700} td.cs{font-weight:800;font-size:15px;width:58px;font-family:ui-monospace,Consolas,monospace}
+  td.nick{font-weight:700;width:96px} td.pos{width:136px;font-weight:700} td.chk{width:38px}
+  td.bc{width:170px;text-align:center;background:#fff;padding:3px 5px}
+  .bc-svg{display:block;margin:0 auto;width:158px;max-width:100%;height:42px}
+  tr.sh td{background:#fff7ed} tr.sh td.bc{background:#fff} tr{break-inside:avoid}
+  body.hide-bc th.bc-col,body.hide-bc td.bc{display:none}
+  @media print{body{margin:0}.no-print{display:none!important}}
 </style></head><body>
+<div class="bar no-print">
+  <label><input type="checkbox" checked onchange="document.body.classList.toggle('hide-bc',!this.checked)"> แสดงบาร์โค้ดเช็กอิน (Code 128)</label>
+  <button type="button" onclick="window.print()">พิมพ์ / บันทึก PDF</button>
+</div>
 <h1>${esc(title)}</h1>
 <p>พิมพ์เมื่อ ${esc(formatThai(new Date(), { dateStyle: 'medium', timeStyle: 'short' }))} · เรียก ${plan.calls.length} คน · ★ = พี่ได้น้องหลายคน (เรียกก่อน ยืนแนวเดียวกัน: น้องคนแรกวงใน คนถัดไปวงนอก พี่วงนอกสุด)${withSenior ? ' · <b>มีชื่อพี่ — สำหรับทีมงานเท่านั้น</b>' : ''}</p>
-<table><thead><tr><th>ลำดับ</th><th>คิว</th><th>ชื่อเล่น</th><th>ชื่อ-นามสกุล</th><th>ตำแหน่งยืน</th>${withSenior ? '<th>พี่</th>' : ''}<th>✓</th></tr></thead><tbody>${rows}</tbody></table>
+<table><thead><tr><th>ลำดับ</th><th>คิว</th><th>ชื่อเล่น</th><th>ชื่อ-นามสกุล</th><th>ตำแหน่งยืน</th>${withSenior ? '<th>พี่</th>' : ''}<th class="bc-col" style="text-align:center">บาร์โค้ด</th><th>✓</th></tr></thead><tbody>${rows}</tbody></table>
 <script>window.onload=function(){window.print()}</script></body></html>`);
   w.document.close();
 }

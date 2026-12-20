@@ -3,6 +3,8 @@ import crypto from 'node:crypto';
 import { ApiAuthError, verifyAdminToken } from '@/lib/apiAuth';
 import { DbNotConfiguredError, getSql } from '@/lib/db';
 import { mapApplication, mapForm } from '@/lib/signup';
+import { makeCardToken } from '@/lib/eventCard';
+import { extractStudentId } from '@/lib/scan/studentCode';
 import { notifySignupSubmitted } from '@/lib/userNotify';
 import { getEffectiveRosterCohorts, matchesFacultyCode, normalizeEligibilityRules } from '@/lib/signupEligibility';
 import { publishRealtime, RealtimeChannel } from '@/lib/realtime';
@@ -64,7 +66,13 @@ export async function GET(req: NextRequest, { params }: Ctx) {
       return true;
     });
 
-    return NextResponse.json({ applications: apps.map(mapApplication), notApplied });
+    const applications = apps.map((row) => {
+      const a = mapApplication(row);
+      const numericSid = a.studentId ? extractStudentId(a.studentId) : null;
+      return { ...a, checkinCode: numericSid ?? makeCardToken(a.id) };
+    });
+
+    return NextResponse.json({ applications, notApplied });
   } catch (err) {
     return fail(err);
   }

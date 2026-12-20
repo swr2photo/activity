@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { Database, Download, GraduationCap, Pencil, RefreshCw, Search, Trash2, UserCheck, UserPlus, UserX, Users } from 'lucide-react';
+import { Database, Download, GraduationCap, Pencil, Printer, RefreshCw, Search, Trash2, UserCheck, UserPlus, UserX, Users } from 'lucide-react';
 import { adminAuth } from '@/lib/firebaseAdminClient';
 import { cn } from '@/lib/utils';
 import { formatThai } from '@/lib/datetime';
@@ -16,6 +16,7 @@ import { useConfirm } from '@/components/providers/ConfirmDialogProvider';
 import { logAdminEvent } from '@/lib/adminFirebase';
 import RosterEditDialog, { type RosterRowLite } from './RosterEditDialog';
 import { useRealtimeSignal } from '@/lib/useRealtimeSignal';
+import { openBarcodeRosterPrint } from '@/lib/printBarcodeRoster';
 
 type Row = {
   student_id: string;
@@ -184,6 +185,24 @@ export default function RosterPanel() {
     URL.revokeObjectURL(url);
   };
 
+  const printBarcodeRoster = () => {
+    if (!data?.rows.length) return;
+    const statusLabel = status === 'linked' ? 'เข้าระบบแล้ว' : status === 'unlinked' ? 'ยังไม่เข้าระบบ' : 'ทั้งหมด';
+    openBarcodeRosterPrint(
+      data.rows.map((r) => ({
+        studentId: r.student_id,
+        name: `${r.title ?? ''}${r.first_name} ${r.last_name}`.trim(),
+        meta: r.department || (r.cohort ? `รุ่น ${r.cohort}` : null),
+        scanCode: r.student_id,
+        barcodeLabel: r.student_id,
+      })),
+      {
+        title: `ใบรายชื่อนักศึกษาพร้อมบาร์โค้ด${cohort ? ` — รหัส ${cohort}` : ' (ทุกรุ่น)'}`,
+        subtitle: `ตัวกรอง: ${statusLabel}${debouncedQ ? ` · ค้นหา “${debouncedQ}”` : ''}`,
+      }
+    );
+  };
+
   if (!loading && data && !data.configured) {
     return (
       <Card className="overflow-hidden rounded-3xl">
@@ -299,6 +318,10 @@ export default function RosterPanel() {
             <Button variant="outline" onClick={() => void load()} disabled={refreshing} className="motion-trigger">
               <RefreshCw className={cn('mi mi-spin h-4 w-4', refreshing && 'animate-spin')} />
               รีเฟรช
+            </Button>
+            <Button variant="outline" onClick={printBarcodeRoster} disabled={!data?.rows.length} className="motion-trigger">
+              <Printer className="h-4 w-4 text-primary" />
+              พิมพ์บาร์โค้ด
             </Button>
             <Button variant="outline" onClick={exportCsv} disabled={!data?.rows.length} className="motion-trigger text-emerald-600">
               <Download className="mi mi-bounce h-4 w-4" />

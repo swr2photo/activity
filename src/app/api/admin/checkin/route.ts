@@ -4,6 +4,7 @@ import { DbNotConfiguredError } from '@/lib/db';
 import {
   checkinSummary,
   listCheckinEvents,
+  listCheckinRoster,
   scanCheckIn,
   undoCheckIn,
   type CheckinScope,
@@ -40,12 +41,16 @@ const fail = (err: unknown) => {
   return NextResponse.json({ error: 'เกิดข้อผิดพลาด' }, { status: 500 });
 };
 
-/** GET ?formId=|eventKey= — รายการงาน + สถิติ + เช็กอินล่าสุด */
+/** GET ?formId=|eventKey= — รายการงาน + สถิติ + เช็กอินล่าสุด (&list=1 คืนใบรายชื่อพร้อมรหัสสแกนสำหรับแอดมินพิมพ์บาร์โค้ด) */
 export async function GET(req: NextRequest) {
   try {
     await verifyAdminToken(req, { requiredPermission: 'checkin_scan' });
     const sp = req.nextUrl.searchParams;
     const scope = readScope(sp.get('formId'), sp.get('eventKey'));
+    if (sp.get('list') === '1' && sp.get('mask') !== '1') {
+      const roster = await listCheckinRoster(scope);
+      return NextResponse.json({ roster }, { headers: { 'Cache-Control': 'no-store' } });
+    }
     const [events, summary] = await Promise.all([listCheckinEvents(), checkinSummary(scope)]);
     if (sp.get('mask') === '1') {
       return NextResponse.json(

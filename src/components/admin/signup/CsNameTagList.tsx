@@ -11,6 +11,7 @@ import { Download, ListOrdered, Lock, Printer, Unlock } from 'lucide-react';
 import { enqueueSnackbar } from '@/lib/toast';
 import { formatThai } from '@/lib/datetime';
 import { formatCsNo } from '@/lib/signupBuddy';
+import { code128SvgString } from '@/lib/scan/code128Encode';
 import { useConfirm } from '@/components/providers/ConfirmDialogProvider';
 import { Button } from '@/components/ui/button';
 import { api, downloadCsv, Group } from './shared';
@@ -20,32 +21,49 @@ type LockStatus = { locked: number; lockedAt: string | null };
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 
-/** เปิดหน้าพิมพ์ (ตารางตัวใหญ่ อ่านง่าย ไม่มีชื่อพี่ — กันเฉลยก่อนเวลา) */
+/** เปิดหน้าพิมพ์ (ตารางตัวใหญ่ อ่านง่าย พร้อมบาร์โค้ด Code 128 เช็กอิน และไม่มีชื่อพี่ — กันเฉลยก่อนเวลา) */
 function printList(title: string, rows: CsRow[]) {
-  const w = window.open('', '_blank', 'width=900,height=1000');
+  const w = window.open('', '_blank', 'width=980,height=1000');
   if (!w) {
     enqueueSnackbar('เบราว์เซอร์บล็อกหน้าต่างพิมพ์ — อนุญาตป๊อปอัปแล้วลองใหม่', { variant: 'warning' });
     return;
   }
   const body = rows
-    .map(
-      (r) =>
-        `<tr><td class="cs">${esc(formatCsNo(r.csNo) ?? '—')}</td><td class="nick">${esc(r.nickname || '')}</td><td>${esc(r.name)}</td><td class="sid">${esc(r.studentId ?? '')}</td><td class="chk"></td></tr>`
-    )
+    .map((r) => {
+      const sid = (r.studentId ?? '').trim();
+      const bc = sid
+        ? code128SvgString(sid, { barHeight: 34, quietModules: 10, padY: 2, label: sid, className: 'bc-svg' })
+        : '';
+      return `<tr><td class="cs">${esc(formatCsNo(r.csNo) ?? '—')}</td><td class="nick">${esc(r.nickname || '')}</td><td>${esc(r.name)}</td><td class="sid">${esc(sid)}</td><td class="bc">${bc || '—'}</td><td class="chk"></td></tr>`;
+    })
     .join('');
   w.document.write(`<!doctype html><html lang="th"><head><meta charset="utf-8"><title>${esc(title)}</title>
 <style>
-  body{font-family:'Sarabun','Noto Sans Thai',Tahoma,sans-serif;margin:24px;color:#0f172a}
-  h1{font-size:20px;margin:0 0 4px} p{margin:0 0 14px;color:#475569;font-size:12px}
-  table{width:100%;border-collapse:collapse;font-size:15px}
-  th,td{border:1px solid #cbd5e1;padding:7px 10px;text-align:left}
-  th{background:#f1f5f9;font-size:12px;text-transform:uppercase;letter-spacing:.05em}
-  td.cs{font-weight:800;font-size:18px;width:70px;font-family:ui-monospace,Consolas,monospace}
-  td.nick{font-weight:700;width:120px} td.sid{font-family:ui-monospace,Consolas,monospace;width:120px} td.chk{width:60px}
+  @page{size:A4 portrait;margin:10mm 11mm}
+  body{font-family:'Sarabun','Noto Sans Thai',Tahoma,sans-serif;margin:20px;color:#0f172a}
+  .bar{display:flex;align-items:center;gap:12px;margin-bottom:12px;padding:8px 12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;font-size:13px}
+  .bar label{display:inline-flex;align-items:center;gap:6px;font-weight:700;cursor:pointer}
+  .bar button{margin-left:auto;border:0;border-radius:8px;background:#2563eb;color:#fff;padding:7px 14px;font-family:inherit;font-size:13px;font-weight:700;cursor:pointer}
+  h1{font-size:20px;margin:0 0 4px} p{margin:0 0 12px;color:#475569;font-size:12px}
+  table{width:100%;border-collapse:collapse;font-size:14px}
+  thead{display:table-header-group}
+  th,td{border:1px solid #cbd5e1;padding:6px 8px;text-align:left;vertical-align:middle}
+  th{background:#f1f5f9;font-size:11px;text-transform:uppercase;letter-spacing:.04em}
+  td.cs{font-weight:800;font-size:17px;width:62px;font-family:ui-monospace,Consolas,monospace}
+  td.nick{font-weight:700;width:100px} td.sid{font-family:ui-monospace,Consolas,monospace;width:104px;font-size:13px}
+  td.bc{width:186px;text-align:center;background:#fff;padding:4px 6px}
+  .bc-svg{display:block;margin:0 auto;width:172px;max-width:100%;height:46px}
+  td.chk{width:46px}
   tr{break-inside:avoid}
+  body.hide-bc th.bc-col,body.hide-bc td.bc{display:none}
+  @media print{body{margin:0}.no-print{display:none!important}}
 </style></head><body>
-<h1>${esc(title)}</h1><p>พิมพ์เมื่อ ${esc(formatThai(new Date(), { dateStyle: 'medium', timeStyle: 'short' }))} · ${rows.length} คน · ช่องขวาสุดไว้ติ๊กเมื่อเขียนป้ายแล้ว</p>
-<table><thead><tr><th>คิว</th><th>ชื่อเล่น</th><th>ชื่อ-นามสกุล</th><th>รหัส</th><th>✓</th></tr></thead><tbody>${body}</tbody></table>
+<div class="bar no-print">
+  <label><input type="checkbox" checked onchange="document.body.classList.toggle('hide-bc',!this.checked)"> แสดงบาร์โค้ดเช็กอิน (Code 128)</label>
+  <button type="button" onclick="window.print()">พิมพ์ / บันทึก PDF</button>
+</div>
+<h1>${esc(title)}</h1><p>พิมพ์เมื่อ ${esc(formatThai(new Date(), { dateStyle: 'medium', timeStyle: 'short' }))} · ${rows.length} คน · สแกนบาร์โค้ดเช็กอินได้ทันที · ช่องขวาสุดไว้ติ๊กเมื่อเขียนป้ายแล้ว</p>
+<table><thead><tr><th>คิว</th><th>ชื่อเล่น</th><th>ชื่อ-นามสกุล</th><th>รหัส</th><th class="bc-col" style="text-align:center">บาร์โค้ดเช็กอิน</th><th>✓</th></tr></thead><tbody>${body}</tbody></table>
 <script>window.onload=function(){window.print()}</script></body></html>`);
   w.document.close();
 }
@@ -121,7 +139,7 @@ export default function CsNameTagList({ eventKey, rows, juniorLabel, onChanged }
 
       <div className="mb-3 flex flex-wrap gap-2">
         <Button variant="outline" onClick={() => printList(title, sorted)} disabled={!sorted.length}>
-          <Printer className="h-4 w-4" /> พิมพ์รายชื่อ
+          <Printer className="h-4 w-4" /> พิมพ์รายชื่อ (พร้อมบาร์โค้ด)
         </Button>
         <Button
           variant="outline"

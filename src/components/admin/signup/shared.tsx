@@ -10,7 +10,7 @@ import type { SignupApplication, SignupForm } from '@/lib/signup';
 export type FormStatus = 'open' | 'upcoming' | 'closed' | 'full';
 export type AppStatus = SignupApplication['status'];
 export type AdminForm = SignupForm & { activeCount?: number; declinedCount?: number; status?: FormStatus };
-export type AdminApplication = Omit<SignupApplication, 'formId'>;
+export type AdminApplication = Omit<SignupApplication, 'formId'> & { checkinCode?: string };
 
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const token = await adminAuth.currentUser?.getIdToken();
