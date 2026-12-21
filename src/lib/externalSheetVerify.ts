@@ -1,23 +1,40 @@
 /**
- * ตรวจสถานะการส่งแบบประเมินแบบ 2 ทางผ่าน Google Sheet เก็บคำตอบของฟอร์มภายนอก (2-Way Verification)
- * แค่เจ้าของ Google Form แชร์ชีตเก็บคำตอบให้ Service Account (Viewer/Reader) ระบบจะตรวจเทียบ รหัสนักศึกษา / อีเมล ได้ทันที
+ * อ่านและตรวจสถานะ/นำเข้าคำตอบจาก Google Sheet เก็บคำตอบของฟอร์มภายนอก
+ * แค่เจ้าของ Google Form / ชีต แชร์สิทธิ์อ่าน (Viewer) ให้ Service Account ระบบจะอ่านหัวคำถาม + คำตอบของทุกคนได้ทันที
+ * ใช้ได้ทั้งกรณี 2-Way Verification และกรณีย้อนหลังเมื่อแบบฟอร์มปิดรับคำตอบไปแล้ว
  */
 import 'server-only';
 import { extractSpreadsheetId } from '@/lib/eventMasterSheetCore';
-import { getAuthorizedSheetsClient } from '@/lib/googleSheetsSync';
+import { getAuthorizedSheetsClient, getGoogleSheetsReadiness } from '@/lib/googleSheetsSync';
+import {
+  parseExternalResponseSheetRows,
+  type ParsedResponseSheet,
+} from '@/lib/externalSurveyCore';
 
 export interface SheetIdentityIndex {
   spreadsheetId: string;
   sheetTitle: string;
+  serviceAccountEmail: string;
   rowCount: number;
   studentIds: Set<string>;
   emails: Set<string>;
 }
 
+export interface SheetFullData extends SheetIdentityIndex {
+  firstTabTitle: string;
+  headers: string[];
+  rows: string[][];
+  parsed: ParsedResponseSheet;
+}
+
 const STUDENT_ID_RE = /\b(\d{8,12})\b/g;
 const EMAIL_RE = /([a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,})/gi;
 
-export async function readExternalResponseSheetIdentities(sheetUrlOrId: string): Promise<SheetIdentityIndex> {
+export function getResponseSheetServiceAccountEmail(): string | null {
+  return getGoogleSheetsReadiness().serviceAccountEmail;
+}
+
+export async function readExternalResponseSheetFull(sheetUrlOrId: string): Promise<SheetFullData> {
   const spreadsheetId = extractSpreadsheetId(sheetUrlOrId);
   if (!spreadsheetId) {
     throw new Error('ลิงก์ Google Sheet เก็บคำตอบไม่ถูกต้อง');
@@ -34,21 +51,29 @@ export async function readExternalResponseSheetIdentities(sheetUrlOrId: string):
       throw new Error('ไม่พบแท็บข้อมูลใน Google Sheet ที่ระบุ');
     }
 
-    const escaped = `'${firstTab.replace(/'/g, "''")}'!A1:Z2500`;
+    const escaped = `'${firstTab.replace(/'/g, "''")}'!A1:AZ2500`;
     const valRes = await sheets.spreadsheets.values.get({
       spreadsheetId,
       range: escaped,
     });
-    const rows = valRes.data.values ?? [];
+    const rawRows = valRes.data.values ?? [];
+    const headers = Array.isArray(rawRows[0])
+      ? rawRows[0].map((cell) => String(cell ?? '').trim())
+      : [];
+
+    const dataRows: string[][] = [];
     const studentIds = new Set<string>();
     const emails = new Set<string>();
 
-    // ข้ามแถวหัวตาราง (index 0)
-    for (let i = 1; i < rows.length; i++) {
-      const row = rows[i];
-      if (!Array.isArray(row)) continue;
-      for (const cell of row) {
-        const s = String(cell ?? '').trim();
+    // ข้ามแถวหัวตาราง (index 0) และข้ามแถวว่างล้วน
+    for (let i = 1; i < rawRows.length; i++) {
+      const raw = rawRows[i];
+      if (!Array.isArray(raw)) continue;
+      const row = headers.map((_, ci) => String(raw[ci] ?? '').trim());
+      if (!row.some((c) => c.length > 0)) continue;
+      dataRows.push(row);
+
+      for (const s of row) {
         if (!s) continue;
         const lower = s.toLowerCase();
         for (const em of lower.matchAll(EMAIL_RE)) {
@@ -63,10 +88,17 @@ export async function readExternalResponseSheetIdentities(sheetUrlOrId: string):
       }
     }
 
+    const parsed = parseExternalResponseSheetRows(headers, dataRows);
+
     return {
       spreadsheetId,
       sheetTitle: meta.data.properties?.title || firstTab,
-      rowCount: Math.max(0, rows.length - 1),
+      firstTabTitle: firstTab,
+      serviceAccountEmail,
+      headers,
+      rows: dataRows,
+      parsed,
+      rowCount: dataRows.length,
       studentIds,
       emails,
     };
@@ -80,6 +112,18 @@ export async function readExternalResponseSheetIdentities(sheetUrlOrId: string):
     }
     throw err;
   }
+}
+
+export async function readExternalResponseSheetIdentities(sheetUrlOrId: string): Promise<SheetIdentityIndex> {
+  const full = await readExternalResponseSheetFull(sheetUrlOrId);
+  return {
+    spreadsheetId: full.spreadsheetId,
+    sheetTitle: full.sheetTitle,
+    serviceAccountEmail: full.serviceAccountEmail,
+    rowCount: full.rowCount,
+    studentIds: full.studentIds,
+    emails: full.emails,
+  };
 }
 
 export async function verifyStudentInExternalResponseSheet(

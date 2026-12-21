@@ -3,9 +3,11 @@
 import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Copy,
   ExternalLink,
   FileSpreadsheet,
   FileText,
@@ -58,6 +60,8 @@ interface AnalyzeResponse {
   detectedTitle?: string;
   detectedDescription?: string;
   requiresSignIn: boolean;
+  isClosed?: boolean;
+  sheetRowCount?: number;
   fields: ExternalFormField[];
   suggestedSections: SurveySection[];
   suggestedQuestions: SurveyQuestion[];
@@ -79,6 +83,7 @@ interface AiReadiness {
   psuBlueModels?: Array<{ id: string; label: string; supportsVision: boolean; note: string }>;
   geminiModel: string;
   openaiModel: string;
+  serviceAccountEmail?: string | null;
 }
 
 interface PendingImage {
@@ -159,6 +164,7 @@ export default function ExternalSurveyLinker({
   const [dryRun, setDryRun] = useState<ExternalDryRunPreview | null>(null);
   const [testingSheet, setTestingSheet] = useState(false);
   const [sheetTestMsg, setSheetTestMsg] = useState('');
+  const [copiedSa, setCopiedSa] = useState(false);
 
   useEffect(() => {
     if (!expanded || readiness) return;
@@ -232,9 +238,15 @@ export default function ExternalSurveyLinker({
     if (added.length > 0) setImages((prev) => [...prev, ...added]);
   };
 
-  const handleAnalyze = async () => {
-    if (!current.formUrl.trim() && !rawText.trim() && images.length === 0) {
-      enqueueSnackbar('กรุณาวางลิงก์แบบประเมิน วางข้อความคำถาม หรือแนบภาพหน้าจอก่อนวิเคราะห์', {
+  const runAnalyze = async (opts?: { fromSheetOnly?: boolean }) => {
+    const formUrlClean = current.formUrl.trim();
+    const sheetUrlClean = current.responseSheetUrl?.trim() || '';
+    if (opts?.fromSheetOnly && !sheetUrlClean) {
+      enqueueSnackbar('กรุณาวางลิงก์ Google Sheet เก็บคำตอบก่อนดึงคำถาม', { variant: 'warning' });
+      return;
+    }
+    if (!opts?.fromSheetOnly && !formUrlClean && !sheetUrlClean && !rawText.trim() && images.length === 0) {
+      enqueueSnackbar('กรุณาวางลิงก์แบบประเมิน ลิงก์ชีตคำตอบ วางข้อความคำถาม หรือแนบภาพหน้าจอก่อนวิเคราะห์', {
         variant: 'warning',
       });
       return;
@@ -245,9 +257,12 @@ export default function ExternalSurveyLinker({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          url: current.formUrl.trim() || undefined,
-          rawText: rawText.trim() || undefined,
-          images: images.map((img) => ({ mimeType: img.mimeType, base64: img.base64 })),
+          url: opts?.fromSheetOnly ? undefined : formUrlClean || undefined,
+          responseSheetUrl: sheetUrlClean || undefined,
+          rawText: opts?.fromSheetOnly ? undefined : rawText.trim() || undefined,
+          images: opts?.fromSheetOnly
+            ? []
+            : images.map((img) => ({ mimeType: img.mimeType, base64: img.base64 })),
           existingQuestions,
           preferredAi,
           preferredModel: preferredModel || undefined,
@@ -263,9 +278,9 @@ export default function ExternalSurveyLinker({
         ...current,
         enabled: true,
         provider: res.provider,
-        formUrl: res.formUrl || current.formUrl.trim(),
-        submitUrl: res.submitUrl,
-        embedUrl: res.embedUrl,
+        formUrl: res.formUrl || formUrlClean,
+        submitUrl: res.submitUrl ?? current.submitUrl,
+        embedUrl: res.embedUrl ?? current.embedUrl,
         detectedTitle: res.detectedTitle || current.detectedTitle,
         requiresSignIn: res.requiresSignIn,
         delivery: current.delivery || recommendedDelivery,
@@ -279,13 +294,22 @@ export default function ExternalSurveyLinker({
       setShowMappingTable(res.fields.length > 0);
 
       if (res.fields.length > 0) {
+        const srcText =
+          res.sheetRowCount != null
+            ? `จากชีตคำตอบ (${res.sheetRowCount} แถว)`
+            : `จาก ${EXTERNAL_PROVIDER_LABELS[res.provider]}`;
         enqueueSnackbar(
-          `วิเคราะห์พบ ${res.fields.length} คำถามจาก ${EXTERNAL_PROVIDER_LABELS[res.provider]} (${AI_ENGINE_LABELS[res.aiEngine]}${res.aiModel ? ` · ${res.aiModel}` : ''})`,
+          `วิเคราะห์พบ ${res.fields.length} คำถาม${srcText} (${AI_ENGINE_LABELS[res.aiEngine]}${res.aiModel ? ` · ${res.aiModel}` : ''})`,
           { variant: 'success' }
+        );
+      } else if (res.isClosed) {
+        enqueueSnackbar(
+          'แบบฟอร์มนี้ปิดรับคำตอบแล้ว — สามารถวางลิงก์ Google Sheet เก็บคำตอบด้านล่างเพื่อดึงคำถามและนำเข้าคำตอบย้อนหลังได้เลย',
+          { variant: 'warning' }
         );
       } else {
         enqueueSnackbar(
-          'ดึงคำถามจากลิงก์ไม่พบโดยตรง (อาจติดสิทธิ์ล็อกอิน) — ลองวางข้อความคำถามหรือแนบภาพหน้าจอแล้วกดวิเคราะห์อีกครั้ง',
+          'ดึงคำถามจากลิงก์ไม่พบโดยตรง (อาจติดสิทธิ์ล็อกอินหรือฟอร์มปิดแล้ว) — ลองวางลิงก์ชีตคำตอบ วางข้อความคำถาม หรือแนบภาพหน้าจอแล้วกดวิเคราะห์อีกครั้ง',
           { variant: 'warning' }
         );
         setRawTextOpen(true);
@@ -298,6 +322,9 @@ export default function ExternalSurveyLinker({
       setAnalyzing(false);
     }
   };
+
+  const handleAnalyze = () => runAnalyze();
+  const handleAnalyzeFromSheet = () => runAnalyze({ fromSheetOnly: true });
 
   const handleImportAllToBuilder = () => {
     if (!lastAnalysis || lastAnalysis.suggestedQuestions.length === 0) return;
@@ -419,14 +446,20 @@ export default function ExternalSurveyLinker({
       const res = await adminFetchJson<{
         sheetTitle: string;
         rowCount: number;
+        questionColumnsCount?: number;
         uniqueStudentIds: number;
         uniqueEmails: number;
+        serviceAccountEmail?: string;
       }>('/api/admin/surveys/verify-sheet', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ sheetUrl: url }),
       });
-      const msg = `เชื่อมต่อชีต "${res.sheetTitle}" สำเร็จ (พบคำตอบ ${res.rowCount} แถว · รหัส นศ. ${res.uniqueStudentIds} คน)`;
+      if (res.serviceAccountEmail && readiness && !readiness.serviceAccountEmail) {
+        setReadiness({ ...readiness, serviceAccountEmail: res.serviceAccountEmail });
+      }
+      const qPart = res.questionColumnsCount != null ? ` · คอลัมน์คำถาม ${res.questionColumnsCount} ข้อ` : '';
+      const msg = `เชื่อมต่อชีต "${res.sheetTitle}" สำเร็จ (พบคำตอบ ${res.rowCount} แถว${qPart} · รหัส นศ. ${res.uniqueStudentIds} คน)`;
       setSheetTestMsg(msg);
       enqueueSnackbar(msg, { variant: 'success' });
     } catch (err) {
@@ -659,6 +692,21 @@ export default function ExternalSurveyLinker({
             )}
           </div>
 
+          {/* Closed Form Banner */}
+          {lastAnalysis?.isClosed && (
+            <div className="rounded-xl border border-amber-500/45 bg-amber-500/[0.08] p-3 text-xs text-amber-900 dark:text-amber-200 space-y-1">
+              <p className="font-bold flex items-center gap-1.5">
+                <AlertTriangle className="size-4 shrink-0" />
+                ตรวจพบว่าแบบฟอร์มนี้ปิดรับคำตอบไปแล้ว
+              </p>
+              <p className="text-[11px] leading-relaxed">
+                แอดมินสามารถวางลิงก์ <strong>Google Sheet เก็บคำตอบของทุกคน</strong> ในช่องด้านล่าง แล้วกด{' '}
+                <strong>“ดึงคำถามจากชีต”</strong> เพื่อสร้างชุดคำถาม หรือไปที่แท็บ{' '}
+                <strong>“ผลแบบประเมิน”</strong> เพื่อนำเข้าคำตอบของทุกคนมาดูกราฟ สรุป AI และออกรายงานได้ทันที
+              </p>
+            </div>
+          )}
+
           {/* Warnings from analysis */}
           {lastAnalysis?.warnings && lastAnalysis.warnings.length > 0 && (
             <Alert variant="warning" className="rounded-xl">
@@ -842,41 +890,6 @@ export default function ExternalSurveyLinker({
                 </div>
               )}
 
-              {/* 2-Way Google Sheet Verification */}
-              <div className="space-y-1.5 rounded-xl border border-emerald-500/25 bg-emerald-500/[0.04] p-2.5">
-                <Label className="flex items-center gap-1.5 text-[11px] font-bold text-emerald-800 dark:text-emerald-300">
-                  <FileSpreadsheet className="size-3.5" />
-                  ตรวจสถานะ 2 ทางผ่าน Google Sheet เก็บคำตอบ (ไม่บังคับ)
-                </Label>
-                <div className="flex flex-col gap-1.5 sm:flex-row">
-                  <Input
-                    type="url"
-                    value={current.responseSheetUrl || ''}
-                    onChange={(e) => patch({ responseSheetUrl: e.target.value || undefined })}
-                    placeholder="วางลิงก์ Google Sheet คำตอบของฟอร์ม (แชร์ Viewer ให้ Service Account)"
-                    className="h-9 flex-1 rounded-lg text-xs bg-background"
-                  />
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    disabled={testingSheet || !current.responseSheetUrl?.trim()}
-                    onClick={handleTestResponseSheet}
-                    className="h-9 rounded-lg text-xs gap-1.5 shrink-0"
-                  >
-                    {testingSheet ? <Loader2 className="size-3.5 animate-spin" /> : <FileSpreadsheet className="size-3.5" />}
-                    ทดสอบอ่านชีต
-                  </Button>
-                </div>
-                {sheetTestMsg ? (
-                  <p className="text-[11px] font-medium text-foreground">{sheetTestMsg}</p>
-                ) : (
-                  <p className="text-[10px] text-muted-foreground">
-                    หากตั้งค่าไว้ ระบบจะตรวจเทียบ รหัสนักศึกษา/อีเมล ในชีตคำตอบจริงให้โดยอัตโนมัติเมื่อนักศึกษากดยืนยัน (หรือซิงก์ยกชุดได้จากหน้าผลแบบประเมิน)
-                  </p>
-                )}
-              </div>
-
               <div className="grid gap-3 sm:grid-cols-2">
                 <div className="space-y-1">
                   <Label className="text-[11px] font-semibold">รหัสยืนยันท้ายฟอร์ม (ไม่บังคับ)</Label>
@@ -902,6 +915,75 @@ export default function ExternalSurveyLinker({
               </div>
             </div>
           )}
+
+          {/* Google Sheet Response Link — ใช้ได้ทั้งโหมด Mirror, Direct Gate และกรณีฟอร์มปิดรับคำตอบไปแล้ว */}
+          <div className="space-y-2 rounded-xl border border-emerald-500/30 bg-emerald-500/[0.045] p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <Label className="flex items-center gap-1.5 text-[11px] font-bold text-emerald-800 dark:text-emerald-300">
+                <FileSpreadsheet className="size-3.5 shrink-0" />
+                ลิงก์ Google Sheet เก็บคำตอบของทุกคน (กรณีฟอร์มปิดแล้ว / ตรวจสถานะ 2 ทาง)
+              </Label>
+              {readiness?.serviceAccountEmail && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(readiness.serviceAccountEmail || '');
+                      setCopiedSa(true);
+                      setTimeout(() => setCopiedSa(false), 1800);
+                    } catch {
+                      /* ignore clipboard permission error */
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 rounded-md border border-emerald-500/30 bg-background px-2 py-0.5 text-[10px] font-mono text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/10"
+                  title="คลิกเพื่อคัดลอกอีเมลบัญชีบริการสำหรับแชร์สิทธิ์ Viewer ใน Google Sheet"
+                >
+                  {copiedSa ? <Check className="size-3" /> : <Copy className="size-3" />}
+                  {copiedSa ? 'คัดลอกอีเมลแล้ว' : `แชร์ Viewer ให้: ${readiness.serviceAccountEmail}`}
+                </button>
+              )}
+            </div>
+            <div className="flex flex-col gap-1.5 sm:flex-row">
+              <Input
+                type="url"
+                value={current.responseSheetUrl || ''}
+                onChange={(e) => patch({ responseSheetUrl: e.target.value || undefined })}
+                placeholder="https://docs.google.com/spreadsheets/d/... (แชร์ Viewer ให้บัญชีบริการด้านบน)"
+                className="h-9 flex-1 rounded-lg text-xs bg-background"
+              />
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={testingSheet || !current.responseSheetUrl?.trim()}
+                onClick={handleTestResponseSheet}
+                className="h-9 rounded-lg text-xs gap-1.5 shrink-0"
+              >
+                {testingSheet ? <Loader2 className="size-3.5 animate-spin" /> : <FileSpreadsheet className="size-3.5" />}
+                ทดสอบอ่านชีต
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={analyzing || !current.responseSheetUrl?.trim()}
+                onClick={handleAnalyzeFromSheet}
+                className="h-9 rounded-lg text-xs gap-1.5 shrink-0 border-indigo-500/40 text-indigo-700 hover:bg-indigo-500/10 dark:text-indigo-300"
+              >
+                {analyzing ? <Loader2 className="size-3.5 animate-spin" /> : <Wand2 className="size-3.5" />}
+                ดึงคำถามจากชีต
+              </Button>
+            </div>
+            {sheetTestMsg ? (
+              <p className="text-[11px] font-medium text-foreground">{sheetTestMsg}</p>
+            ) : (
+              <p className="text-[10px] leading-relaxed text-muted-foreground">
+                หากแบบฟอร์มปิดรับคำตอบไปแล้ว หรืออยากรวมผลประเมินของทุกคนเข้าเว็บนี้ ให้วางลิงก์ชีตคำตอบที่นี่ — กด{' '}
+                <strong>“ดึงคำถามจากชีต”</strong> เพื่อสร้างคำถามจากหัวคอลัมน์ หรือไปนำเข้าคำตอบของทุกคนได้ในหน้า{' '}
+                <strong>ผลแบบประเมินกิจกรรม</strong>
+              </p>
+            )}
+          </div>
 
           {/* Drift Check & Dry-Run Tools */}
           {fields.length > 0 && (

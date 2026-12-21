@@ -10,9 +10,12 @@ import {
   hasExternalSurveyEnabled,
   heuristicMatchExternalFields,
   normalizeExternalFormUrls,
+  normalizeSheetCellToSurveyValue,
+  parseExternalResponseSheetRows,
   parseGoogleFormHtml,
   parseMicrosoftFormPayload,
   parsePastedFormText,
+  parseSheetTimestamp,
   resolveExternalSubmissionValues,
   sanitizeSurveyConfigForPublic,
   validateExternalHttpUrl,
@@ -321,4 +324,48 @@ test('buildDryRunPreview generates sample prefill URL and detects unmapped requi
   assert.match(dry.prefillUrl, /entry\.10=5/);
   assert.equal(dry.unmappedRequiredFields.length, 1);
   assert.equal(dry.unmappedRequiredFields[0].fieldId, 'entry.20');
+});
+
+test('parseGoogleFormHtml flags closed Google Forms cleanly', () => {
+  const closedHtml = '<html><body><div>แบบฟอร์มนี้ไม่รับคำตอบแล้ว — No longer accepting responses</div></body></html>';
+  const parsed = parseGoogleFormHtml(closedHtml, 'https://docs.google.com/forms/d/e/closed/viewform');
+  assert.equal(parsed.isClosed, true);
+  assert.equal(parsed.fields.length, 0);
+  assert.match(parsed.warnings[0], /ปิดรับคำตอบแล้ว/);
+});
+
+test('parseExternalResponseSheetRows infers Likert, choice, multi-select, text, and normalizes Thai values + BE timestamps', () => {
+  const headers = [
+    'ประทับเวลา',
+    'ที่อยู่อีเมล',
+    'รหัสนักศึกษา',
+    'ชื่อ-นามสกุล',
+    'ความพึงพอใจโดยรวม',
+    'ความพึงพอใจด้านสถานที่',
+    'ช่องทางที่ทราบข่าว',
+    'ข้อเสนอแนะเพิ่มเติม',
+  ];
+  const rows = [
+    ['20/12/2569 18:15:00', '6910210016@psu.ac.th', '6910210016', 'นายกฤตภาส ทองศรี', '5', 'มากที่สุด', 'Instagram, เพื่อนชวน', 'กิจกรรมสนุกมากครับ อยากให้จัดอีกในปีหน้า'],
+    ['20/12/2569 18:16:30', '6910210019@psu.ac.th', '6910210019', 'นายกฤษนัย ศรีสุวรรณ', '4', 'มาก', 'Instagram', 'อาหารอร่อยและวิทยากรอธิบายเข้าใจง่ายมากครับ'],
+    ['20/12/2569 18:18:00', '6910210020@psu.ac.th', '6910210020', 'นางสาวกวินทิพย์ ใจสบาย', '5', 'มากที่สุด', 'เพื่อนชวน', 'ดีมากครับ'],
+  ];
+
+  const parsed = parseExternalResponseSheetRows(headers, rows);
+  assert.equal(parsed.rowCount, 3);
+  assert.equal(parsed.fields.length, 4);
+  assert.equal(parsed.fields[0].inferredType, 'likert');
+  assert.equal(parsed.fields[1].inferredType, 'likert');
+  assert.equal(parsed.fields[2].inferredType, 'multiple_select');
+  assert.equal(parsed.fields[3].inferredType, 'textarea');
+
+  assert.equal(normalizeSheetCellToSurveyValue('มากที่สุด', { type: 'likert' }), '5');
+  assert.equal(normalizeSheetCellToSurveyValue('4 - มาก', { type: 'likert' }), '4');
+  assert.deepEqual(normalizeSheetCellToSurveyValue('Instagram, เพื่อนชวน', { type: 'multiple_select' }), ['Instagram', 'เพื่อนชวน']);
+
+  const ts = parseSheetTimestamp('20/12/2569 18:15:00');
+  assert.ok(ts);
+  assert.equal(ts.getUTCFullYear(), 2026);
+  assert.equal(ts.getUTCMonth(), 11);
+  assert.equal(ts.getUTCDate(), 20);
 });

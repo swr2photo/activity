@@ -288,6 +288,8 @@ export interface ParsedExternalForm {
   title?: string;
   description?: string;
   requiresSignIn: boolean;
+  /** true เมื่อตรวจพบว่าฟอร์มต้นทางปิดรับคำตอบแล้ว */
+  isClosed?: boolean;
   fields: ExternalFormField[];
   warnings: string[];
 }
@@ -338,17 +340,24 @@ export function parseGoogleFormHtml(html: string, finalUrl = ''): ParsedExternal
   const looksLogin =
     lowerUrl.includes('accounts.google.com') ||
     /servicelogin|identifierid/i.test(html.slice(0, 8000));
+  const looksClosed =
+    /no longer accepting responses|ไม่รับคำตอบแล้ว|ปิดรับคำตอบ|form is closed|ไม่เปิดรับคำตอบ/i.test(
+      html.slice(0, 20000)
+    );
 
   const data = extractGoogleFormPublicData(html);
   if (!data || !Array.isArray(data[1])) {
     return {
       provider: 'google_forms',
       requiresSignIn: looksLogin,
+      isClosed: looksClosed,
       fields: [],
       warnings: [
-        looksLogin
-          ? 'Google Form นี้บังคับให้เข้าสู่ระบบ (เช่น เฉพาะบัญชีองค์กรหรือจำกัด 1 คำตอบ) — กรุณาวางข้อความคำถามหรือแนบภาพหน้าจอให้ AI วิเคราะห์แทน'
-          : 'ไม่พบข้อมูลคำถามสาธารณะในหน้า Google Form นี้ — ลองวางข้อความคำถามหรือแนบภาพหน้าจอให้ AI วิเคราะห์แทน',
+        looksClosed
+          ? 'Google Form นี้ปิดรับคำตอบแล้ว — สามารถวางลิงก์ Google Sheet เก็บคำตอบด้านล่างเพื่อดึงคำถามและนำเข้าคำตอบของทุกคนแทนได้เลย'
+          : looksLogin
+            ? 'Google Form นี้บังคับให้เข้าสู่ระบบ (เช่น เฉพาะบัญชีองค์กรหรือจำกัด 1 คำตอบ) — กรุณาวางข้อความคำถาม แนบภาพหน้าจอ หรือวางลิงก์ Google Sheet เก็บคำตอบแทน'
+            : 'ไม่พบข้อมูลคำถามสาธารณะในหน้า Google Form นี้ — ลองวางข้อความคำถาม แนบภาพหน้าจอ หรือวางลิงก์ Google Sheet เก็บคำตอบแทน',
       ],
     };
   }
@@ -1566,4 +1575,228 @@ export function buildDryRunPreview(
     postPairs,
     unmappedRequiredFields,
   };
+}
+
+/* ───────────── วิเคราะห์และนำเข้าคำถาม + คำตอบจาก Google Sheet เก็บคำตอบ (กรณีฟอร์มปิดไปแล้ว) ───────────── */
+
+export type SheetColumnRole =
+  | 'timestamp'
+  | 'email'
+  | 'studentId'
+  | 'fullName'
+  | 'firstName'
+  | 'lastName'
+  | 'department'
+  | 'ignore'
+  | 'question';
+
+export interface ParsedSheetColumn {
+  colIndex: number;
+  header: string;
+  role: SheetColumnRole;
+  field?: ExternalFormField;
+}
+
+export interface ParsedResponseSheet {
+  columns: ParsedSheetColumn[];
+  fields: ExternalFormField[];
+  rowCount: number;
+}
+
+const THAI_LIKERT_5_MAP: Array<{ re: RegExp; val: string }> = [
+  { re: /^5\b|มากที่สุด|ดีมาก|พึงพอใจมากที่สุด|เห็นด้วยอย่างยิ่ง|excellent|strongly\s*agree/i, val: '5' },
+  { re: /^4\b|^มาก$|^ดี$|พึงพอใจมาก|เห็นด้วย$|good|\bagree\b/i, val: '4' },
+  { re: /^3\b|ปานกลาง|พอใช้|เฉย\s*ๆ|neutral|average|moderate/i, val: '3' },
+  { re: /^2\b|^น้อย$|ควรปรับปรุง|ไม่ค่อย|ไม่เห็นด้วย$|poor|\bdisagree\b/i, val: '2' },
+  { re: /^1\b|น้อยที่สุด|แย่ที่สุด|ไม่พึงพอใจ|ไม่เห็นด้วยอย่างยิ่ง|very\s*poor|strongly\s*disagree/i, val: '1' },
+];
+
+export function classifyResponseSheetHeader(header: string): SheetColumnRole {
+  const h = header.trim();
+  if (!h) return 'ignore';
+  if (/^(ประทับเวลา|timestamp|start\s*time|completion\s*time|เวลาส่ง|วันที่ส่ง|submitted(\s*at)?)$/i.test(h)) {
+    return 'timestamp';
+  }
+  if (/^(id|score|คะแนน|total\s*points|ลำดับ|ที่|#)$/i.test(h)) {
+    return 'ignore';
+  }
+  if (/^(ที่อยู่อีเมล|อีเมล|email(\s*address)?|e-?mail|เมล(\s*ม\.อ\.?)?)$/i.test(h)) {
+    return 'email';
+  }
+  if (/รหัสนักศึกษา|รหัสประจำตัว|รหัส\s*นศ|student\s*id|psu\s*id/i.test(h) && h.length <= 45) {
+    return 'studentId';
+  }
+  if (/^(ชื่อ\s*[-–]?\s*(?:นาม)?สกุล|ชื่อเต็ม|name|full\s*name|ผู้ตอบ)$/i.test(h)) {
+    return 'fullName';
+  }
+  if (/^(ชื่อ(?:จริง)?|first\s*name)$/i.test(h)) {
+    return 'firstName';
+  }
+  if (/^(นามสกุล|สกุล|last\s*name|surname)$/i.test(h)) {
+    return 'lastName';
+  }
+  if (/^(สาขา(?:วิชา)?|ภาควิชา|คณะ|หน่วยงาน|สังกัด|หลักสูตร|department|faculty|major)$/i.test(h)) {
+    return 'department';
+  }
+  return 'question';
+}
+
+/** แปลงข้อความคะแนนในชีต (เช่น "5", "5 - มากที่สุด", "มากที่สุด") เป็นเลขสเกล 1..5 */
+export function parseLikertNumericValue(raw: string): string | null {
+  const s = raw.trim();
+  if (!s) return null;
+  if (/^\d{1,2}$/.test(s)) {
+    const n = Number(s);
+    if (n >= 0 && n <= 10) return String(n);
+  }
+  const leadNum = s.match(/^(\d{1,2})\s*[-–:.(]/);
+  if (leadNum) {
+    const n = Number(leadNum[1]);
+    if (n >= 0 && n <= 10) return String(n);
+  }
+  const parenNum = s.match(/\((\d{1,2})\)\s*$/);
+  if (parenNum) {
+    const n = Number(parenNum[1]);
+    if (n >= 0 && n <= 10) return String(n);
+  }
+  for (const rule of THAI_LIKERT_5_MAP) {
+    if (rule.re.test(s)) return rule.val;
+  }
+  return null;
+}
+
+/** วิเคราะห์หัวคอลัมน์และตัวอย่างข้อมูลจาก Google Sheet คำตอบ → สร้าง ExternalFormField[] */
+export function parseExternalResponseSheetRows(
+  headers: readonly string[],
+  dataRows: readonly (readonly string[])[]
+): ParsedResponseSheet {
+  const columns: ParsedSheetColumn[] = [];
+  const fields: ExternalFormField[] = [];
+
+  headers.forEach((rawHeader, colIndex) => {
+    const header = String(rawHeader ?? '').trim();
+    const role = classifyResponseSheetHeader(header);
+    if (role !== 'question') {
+      columns.push({ colIndex, header, role });
+      return;
+    }
+
+    const nonEmpty: string[] = [];
+    for (const row of dataRows) {
+      const v = String(row?.[colIndex] ?? '').trim();
+      if (v) nonEmpty.push(v);
+    }
+
+    const distinct = Array.from(new Set(nonEmpty));
+    const avgLen = nonEmpty.length ? nonEmpty.reduce((s, v) => s + v.length, 0) / nonEmpty.length : 0;
+
+    // 1) ตรวจว่าเป็นคำถามสเกล Likert (1..5 หรือคำระดับความพึงพอใจ) หรือไม่
+    const likertParsed = nonEmpty.map((v) => parseLikertNumericValue(v)).filter((v): v is string => v !== null);
+    const likertRatio = nonEmpty.length > 0 ? likertParsed.length / nonEmpty.length : 0;
+    const likertNums = likertParsed.map((v) => Number(v));
+
+    let inferredType: CanonicalSurveyInput = 'text';
+    let options: string[] | undefined;
+    let scaleMin: number | undefined;
+    let scaleMax: number | undefined;
+
+    if (nonEmpty.length > 0 && likertRatio >= 0.75) {
+      inferredType = 'likert';
+      const minV = Math.min(...likertNums);
+      const maxV = Math.max(...likertNums);
+      scaleMin = minV === 0 ? 0 : 1;
+      scaleMax = maxV <= 5 ? 5 : Math.min(10, maxV);
+    } else if (/ข้อเสนอแนะ|ความคิดเห็น|อธิบาย|เพิ่มเติม|ประทับใจ|ปรับปรุง|comment|feedback|suggestion/i.test(header)) {
+      inferredType = 'textarea';
+    } else {
+      // 2) ตรวจว่าเป็น multiple_select (คั่นด้วย ; จาก MS Forms หรือ , จาก Google Forms) หรือ single_select
+      const hasMultiSep = nonEmpty.some((v) => /;|\s*,\s+/.test(v));
+      if (hasMultiSep && avgLen <= 80) {
+        const splitTokens = new Set<string>();
+        for (const v of nonEmpty) {
+          const parts = v.includes(';') ? v.split(';') : v.split(/,\s+/);
+          for (const p of parts) {
+            const clean = p.trim();
+            if (clean) splitTokens.add(clean);
+          }
+        }
+        if (splitTokens.size >= 2 && splitTokens.size <= 15) {
+          inferredType = 'multiple_select';
+          options = [...splitTokens];
+        }
+      }
+      if (inferredType === 'text') {
+        if (distinct.length >= 2 && distinct.length <= 12 && avgLen <= 45 && nonEmpty.length >= distinct.length) {
+          inferredType = 'single_select';
+          options = distinct;
+        } else if (avgLen > 50) {
+          inferredType = 'textarea';
+        }
+      }
+    }
+
+    const field: ExternalFormField = {
+      fieldId: `sheet_col_${colIndex}`,
+      label: header,
+      inferredType,
+      required: false,
+      ...(options && options.length > 0 ? { options } : {}),
+      ...(scaleMin != null ? { scaleMin } : {}),
+      ...(scaleMax != null ? { scaleMax } : {}),
+    };
+    fields.push(field);
+    columns.push({ colIndex, header, role: 'question', field });
+  });
+
+  return { columns, fields, rowCount: dataRows.length };
+}
+
+/** แปลงค่าเซลล์จากชีตคำตอบให้เข้ากับชนิดคำถามของระบบเรา (สำหรับเก็บลง survey_responses.answers) */
+export function normalizeSheetCellToSurveyValue(
+  rawCell: string,
+  question: Pick<SurveyQuestion, 'type' | 'options'>
+): SurveyAnswerValue | null {
+  const s = String(rawCell ?? '').trim();
+  if (!s) return null;
+  const t = normalizeQuestionType(question.type);
+  if (t === 'likert') {
+    return parseLikertNumericValue(s) ?? s;
+  }
+  if (t === 'multiple_select') {
+    const parts = (s.includes(';') ? s.split(';') : s.split(/,\s+/))
+      .map((p) => p.trim())
+      .filter(Boolean);
+    return parts.length > 0 ? parts : null;
+  }
+  return s;
+}
+
+/** แปลงเวลาประทับตราจาก Google Forms / MS Forms (รองรับปี พ.ศ. เช่น 20/12/2569 18:15:00) */
+export function parseSheetTimestamp(raw: string): Date | null {
+  const s = String(raw ?? '').trim();
+  if (!s) return null;
+  // รูปแบบ D/M/YYYY H:mm:ss หรือ M/D/YYYY H:mm:ss (Google Sheets)
+  const dm = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:[\s,]+(\d{1,2}):(\d{2})(?::(\d{2}))?)?/);
+  if (dm) {
+    const a = Number(dm[1]);
+    const b = Number(dm[2]);
+    let year = Number(dm[3]);
+    if (year > 2400) year -= 543; // แปลง พ.ศ. → ค.ศ.
+    // ถ้าตัวแรก > 12 แสดงว่าเป็นวัน/เดือน แน่นอน; ถ้าตัวที่สอง > 12 แสดงว่าเป็นเดือน/วัน
+    let day = a;
+    let month = b;
+    if (a <= 12 && b > 12) {
+      month = a;
+      day = b;
+    }
+    const hh = Number(dm[4] || 0);
+    const mm = Number(dm[5] || 0);
+    const ss = Number(dm[6] || 0);
+    // Google Sheets ไทยมักเป็นเวลา ICT (+07:00)
+    const iso = `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}T${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}+07:00`;
+    const d = new Date(iso);
+    if (!Number.isNaN(d.getTime())) return d;
+  }
+  const direct = new Date(s);
+  return Number.isNaN(direct.getTime()) ? null : direct;
 }

@@ -7,6 +7,7 @@ import {
   type SurveyAiProviderId,
 } from '@/lib/externalSurveyAi';
 import { validateExternalHttpUrl } from '@/lib/externalSurveyCore';
+import { getResponseSheetServiceAccountEmail } from '@/lib/externalSheetVerify';
 import type { SurveyQuestion } from '@/lib/surveyModel';
 
 export const runtime = 'nodejs';
@@ -20,7 +21,13 @@ const ALLOWED_IMAGE_MIME = /^image\/(jpeg|png|webp|gif)$/i;
 export async function GET(req: NextRequest) {
   try {
     await verifyAdminToken(req, { requiredPermission: 'manage_activities' });
-    return NextResponse.json(getSurveyAiReadiness(), { headers: { 'Cache-Control': 'no-store' } });
+    return NextResponse.json(
+      {
+        ...getSurveyAiReadiness(),
+        serviceAccountEmail: getResponseSheetServiceAccountEmail(),
+      },
+      { headers: { 'Cache-Control': 'no-store' } }
+    );
   } catch (err) {
     if (err instanceof ApiAuthError) {
       return NextResponse.json({ error: err.message }, { status: err.status });
@@ -44,15 +51,20 @@ export async function POST(req: NextRequest) {
     }
 
     const url = typeof body.url === 'string' ? body.url.trim() : '';
+    const responseSheetUrl =
+      typeof body.responseSheetUrl === 'string' ? body.responseSheetUrl.trim() : '';
     const rawText = typeof body.rawText === 'string' ? body.rawText.trim() : '';
     const rawImages = Array.isArray(body.images) ? body.images : [];
     const existingQuestions = Array.isArray(body.existingQuestions)
       ? (body.existingQuestions as SurveyQuestion[]).slice(0, 120)
       : [];
 
-    if (!url && !rawText && rawImages.length === 0) {
+    if (!url && !responseSheetUrl && !rawText && rawImages.length === 0) {
       return NextResponse.json(
-        { error: 'กรุณาระบุลิงก์แบบประเมิน วางข้อความคำถาม หรือแนบภาพหน้าจออย่างน้อย 1 อย่าง' },
+        {
+          error:
+            'กรุณาระบุลิงก์แบบประเมิน ลิงก์ Google Sheet เก็บคำตอบ วางข้อความคำถาม หรือแนบภาพหน้าจออย่างน้อย 1 อย่าง',
+        },
         { status: 400 }
       );
     }
@@ -85,6 +97,7 @@ export async function POST(req: NextRequest) {
 
     const result = await analyzeExternalFormWithAi({
       url: url || undefined,
+      responseSheetUrl: responseSheetUrl || undefined,
       rawText: rawText || undefined,
       images,
       existingQuestions,
@@ -95,7 +108,10 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(
       {
         ...result,
-        readiness: getSurveyAiReadiness(),
+        readiness: {
+          ...getSurveyAiReadiness(),
+          serviceAccountEmail: getResponseSheetServiceAccountEmail(),
+        },
       },
       { headers: { 'Cache-Control': 'no-store' } }
     );

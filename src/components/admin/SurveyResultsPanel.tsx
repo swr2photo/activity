@@ -31,6 +31,8 @@ import {
   BellRing,
   ShieldCheck,
   AlertTriangle,
+  ExternalLink,
+  CheckCircle2,
 } from 'lucide-react';
 import {
   collection,
@@ -141,7 +143,8 @@ const SurveyResultsPanel: React.FC<Props> = ({ currentAdmin }) => {
   const canMutateSurvey =
     currentAdmin.role === 'super_admin' || effectivePerms.includes('manage_activities');
 
-  const [activities, setActivities] = useState<Activity[]>([]);
+  const [allActivities, setAllActivities] = useState<Activity[]>([]);
+  const [showAllActivities, setShowAllActivities] = useState(false);
   const [activitiesLoading, setActivitiesLoading] = useState(true);
   const [selectedId, setSelectedId] = useState('');
 
@@ -184,18 +187,54 @@ const SurveyResultsPanel: React.FC<Props> = ({ currentAdmin }) => {
   const [proofBusyId, setProofBusyId] = useState<string | null>(null);
   const [actionNotice, setActionNotice] = useState('');
 
-  /* ---------- โหลดกิจกรรมที่มีแบบประเมิน ---------- */
+  // แผงแนบ/นำเข้าคำตอบทุกคนจาก Google Sheet (รองรับกรณีฟอร์มปิดรับคำตอบไปแล้ว)
+  const [sheetPanelOpen, setSheetPanelOpen] = useState(false);
+  const [sheetUrlInput, setSheetUrlInput] = useState('');
+  const [sheetServiceEmail, setSheetServiceEmail] = useState<string | null>(null);
+  const [copiedSaEmail, setCopiedSaEmail] = useState(false);
+  const [sheetCreateQuestionsOpt, setSheetCreateQuestionsOpt] = useState(true);
+  const [sheetImportAllOpt, setSheetImportAllOpt] = useState(true);
+  const [sheetSaveLinkOpt, setSheetSaveLinkOpt] = useState(true);
+  const [sheetPreview, setSheetPreview] = useState<{
+    sheetTitle: string;
+    firstTabTitle?: string;
+    serviceAccountEmail?: string;
+    rowCount: number;
+    uniqueRespondentCount: number;
+    questionColumnsCount: number;
+    mappedQuestionsCount: number;
+    existingQuestionsCount: number;
+    willCreateQuestions: boolean;
+    matchedRegisteredCount: number;
+    additionalSheetOnlyCount: number;
+    existingNativeProtected: number;
+    matchedCount: number;
+    detectedQuestions?: Array<{ fieldId: string; label: string; type: string; optionsCount: number }>;
+  } | null>(null);
+
+  const hasSurveyOrSheet = useCallback(
+    (a: Activity) =>
+      (a.surveyConfig?.questions?.length ?? 0) > 0 ||
+      hasExternalSurveyEnabled(a.surveyConfig) ||
+      Boolean(a.surveyConfig?.externalForm?.responseSheetUrl?.trim()),
+    []
+  );
+
+  /* ---------- โหลดกิจกรรม ---------- */
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
         const all = await getActivitiesByDepartment(currentAdmin.department);
-        const withSurvey = all.filter(
-          (a) => (a.surveyConfig?.questions?.length ?? 0) > 0 || hasExternalSurveyEnabled(a.surveyConfig)
-        );
+        const withSurvey = all.filter(hasSurveyOrSheet);
         if (!cancelled) {
-          setActivities(withSurvey);
-          if (withSurvey.length > 0) setSelectedId(withSurvey[0].id);
+          setAllActivities(all);
+          if (withSurvey.length > 0) {
+            setSelectedId(withSurvey[0].id);
+          } else if (all.length > 0) {
+            setShowAllActivities(true);
+            setSelectedId(all[0].id);
+          }
         }
       } catch (e) {
         console.error(e);
@@ -207,13 +246,40 @@ const SurveyResultsPanel: React.FC<Props> = ({ currentAdmin }) => {
     return () => {
       cancelled = true;
     };
-  }, [currentAdmin.department]);
+  }, [currentAdmin.department, hasSurveyOrSheet]);
+
+  const activities = useMemo(() => {
+    if (showAllActivities) return allActivities;
+    const withSurvey = allActivities.filter(hasSurveyOrSheet);
+    return withSurvey.length > 0 ? withSurvey : allActivities;
+  }, [allActivities, showAllActivities, hasSurveyOrSheet]);
 
   const selectedActivity = useMemo(
-    () => activities.find((a) => a.id === selectedId) || null,
-    [activities, selectedId]
+    () => allActivities.find((a) => a.id === selectedId) || null,
+    [allActivities, selectedId]
   );
   const questions: SurveyQuestion[] = selectedActivity?.surveyConfig?.questions ?? [];
+
+  // ซิงก์ค่าในช่องลิงก์ชีตตามกิจกรรมที่เลือก
+  useEffect(() => {
+    setSheetUrlInput(selectedActivity?.surveyConfig?.externalForm?.responseSheetUrl || '');
+    setSheetPreview(null);
+    setSheetCreateQuestionsOpt((selectedActivity?.surveyConfig?.questions?.length ?? 0) === 0);
+  }, [selectedId, selectedActivity?.surveyConfig?.externalForm?.responseSheetUrl, selectedActivity?.surveyConfig?.questions?.length]);
+
+  // โหลดอีเมล Service Account เมื่อเปิดแผงแนบชีตคำตอบ
+  useEffect(() => {
+    if (!sheetPanelOpen || sheetServiceEmail) return;
+    let cancelled = false;
+    adminFetchJson<{ serviceAccountEmail?: string | null }>('/api/admin/surveys/verify-sheet')
+      .then((res) => {
+        if (!cancelled && res.serviceAccountEmail) setSheetServiceEmail(res.serviceAccountEmail);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [sheetPanelOpen, sheetServiceEmail]);
 
   const surveyWindowStatus = useMemo(() => {
     const cfg = selectedActivity?.surveyConfig as any;
@@ -284,40 +350,128 @@ const SurveyResultsPanel: React.FC<Props> = ({ currentAdmin }) => {
 
   const hasResponseSheet = Boolean(selectedActivity?.surveyConfig?.externalForm?.responseSheetUrl?.trim());
 
-  const handleVerifyExternalSheet = async () => {
+  const handlePreviewResponseSheet = async () => {
     if (!selectedActivityCode) return;
+    const url = sheetUrlInput.trim();
+    if (!url) {
+      setError('กรุณาวางลิงก์ Google Sheet ที่เก็บคำตอบก่อนตรวจสอบ');
+      return;
+    }
     setSheetVerifyBusy(true);
     setError('');
     setActionNotice('');
     try {
-      const preview = await adminFetchJson<{
+      const preview = await adminFetchJson<NonNullable<typeof sheetPreview>>('/api/admin/surveys/verify-sheet', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          activityCode: selectedActivityCode,
+          sheetUrl: url,
+          importResponses: false,
+          saveSheetLink: false,
+          createQuestionsFromSheet: sheetCreateQuestionsOpt,
+          importAllRespondents: sheetImportAllOpt,
+        }),
+      });
+      setSheetPreview(preview);
+      if (preview.serviceAccountEmail) setSheetServiceEmail(preview.serviceAccountEmail);
+    } catch (e) {
+      setSheetPreview(null);
+      setError(e instanceof Error ? e.message : 'ตรวจสอบชีตคำตอบไม่สำเร็จ');
+    } finally {
+      setSheetVerifyBusy(false);
+    }
+  };
+
+  const handleSaveSheetLinkOnly = async () => {
+    if (!selectedActivityCode) return;
+    const url = sheetUrlInput.trim();
+    if (!url) {
+      setError('กรุณาวางลิงก์ Google Sheet ก่อนบันทึก');
+      return;
+    }
+    setSheetVerifyBusy(true);
+    setError('');
+    setActionNotice('');
+    try {
+      const res = await adminFetchJson<{
         sheetTitle: string;
         rowCount: number;
-        matchedCount: number;
+        updatedSurveyConfig?: Activity['surveyConfig'];
       }>('/api/admin/surveys/verify-sheet', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ activityCode: selectedActivityCode, importResponses: false }),
+        body: JSON.stringify({
+          activityCode: selectedActivityCode,
+          sheetUrl: url,
+          importResponses: false,
+          saveSheetLink: true,
+          createQuestionsFromSheet: false,
+        }),
       });
-      if (preview.matchedCount === 0) {
-        setActionNotice(`ตรวจชีต "${preview.sheetTitle}" (${preview.rowCount} แถว) แล้ว — ยังไม่พบผู้ที่ส่งเพิ่มใหม่`);
-        return;
+      if (res.updatedSurveyConfig && selectedActivity) {
+        setAllActivities((list) =>
+          list.map((a) => (a.id === selectedActivity.id ? { ...a, surveyConfig: res.updatedSurveyConfig } : a))
+        );
       }
-      const ok = await confirm({
-        title: `พบผู้ส่งแล้วในชีตปลายทาง ${preview.matchedCount} คน`,
-        description: `ต้องการนำเข้าสถานะ "ทำแบบประเมินแล้ว" ให้ทั้ง ${preview.matchedCount} คนจากชีต "${preview.sheetTitle}" เลยหรือไม่?`,
-        confirmText: `นำเข้า ${preview.matchedCount} คน`,
-      });
-      if (!ok) return;
-      const imported = await adminFetchJson<{ imported: number }>('/api/admin/surveys/verify-sheet', {
+      setActionNotice(`บันทึกลิงก์ชีต "${res.sheetTitle}" (${res.rowCount} แถว) ไว้กับกิจกรรมนี้เรียบร้อยแล้ว`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'บันทึกลิงก์ชีตไม่สำเร็จ');
+    } finally {
+      setSheetVerifyBusy(false);
+    }
+  };
+
+  const handleImportResponseSheet = async () => {
+    if (!selectedActivityCode || !selectedActivity) return;
+    const url = sheetUrlInput.trim();
+    if (!url) {
+      setError('กรุณาวางลิงก์ Google Sheet ที่เก็บคำตอบก่อนนำเข้า');
+      return;
+    }
+    setSheetVerifyBusy(true);
+    setError('');
+    setActionNotice('');
+    try {
+      const res = await adminFetchJson<{
+        sheetTitle: string;
+        rowCount: number;
+        uniqueRespondentCount: number;
+        questionsCreated: number;
+        imported: number;
+        updated: number;
+        skippedExistingNative: number;
+        updatedSurveyConfig?: Activity['surveyConfig'];
+      }>('/api/admin/surveys/verify-sheet', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ activityCode: selectedActivityCode, importResponses: true }),
+        body: JSON.stringify({
+          activityCode: selectedActivityCode,
+          sheetUrl: url,
+          importResponses: true,
+          saveSheetLink: sheetSaveLinkOpt,
+          createQuestionsFromSheet: sheetCreateQuestionsOpt,
+          importAllRespondents: sheetImportAllOpt,
+        }),
       });
+
+      if (res.updatedSurveyConfig) {
+        setAllActivities((list) =>
+          list.map((a) => (a.id === selectedActivity.id ? { ...a, surveyConfig: res.updatedSurveyConfig } : a))
+        );
+      }
       await fetchResponses();
-      setActionNotice(`ซิงก์ 2-Way สำเร็จ: นำเข้าสถานะทำแบบประเมินแล้ว ${imported.imported} คน`);
+      setSheetPreview(null);
+      const parts = [
+        `นำเข้าคำตอบจากชีต "${res.sheetTitle}" สำเร็จ`,
+        `เพิ่มใหม่ ${res.imported} รายการ`,
+        ...(res.updated > 0 ? [`อัปเดต ${res.updated} รายการ`] : []),
+        ...(res.questionsCreated > 0 ? [`สร้างคำถามจากหัวคอลัมน์ ${res.questionsCreated} ข้อ`] : []),
+        ...(res.skippedExistingNative > 0 ? [`คงคำตอบเดิมจากเว็บไว้ ${res.skippedExistingNative} รายการ`] : []),
+      ];
+      setActionNotice(parts.join(' · '));
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'ตรวจสอบชีตปลายทางไม่สำเร็จ');
+      setError(e instanceof Error ? e.message : 'นำเข้าคำตอบจากชีตไม่สำเร็จ');
     } finally {
       setSheetVerifyBusy(false);
     }
@@ -438,10 +592,10 @@ const SurveyResultsPanel: React.FC<Props> = ({ currentAdmin }) => {
           const nameParts = String(data.userName || '').trim().split(/\s+/);
           const fName = data.firstName || nameParts[0] || '';
           const lName = data.lastName || nameParts.slice(1).join(' ') || '';
-          if (uid && (data.studentId || fName)) {
+          if (uid && (data.studentId || fName || data.email || uid.startsWith('sheet_'))) {
             profileMap[uid] = {
               studentId: data.studentId,
-              firstName: fName,
+              firstName: fName || (uid.startsWith('sheet_') ? 'ผู้ตอบจากชีต' : ''),
               lastName: lName,
               department: data.department,
               email: data.email,
@@ -498,7 +652,7 @@ const SurveyResultsPanel: React.FC<Props> = ({ currentAdmin }) => {
       }
 
       const missingUids = Array.from(
-        new Set(rows.map((r) => r.userId).filter((uid) => uid && !profileMap[uid]))
+        new Set(rows.map((r) => r.userId).filter((uid) => uid && !uid.startsWith('sheet_') && !profileMap[uid]))
       );
       if (missingUids.length > 0) {
         const chunks: string[][] = [];
@@ -769,7 +923,7 @@ const SurveyResultsPanel: React.FC<Props> = ({ currentAdmin }) => {
     const prev = (selectedActivity.surveyConfig || { enabled: true, questions: [] }) as any;
     const nextConfig = { ...prev, forceOpenUntil: until.toISOString() };
     await updateActivity(selectedActivity.id, { surveyConfig: nextConfig } as any);
-    setActivities((list) =>
+    setAllActivities((list) =>
       list.map((a) => (a.id === selectedActivity.id ? { ...a, surveyConfig: nextConfig } : a))
     );
     return until;
@@ -783,7 +937,7 @@ const SurveyResultsPanel: React.FC<Props> = ({ currentAdmin }) => {
     map[userId] = until.toISOString();
     const nextConfig = { ...prev, userForceOpenUntil: map };
     await updateActivity(selectedActivity.id, { surveyConfig: nextConfig } as any);
-    setActivities((list) =>
+    setAllActivities((list) =>
       list.map((a) => (a.id === selectedActivity.id ? { ...a, surveyConfig: nextConfig } : a))
     );
     return until;
@@ -1021,24 +1175,47 @@ const SurveyResultsPanel: React.FC<Props> = ({ currentAdmin }) => {
       <div className="rounded-2xl border border-border/80 bg-card p-4 sm:p-5 shadow-xs space-y-4">
         <div className="flex flex-col lg:flex-row gap-3 lg:items-end">
           <div className="flex-1 min-w-0 space-y-1.5">
-            <label className="text-xs font-semibold text-muted-foreground block">
-              เลือกกิจกรรม (เฉพาะที่มีแบบประเมิน)
-            </label>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="text-xs font-semibold text-muted-foreground block">
+                {showAllActivities ? 'เลือกกิจกรรม (แสดงทั้งหมด)' : 'เลือกกิจกรรม (ที่มีแบบประเมิน/ชีตคำตอบ)'}
+              </label>
+              {allActivities.length > 0 && (
+                <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground cursor-pointer select-none hover:text-foreground">
+                  <input
+                    type="checkbox"
+                    checked={showAllActivities}
+                    onChange={(e) => setShowAllActivities(e.target.checked)}
+                    className="rounded border-input accent-primary"
+                  />
+                  แสดงทุกกิจกรรม (สำหรับแนบชีตคำตอบย้อนหลัง)
+                </label>
+              )}
+            </div>
             <CustomSelect
               value={selectedId}
               disabled={activitiesLoading || activities.length === 0}
-              placeholder="— ไม่มีกิจกรรมที่ตั้งแบบประเมินไว้ —"
+              placeholder="— ไม่มีกิจกรรม —"
               searchable={activities.length > 5}
               searchPlaceholder="ค้นหาชื่อหรือรหัสกิจกรรม..."
               onChange={(val) => setSelectedId(val)}
-              options={activities.map((a) => ({
-                value: a.id,
-                label: a.activityName,
-                description: a.activityCode,
-                badge: hasExternalSurveyEnabled(a.surveyConfig)
-                  ? `${a.surveyConfig?.questions?.length ? `${a.surveyConfig.questions.length} ข้อ · ` : ''}${EXTERNAL_PROVIDER_LABELS[(a.surveyConfig?.externalForm?.provider as ExternalFormProvider) || 'custom']}`
-                  : `${a.surveyConfig?.questions?.length ?? 0} ข้อ`,
-              }))}
+              options={activities.map((a) => {
+                const qLen = a.surveyConfig?.questions?.length ?? 0;
+                const hasExt = hasExternalSurveyEnabled(a.surveyConfig);
+                const hasSheet = Boolean(a.surveyConfig?.externalForm?.responseSheetUrl?.trim());
+                const badge = hasExt
+                  ? `${qLen ? `${qLen} ข้อ · ` : ''}${EXTERNAL_PROVIDER_LABELS[(a.surveyConfig?.externalForm?.provider as ExternalFormProvider) || 'custom']}`
+                  : qLen > 0
+                    ? `${qLen} ข้อ${hasSheet ? ' · ชีตคำตอบ' : ''}`
+                    : hasSheet
+                      ? 'แนบชีตคำตอบแล้ว'
+                      : 'ยังไม่มีแบบประเมิน';
+                return {
+                  value: a.id,
+                  label: a.activityName,
+                  description: a.activityCode,
+                  badge,
+                };
+              })}
             />
           </div>
 
@@ -1075,16 +1252,21 @@ const SurveyResultsPanel: React.FC<Props> = ({ currentAdmin }) => {
                 ส่งต่อ Google Form ซ้ำ ({unsyncedExternalCount})
               </Button>
             )}
-            {canMutateSurvey && hasResponseSheet && (
+            {canMutateSurvey && selectedActivity && (
               <Button
                 size="sm"
-                variant="outline"
-                onClick={handleVerifyExternalSheet}
+                variant={sheetPanelOpen ? 'default' : 'outline'}
+                onClick={() => setSheetPanelOpen((v) => !v)}
                 disabled={sheetVerifyBusy || loading}
-                className="h-10 rounded-xl gap-1.5 border-emerald-500/40 text-emerald-700 hover:bg-emerald-500/10 dark:text-emerald-300"
+                className={cn(
+                  'h-10 rounded-xl gap-1.5',
+                  sheetPanelOpen
+                    ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                    : 'border-emerald-500/45 text-emerald-700 hover:bg-emerald-500/10 dark:text-emerald-300'
+                )}
               >
                 {sheetVerifyBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileSpreadsheet className="h-4 w-4" />}
-                ซิงก์ชีตคำตอบ (2-Way)
+                {hasResponseSheet ? 'ซิงก์/แก้ชีตคำตอบ' : 'แนบชีตคำตอบ (ฟอร์มปิด)'}
               </Button>
             )}
             {canMutateSurvey && pendingUsers.length > 0 && (
@@ -1180,6 +1362,219 @@ const SurveyResultsPanel: React.FC<Props> = ({ currentAdmin }) => {
           </div>
         )}
 
+        {/* Inline Response Google Sheet Importer (กรณีฟอร์มปิดไปแล้ว หรือนำเข้าคำตอบทุกคนจากชีต) */}
+        {canMutateSurvey && selectedActivity && sheetPanelOpen && (
+          <div className="rounded-2xl border border-emerald-500/40 bg-emerald-500/[0.045] p-4 space-y-3.5">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div className="space-y-1">
+                <p className="text-sm font-extrabold text-emerald-800 dark:text-emerald-300 flex items-center gap-1.5">
+                  <FileSpreadsheet className="size-4 shrink-0" />
+                  แนบลิงก์ Google Sheet เก็บคำตอบทุกคน (ใช้ได้แม้แบบฟอร์มปิดรับคำตอบไปแล้ว)
+                </p>
+                <p className="text-xs text-muted-foreground leading-relaxed">
+                  นำลิงก์ Google Sheet คำตอบจาก Google Forms / Microsoft Forms (Export) มาวางที่นี่ ระบบจะอ่านหัวคอลัมน์คำถามและนำเข้าคำตอบของทุกคนมาแสดงกราฟ ค่าเฉลี่ย สรุป AI และรายงาน PDF/Word ให้ครบทันที
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSheetPanelOpen(false)}
+                className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted"
+                aria-label="ปิดแผงแนบชีตคำตอบ"
+              >
+                <X className="size-4" />
+              </button>
+            </div>
+
+            {sheetServiceEmail && (
+              <div className="flex flex-wrap items-center gap-2 rounded-xl border border-emerald-500/25 bg-background/80 px-3 py-2 text-xs">
+                <span className="text-muted-foreground">
+                  ขั้นที่ 1: แชร์ชีตเป็น <strong>ผู้มีสิทธิ์อ่าน (Viewer)</strong> ให้บัญชีบริการ:
+                </span>
+                <code className="rounded bg-muted px-2 py-0.5 font-mono text-[11px] font-semibold text-foreground break-all">
+                  {sheetServiceEmail}
+                </code>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="h-7 rounded-lg text-[11px] gap-1 ml-auto"
+                  onClick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(sheetServiceEmail);
+                      setCopiedSaEmail(true);
+                      setTimeout(() => setCopiedSaEmail(false), 1800);
+                    } catch {
+                      /* ignore clipboard permission error */
+                    }
+                  }}
+                >
+                  {copiedSaEmail ? <Check className="size-3 text-emerald-600" /> : <Copy className="size-3" />}
+                  {copiedSaEmail ? 'คัดลอกแล้ว' : 'คัดลอกอีเมล'}
+                </Button>
+              </div>
+            )}
+
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <Input
+                type="url"
+                value={sheetUrlInput}
+                onChange={(e) => {
+                  setSheetUrlInput(e.target.value);
+                  setSheetPreview(null);
+                }}
+                placeholder="วางลิงก์ https://docs.google.com/spreadsheets/d/..."
+                className="h-10 flex-1 rounded-xl bg-background text-xs"
+              />
+              {sheetUrlInput.trim() && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="h-10 rounded-xl gap-1.5 shrink-0"
+                  onClick={() => window.open(sheetUrlInput.trim(), '_blank', 'noopener,noreferrer')}
+                >
+                  <ExternalLink className="size-3.5" />
+                  เปิดชีต
+                </Button>
+              )}
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={sheetVerifyBusy || !sheetUrlInput.trim()}
+                onClick={handlePreviewResponseSheet}
+                className="h-10 rounded-xl gap-1.5 shrink-0 border-emerald-500/40 font-semibold"
+              >
+                {sheetVerifyBusy ? <Loader2 className="size-3.5 animate-spin" /> : <Search className="size-3.5" />}
+                ตรวจสอบชีต
+              </Button>
+            </div>
+
+            <div className="flex flex-wrap gap-x-5 gap-y-2 text-xs text-foreground">
+              <label className="inline-flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={sheetImportAllOpt}
+                  onChange={(e) => setSheetImportAllOpt(e.target.checked)}
+                  className="rounded border-input accent-emerald-600"
+                />
+                <span>นำเข้าคำตอบของทุกคนในชีต (รวมคนที่ไม่ได้เช็กอินผ่านเว็บ / ไม่ระบุรหัส)</span>
+              </label>
+              <label className="inline-flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={sheetCreateQuestionsOpt}
+                  onChange={(e) => setSheetCreateQuestionsOpt(e.target.checked)}
+                  className="rounded border-input accent-emerald-600"
+                />
+                <span>
+                  สร้างชุดคำถามอัตโนมัติจากหัวคอลัมน์ชีต
+                  {questions.length > 0 ? ' (แทนที่คำถามเดิมให้ตรงชีต)' : ' (แนะนำเมื่อยังไม่มีคำถาม)'}
+                </span>
+              </label>
+              <label className="inline-flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={sheetSaveLinkOpt}
+                  onChange={(e) => setSheetSaveLinkOpt(e.target.checked)}
+                  className="rounded border-input accent-emerald-600"
+                />
+                <span>บันทึกลิงก์ชีตไว้กับกิจกรรมนี้</span>
+              </label>
+            </div>
+
+            {sheetPreview && (
+              <div className="rounded-xl border border-emerald-500/35 bg-background p-3.5 space-y-2.5 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="font-bold text-emerald-700 dark:text-emerald-300 flex items-center gap-1.5">
+                    <CheckCircle2 className="size-4 shrink-0" />
+                    อ่านชีต &ldquo;{sheetPreview.sheetTitle}&rdquo; สำเร็จ
+                    {sheetPreview.firstTabTitle ? ` (แท็บ: ${sheetPreview.firstTabTitle})` : ''}
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    <Badge variant="secondary" className="text-[10px]">
+                      คำตอบทั้งหมด {sheetPreview.rowCount} แถว ({sheetPreview.uniqueRespondentCount} คนไม่ซ้ำ)
+                    </Badge>
+                    <Badge variant="outline" className="text-[10px]">
+                      คอลัมน์คำถาม {sheetPreview.questionColumnsCount} ข้อ
+                    </Badge>
+                  </div>
+                </div>
+
+                <div className="grid gap-2 sm:grid-cols-3 text-[11px]">
+                  <div className="rounded-lg bg-muted/50 px-2.5 py-1.5">
+                    <span className="text-muted-foreground">ตรงกับรายชื่อเช็กอิน: </span>
+                    <strong className="text-foreground">{sheetPreview.matchedRegisteredCount} คน</strong>
+                  </div>
+                  <div className="rounded-lg bg-muted/50 px-2.5 py-1.5">
+                    <span className="text-muted-foreground">ผู้ตอบเพิ่มเติมในชีต: </span>
+                    <strong className="text-foreground">{sheetPreview.additionalSheetOnlyCount} คน</strong>
+                  </div>
+                  <div className="rounded-lg bg-muted/50 px-2.5 py-1.5">
+                    <span className="text-muted-foreground">คำตอบจากเว็บที่จะไม่ทับ: </span>
+                    <strong className="text-foreground">{sheetPreview.existingNativeProtected} คน</strong>
+                  </div>
+                </div>
+
+                {sheetPreview.existingQuestionsCount > 0 &&
+                  sheetPreview.mappedQuestionsCount === 0 &&
+                  !sheetCreateQuestionsOpt && (
+                    <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-800 dark:text-amber-200 flex items-start gap-2">
+                      <AlertTriangle className="size-4 shrink-0 mt-0.5" />
+                      <span>
+                        หัวคอลัมน์ในชีตไม่ตรงกับคำถามเดิมในระบบ — แนะนำให้ติ๊ก{' '}
+                        <strong>“สร้างชุดคำถามอัตโนมัติจากหัวคอลัมน์ชีต”</strong> เพื่อให้กราฟและสรุปผลแสดงครบทุกข้อ
+                      </span>
+                    </div>
+                  )}
+
+                {sheetPreview.detectedQuestions && sheetPreview.detectedQuestions.length > 0 && (
+                  <div className="space-y-1">
+                    <p className="text-[11px] font-semibold text-muted-foreground">
+                      ตัวอย่างหัวข้อคำถามที่ตรวจพบจากชีต ({sheetPreview.detectedQuestions.length} ข้อ):
+                    </p>
+                    <div className="max-h-36 overflow-y-auto rounded-lg border border-border/70 divide-y divide-border/50 text-[11px]">
+                      {sheetPreview.detectedQuestions.map((q, idx) => (
+                        <div key={q.fieldId} className="flex items-center justify-between gap-2 px-2.5 py-1.5">
+                          <span className="truncate text-foreground">
+                            {idx + 1}. {q.label}
+                          </span>
+                          <Badge variant="outline" className="text-[9px] shrink-0">
+                            {SURVEY_INPUT_LABELS[q.type as keyof typeof SURVEY_INPUT_LABELS] || q.type}
+                          </Badge>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={sheetVerifyBusy || !sheetUrlInput.trim()}
+                onClick={handleSaveSheetLinkOnly}
+                className="h-9 rounded-xl text-xs"
+              >
+                บันทึกลิงก์ชีตอย่างเดียว
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                disabled={sheetVerifyBusy || !sheetUrlInput.trim()}
+                onClick={handleImportResponseSheet}
+                className="h-9 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold gap-1.5"
+              >
+                {sheetVerifyBusy ? <Loader2 className="size-3.5 animate-spin" /> : <FileSpreadsheet className="size-3.5" />}
+                นำเข้าคำตอบทุกคนจากชีตเลย
+              </Button>
+            </div>
+          </div>
+        )}
+
         {actionNotice && (
           <div className="rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3.5 py-2 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
             {actionNotice}
@@ -1233,7 +1628,9 @@ const SurveyResultsPanel: React.FC<Props> = ({ currentAdmin }) => {
                       await navigator.clipboard.writeText(txt);
                       setAiSummaryCopied(true);
                       setTimeout(() => setAiSummaryCopied(false), 1800);
-                    } catch {}
+                    } catch {
+                      /* ignore clipboard permission error */
+                    }
                   }}
                 >
                   {aiSummaryCopied ? <Check className="size-3.5 text-emerald-600" /> : <Copy className="size-3.5" />}
@@ -1382,9 +1779,47 @@ const SurveyResultsPanel: React.FC<Props> = ({ currentAdmin }) => {
                   <RefreshCw className="h-6 w-6 animate-spin text-muted-foreground" />
                 </div>
               ) : responses.length === 0 ? (
-                <div className="rounded-2xl border border-border bg-card p-12 text-center text-muted-foreground">
-                  <BarChart3 className="mx-auto size-10 opacity-30 mb-3" />
+                <div className="rounded-2xl border border-border bg-card p-12 text-center text-muted-foreground space-y-3">
+                  <BarChart3 className="mx-auto size-10 opacity-30" />
                   <p className="font-semibold text-foreground">ยังไม่มีผู้ทำแบบประเมินกิจกรรมนี้</p>
+                  {canMutateSurvey && (
+                    <div className="pt-1">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => setSheetPanelOpen(true)}
+                        className="rounded-xl gap-1.5 border-emerald-500/45 text-emerald-700 hover:bg-emerald-500/10 dark:text-emerald-300"
+                      >
+                        <FileSpreadsheet className="size-4" />
+                        แบบฟอร์มปิดไปแล้ว? แนบลิงก์ Google Sheet คำตอบทุกคนที่นี่
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              ) : questions.length === 0 ? (
+                <div className="rounded-2xl border border-amber-500/35 bg-amber-500/[0.05] p-8 text-center space-y-3">
+                  <FileSpreadsheet className="mx-auto size-10 text-amber-600/70 dark:text-amber-400/70" />
+                  <p className="font-semibold text-foreground">
+                    มีข้อมูลผู้ทำแบบประเมินแล้ว {responses.length} คน แต่ยังไม่มีรายการคำถามสำหรับแสดงกราฟรายข้อ
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    หากมี Google Sheet เก็บคำตอบของฟอร์มนี้ แอดมินสามารถแนบลิงก์ชีตเพื่อสร้างคำถามและนำเข้าคำตอบครบทุกข้อได้ทันที
+                  </p>
+                  {canMutateSurvey && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      onClick={() => {
+                        setSheetCreateQuestionsOpt(true);
+                        setSheetPanelOpen(true);
+                      }}
+                      className="rounded-xl gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold"
+                    >
+                      <FileSpreadsheet className="size-4" />
+                      แนบ/นำเข้าคำถามและคำตอบจาก Google Sheet
+                    </Button>
+                  )}
                 </div>
               ) : (
                 questionStats.map(

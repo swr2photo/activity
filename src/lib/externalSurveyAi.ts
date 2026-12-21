@@ -37,6 +37,7 @@ import {
   getPsuBlueConfig,
   type PsuBlueModelSpec,
 } from '@/lib/psuBlueAi';
+import { readExternalResponseSheetFull } from '@/lib/externalSheetVerify';
 
 export type SurveyAiProviderId = 'psu_blue' | 'gemini' | 'openai' | 'builtin';
 
@@ -239,6 +240,7 @@ export interface ExternalAnalyzeImageInput {
 
 export interface AnalyzeExternalFormInput {
   url?: string;
+  responseSheetUrl?: string;
   rawText?: string;
   images?: ExternalAnalyzeImageInput[];
   existingQuestions?: SurveyQuestion[];
@@ -254,6 +256,8 @@ export interface AnalyzeExternalFormResult {
   detectedTitle?: string;
   detectedDescription?: string;
   requiresSignIn: boolean;
+  isClosed?: boolean;
+  sheetRowCount?: number;
   fields: ExternalFormField[];
   suggestedSections: SurveySection[];
   suggestedQuestions: SurveyQuestion[];
@@ -576,15 +580,23 @@ export async function analyzeExternalFormWithAi(input: AnalyzeExternalFormInput)
   const images = Array.isArray(input.images) ? input.images.slice(0, 4) : [];
   const rawText = (input.rawText || '').trim();
   const rawUrl = (input.url || '').trim();
+  const responseSheetUrl = (input.responseSheetUrl || '').trim();
   const warnings: string[] = [];
 
-  let provider: ExternalFormProvider = rawUrl ? detectExternalFormProvider(rawUrl) : 'custom';
+  let provider: ExternalFormProvider = rawUrl
+    ? detectExternalFormProvider(rawUrl)
+    : responseSheetUrl
+      ? 'google_forms'
+      : 'custom';
   let formUrl = rawUrl;
   let submitUrl: string | undefined;
   let embedUrl: string | undefined;
   let detectedTitle: string | undefined;
   let detectedDescription: string | undefined;
   let requiresSignIn = false;
+  let isClosed = false;
+  let sheetRowCount: number | undefined;
+  let fromResponseSheet = false;
   let groundTruthFields: ExternalFormField[] = [];
   let htmlSnippet = '';
 
@@ -610,6 +622,7 @@ export async function analyzeExternalFormWithAi(input: AnalyzeExternalFormInput)
       detectedTitle = parsed.title;
       detectedDescription = parsed.description;
       requiresSignIn = parsed.requiresSignIn;
+      isClosed = Boolean(parsed.isClosed);
       groundTruthFields = parsed.fields;
       warnings.push(...parsed.warnings);
       htmlSnippet = extractReadableSnippet(fetched.text);
@@ -620,7 +633,33 @@ export async function analyzeExternalFormWithAi(input: AnalyzeExternalFormInput)
       submitUrl = norm.submitUrl;
       embedUrl = norm.embedUrl;
       warnings.push(
-        `ไม่สามารถดึงข้อมูลจากลิงก์ได้โดยตรง (${err instanceof Error ? err.message : 'เชื่อมต่อไม่สำเร็จ'}) — ใช้ข้อมูลจากข้อความ/ภาพที่แนบแทน`
+        `ไม่สามารถดึงข้อมูลจากลิงก์ได้โดยตรง (${err instanceof Error ? err.message : 'เชื่อมต่อไม่สำเร็จ'}) — ใช้ข้อมูลจากชีตคำตอบ/ข้อความ/ภาพที่แนบแทน`
+      );
+    }
+  }
+
+  // 1.5) ถ้ามีลิงก์ Google Sheet เก็บคำตอบ (เช่น กรณีฟอร์มปิดไปแล้ว หรือติดสิทธิ์ล็อกอิน) → อ่านหัวคอลัมน์ + ชนิดคำถามจากชีตโดยตรง
+  if (responseSheetUrl && (groundTruthFields.length === 0 || isClosed || !rawUrl)) {
+    try {
+      const sheetData = await readExternalResponseSheetFull(responseSheetUrl);
+      sheetRowCount = sheetData.rowCount;
+      if (!detectedTitle && sheetData.sheetTitle) {
+        detectedTitle = sheetData.sheetTitle;
+      }
+      if (sheetData.parsed.fields.length > 0) {
+        groundTruthFields = sheetData.parsed.fields;
+        fromResponseSheet = true;
+      } else {
+        warnings.push(
+          `อ่านชีต "${sheetData.sheetTitle}" สำเร็จ (${sheetData.rowCount} แถว) แต่ไม่พบคอลัมน์คำถามในแถวหัวตาราง`
+        );
+      }
+    } catch (err) {
+      if (!rawUrl && !rawText && images.length === 0) {
+        throw err;
+      }
+      warnings.push(
+        `อ่าน Google Sheet คำตอบไม่สำเร็จ: ${err instanceof Error ? err.message : 'ไม่ทราบสาเหตุ'}`
       );
     }
   }
@@ -720,7 +759,9 @@ export async function analyzeExternalFormWithAi(input: AnalyzeExternalFormInput)
     matchMappings = heuristicMatchExternalFields(finalFields, existingQuestions);
   }
 
-  const converted = convertExternalFieldsToSurvey(finalFields, { autoMapProfileFields: true });
+  const converted = convertExternalFieldsToSurvey(finalFields, {
+    autoMapProfileFields: !fromResponseSheet,
+  });
 
   // ล้าง warning ซ้ำ
   const uniqueWarnings = Array.from(new Set(warnings.filter(Boolean)));
@@ -733,6 +774,8 @@ export async function analyzeExternalFormWithAi(input: AnalyzeExternalFormInput)
     detectedTitle,
     detectedDescription,
     requiresSignIn,
+    ...(isClosed ? { isClosed: true } : {}),
+    ...(sheetRowCount != null ? { sheetRowCount } : {}),
     fields: finalFields,
     suggestedSections: converted.sections,
     suggestedQuestions: converted.questions,
