@@ -33,6 +33,7 @@ const PanelLoader = () => (
 // Code-split ทุกหน้าแอดมินด้วย next/dynamic (ลดโหลด JS เริ่มต้นจาก >1.8 MB เหลือเฉพาะหน้าปัจจุบัน)
 const loadDashboard = () => import('./DepartmentDashboard');
 const loadActivitiesHub = () => import('./ActivitiesHubPanel');
+const loadTranscript = () => import('./TranscriptAdminPanel');
 const loadShortLinks = () => import('./ShortLinkDynamicQRPanel');
 const loadUsers = () => import('./UsersHub');
 const loadSignupForms = () => import('./SignupFormsPanel');
@@ -45,6 +46,7 @@ const DepartmentDashboard = dynamic(
   { ssr: false, loading: PanelLoader }
 );
 const ActivitiesHubPanel = dynamic(loadActivitiesHub, { ssr: false, loading: PanelLoader });
+const TranscriptAdminPanel = dynamic(loadTranscript, { ssr: false, loading: PanelLoader });
 const ShortLinkDynamicQRPanel = dynamic(loadShortLinks, { ssr: false, loading: PanelLoader });
 const UsersHub = dynamic(loadUsers, { ssr: false, loading: PanelLoader });
 const SignupFormsPanel = dynamic(loadSignupForms, { ssr: false, loading: PanelLoader });
@@ -60,7 +62,7 @@ function usePrefetchPanels() {
   useEffect(() => {
     const nav = navigator as Navigator & { connection?: { saveData?: boolean } };
     if (nav.connection?.saveData) return;
-    const queue = [loadActivitiesHub, loadShortLinks, loadSignupForms, loadCheckin, loadUsers, loadTeamSettings, loadProfile];
+    const queue = [loadActivitiesHub, loadTranscript, loadShortLinks, loadSignupForms, loadCheckin, loadUsers, loadTeamSettings, loadProfile];
     let cancelled = false;
     const w = window as typeof window & {
       requestIdleCallback?: (cb: IdleRequestCallback, opts?: IdleRequestOptions) => number;
@@ -106,6 +108,7 @@ const PageWrapper: React.FC<{ children: React.ReactNode; sectionKey: string }> =
 export type ActiveSection =
   | 'dashboard'
   | 'activities'
+  | 'transcript'
   | 'short-links'
   | 'signup-forms'
   | 'checkin'
@@ -130,6 +133,8 @@ function normalizeSection(raw?: string): {
       return { section: 'activities', activitiesTab: 'participants' };
     case 'survey-results':
       return { section: 'activities', activitiesTab: 'surveys' };
+    case 'transcript':
+      return { section: 'transcript' };
     case 'short-links':
       return { section: 'short-links' };
     case 'signup-forms':
@@ -209,6 +214,9 @@ export const AdminMain: React.FC<AdminMainProps> = React.memo(function AdminMain
             initialTab={activitiesTab}
           />
         );
+
+      case 'transcript':
+        return <TranscriptAdminPanel currentAdmin={currentAdmin} />;
 
       case 'short-links':
         return (

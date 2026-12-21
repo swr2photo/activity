@@ -26,6 +26,7 @@ import {
   BarChart3,
   ClipboardPenLine,
   ScanLine,
+  GraduationCap,
 } from 'lucide-react';
 import { BrandLogo } from '@/components/BrandMark';
 import NotificationStatusBar from '@/components/notifications/NotificationStatusBar';
@@ -87,6 +88,7 @@ interface NavEntry {
 const SECTION_PERM_REQUIRED: Record<string, AdminPermission | undefined> = {
   dashboard: undefined,
   activities: undefined, // ตรวจสิทธิ์ภายใน ActivitiesHubPanel (รองรับทั้ง manage_activities และ view_reports)
+  transcript: undefined, // รองรับทั้ง manage_activities และ view_reports
   'short-links': 'manage_short_links',
   'signup-forms': 'manage_signup_forms',
   checkin: 'checkin_scan',
@@ -108,6 +110,12 @@ const MENU_ITEMS: NavEntry[] = [
     label: 'กิจกรรม',
     description: 'สร้าง จัดการ และดูผู้เข้าร่วม',
     icon: <CalendarDays className="mi mi-flip h-5 w-5" />,
+  },
+  {
+    id: 'transcript',
+    label: 'ระบบทรานสคริปต์',
+    description: 'ตรวจสิทธิ์ ส่งรายชื่อ และเช็กบันทึก ม.อ.',
+    icon: <GraduationCap className="mi mi-rise h-5 w-5" />,
   },
   {
     id: 'short-links',
@@ -510,7 +518,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
     () =>
       MENU_ITEMS.filter((item) => {
         if (item.id === 'team-settings') return canSeeTeamSettings;
-        if (item.id === 'activities') {
+        if (item.id === 'activities' || item.id === 'transcript') {
           return (
             liveAdmin.role === 'super_admin' ||
             hasPerm('manage_activities') ||
@@ -563,6 +571,8 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
           ? LayoutDashboard
           : m.id === 'activities'
             ? CalendarDays
+            : m.id === 'transcript'
+              ? GraduationCap
             : m.id === 'short-links'
               ? Link2
               : m.id === 'signup-forms'

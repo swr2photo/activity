@@ -21,6 +21,7 @@ import {
   ArrowRight,
   CalendarDays,
   ClipboardPenLine,
+  GraduationCap,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { BrandLogo, BrandWordmark } from '@/components/BrandMark';
@@ -280,6 +281,14 @@ const Navbar: React.FC = () => {
       motion: 'wiggle',
       match: (p: string) => p.startsWith('/signup') || p.startsWith('/card/'),
     },
+    {
+      label: 'ทรานสคริปต์',
+      path: '/transcript',
+      icon: GraduationCap,
+      activeIcon: GraduationCap,
+      motion: 'rise',
+      match: (p: string) => p.startsWith('/transcript'),
+    },
   ];
 
   // ตัวไฮไลต์เลื่อนตามเมนูที่เลือก (วัดตำแหน่งจริงของลิงก์)
@@ -442,6 +451,12 @@ const Navbar: React.FC = () => {
           <Link href="/my-history" className="flex items-center gap-2">
             <History className="h-4 w-4" />
             <span className="font-medium">ประวัติการลงทะเบียน</span>
+          </Link>
+        </DropdownMenuItem>
+        <DropdownMenuItem asChild className="cursor-pointer py-3">
+          <Link href="/transcript" className="flex items-center gap-2">
+            <GraduationCap className="h-4 w-4 text-primary" />
+            <span className="font-medium">ทรานสคริปต์กิจกรรม</span>
           </Link>
         </DropdownMenuItem>
         {currentAdmin && (
@@ -694,7 +709,7 @@ const Navbar: React.FC = () => {
                   </button>
                 </div>
 
-                {navLinks.slice(2).map((link) => (
+                {navLinks.slice(2, 3).map((link) => (
                   <MobileNavLink key={link.label} link={link} active={link.match(pathname || '')} />
                 ))}
 

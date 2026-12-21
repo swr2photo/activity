@@ -560,3 +560,61 @@ create table if not exists event_cs_locks (
 alter table activities add column if not exists venue_room text;
 alter table signup_forms add column if not exists event_room text;
 insert into schema_migrations (version) values ('2026-12-14_venue_room') on conflict do nothing;
+
+-- 2026-12-21: ระบบตรวจสอบความถูกต้องและจัดการทรานสคริปต์กิจกรรม (Activity Transcript)
+create table if not exists activity_transcript_configs (
+  activity_code            text primary key,
+  enabled                  boolean not null default true,
+  require_checkin          boolean not null default true,
+  require_survey           boolean not null default true,
+  checkin_no_survey_policy text not null default 'review'
+                           check (checkin_no_survey_policy in ('review', 'approve', 'deny')),
+  survey_no_checkin_policy text not null default 'deny'
+                           check (survey_no_checkin_policy in ('review', 'approve', 'deny')),
+  transcript_title         text not null default '',
+  transcript_code          text not null default '',
+  transcript_category      text not null default '',
+  academic_term            text not null default '',
+  hours                    double precision not null default 0,
+  batch_status             text not null default 'draft'
+                           check (batch_status in ('draft', 'submitted', 'recorded')),
+  submitted_to_uni_at      timestamptz,
+  recorded_by_uni_at       timestamptz,
+  note                     text not null default '',
+  updated_by               text,
+  updated_at               timestamptz not null default now()
+);
+
+create table if not exists activity_transcript_entries (
+  activity_code        text not null,
+  person_key           text not null,
+  user_id              text not null default '',
+  student_id           text not null default '',
+  email                text not null default '',
+  full_name            text not null default '',
+  department           text not null default '',
+  admin_decision       text not null default 'auto'
+                       check (admin_decision in ('auto', 'approved', 'denied')),
+  admin_reason         text not null default '',
+  decided_by           text,
+  decided_at           timestamptz,
+  uni_status           text not null default 'not_submitted'
+                       check (uni_status in ('not_submitted', 'submitted', 'recorded')),
+  uni_recorded_at      timestamptz,
+  uni_updated_by       text,
+  student_check_status text not null default 'unchecked'
+                       check (student_check_status in ('unchecked', 'confirmed', 'missing')),
+  student_checked_at   timestamptz,
+  student_check_note   text not null default '',
+  updated_at           timestamptz not null default now(),
+  primary key (activity_code, person_key)
+);
+
+create index if not exists activity_transcript_entries_sid_idx
+  on activity_transcript_entries (student_id) where student_id <> '';
+create index if not exists activity_transcript_entries_uid_idx
+  on activity_transcript_entries (user_id) where user_id <> '';
+create index if not exists activity_transcript_entries_act_uni_idx
+  on activity_transcript_entries (activity_code, uni_status);
+
+insert into schema_migrations (version) values ('2026-12-21_activity_transcript') on conflict do nothing;

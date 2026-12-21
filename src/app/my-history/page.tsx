@@ -29,6 +29,7 @@ import { optimizeAvatarUrl } from '@/utils/avatar';
 import { LinkedActivityPhaseBadge } from '@/components/event/LinkedActivityJourneyCard';
 import type { LinkedActivitySummary } from '@/lib/signupActivityLink';
 import { venueLabel } from '@/lib/eventDetails';
+import { GraduationCap } from 'lucide-react';
 
 function utf8ToBase64(str: string): string {
   const bytes = new TextEncoder().encode(str);
@@ -510,11 +511,24 @@ const MyHistoryPage: React.FC = () => {
                 </p>
               </div>
             </div>
-            <Button asChild variant="outline" size="icon" className="shrink-0 border-[var(--page-border)] bg-[var(--page-card)]" aria-label="กลับหน้าแรก">
-              <Link href="/">
-                <HistoryIcon.Back />
-              </Link>
-            </Button>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <Button
+                asChild
+                variant="outline"
+                size="sm"
+                className="h-[34px] rounded-[10px] gap-1.5 border-[var(--page-border)] bg-[var(--page-card)] text-xs font-bold"
+              >
+                <Link href="/transcript">
+                  <GraduationCap className="size-3.5 text-primary" />
+                  <span className="hidden sm:inline">ทรานสคริปต์</span>
+                </Link>
+              </Button>
+              <Button asChild variant="outline" size="icon" className="shrink-0 border-[var(--page-border)] bg-[var(--page-card)]" aria-label="กลับหน้าแรก">
+                <Link href="/">
+                  <HistoryIcon.Back />
+                </Link>
+              </Button>
+            </div>
           </div>
 
           <div className="relative">
