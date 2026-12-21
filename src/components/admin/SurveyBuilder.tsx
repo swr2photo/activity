@@ -780,9 +780,9 @@ export default function SurveyBuilder({ value, onChange, mode = 'survey' }: Surv
         </Button>
       </div>
 
-      {/* TAB 1: Questions Editor (2-column split like D:\01-web) */}
+      {/* TAB 1: Questions Editor (2-column split) */}
       {tab === 'questions' && (
-        <div className="space-y-4 lg:space-y-0 lg:grid lg:items-start lg:gap-4 lg:grid-cols-[270px_minmax(0,1fr)]">
+        <div className="min-w-0 space-y-4 lg:space-y-0 lg:grid lg:items-start lg:gap-4 lg:grid-cols-[235px_minmax(0,1fr)]">
           {/* Mobile Navigator Bar */}
           {questions.length > 0 && (
             <div className="flex items-center justify-between gap-2 rounded-2xl border border-border bg-card p-3 shadow-xs lg:hidden">

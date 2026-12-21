@@ -1,5 +1,6 @@
 /**
- * สร้างรายงานสรุปผลแบบประเมินโครงการ (สำหรับพิมพ์/บันทึก PDF และดาวน์โหลดเป็น Word .doc)
+ * สร้างรายงานสรุปผลการประเมินโครงการ/กิจกรรมแบบทางการ (มาตรฐานเอกสารราชการ/มหาวิทยาลัยไทย)
+ * โทนขาว-ดำล้วน ไม่มีพื้นหลังสีหรือกล่องตกแต่งที่ไม่จำเป็น รองรับทั้งพิมพ์/บันทึก PDF และไฟล์ Word (.doc)
  * ฟังก์ชันบริสุทธิ์ — ใช้ได้ทั้งฝั่งเบราว์เซอร์และ unit tests
  */
 import {
@@ -50,7 +51,17 @@ export interface LikertStatRow {
 export interface ChoiceStatBlock {
   question: string;
   answered: number;
+  isMultiple?: boolean;
   items: Array<{ label: string; count: number; pct: number }>;
+}
+
+export interface NumberStatRow {
+  question: string;
+  count: number;
+  min: number;
+  mean: number;
+  max: number;
+  sd: number;
 }
 
 export interface TextFeedbackBlock {
@@ -63,9 +74,12 @@ export interface SurveyReportStats {
   totalAttendees: number;
   responseRatePct: number | null;
   overallMean: number | null;
+  overallSd: number | null;
+  overallMaxScale: number;
   overallInterpretation: string | null;
   likertRows: LikertStatRow[];
   choiceBlocks: ChoiceStatBlock[];
+  numberRows: NumberStatRow[];
   textBlocks: TextFeedbackBlock[];
 }
 
@@ -87,7 +101,9 @@ export function computeSurveyReportStats(input: SurveyReportInput): SurveyReport
 
   const likertRows: LikertStatRow[] = [];
   const choiceBlocks: ChoiceStatBlock[] = [];
+  const numberRows: NumberStatRow[] = [];
   const textBlocks: TextFeedbackBlock[] = [];
+  const allLikertValues: number[] = [];
 
   for (const q of input.questions) {
     const qType = normalizeQuestionType(q.type);
@@ -96,10 +112,13 @@ export function computeSurveyReportStats(input: SurveyReportInput): SurveyReport
       const maxScale = (cfg.startFrom ?? 1) + cfg.levels - 1;
       const nums: number[] = [];
       for (const r of input.responses) {
-        const n = Number(r.answers?.[q.id]);
+        const rawVal = r.answers?.[q.id];
+        if (rawVal === undefined || rawVal === null || rawVal === '') continue;
+        const n = Number(Array.isArray(rawVal) ? rawVal[0] : rawVal);
         if (Number.isFinite(n)) nums.push(n);
       }
       if (nums.length > 0) {
+        allLikertValues.push(...nums);
         const mean = nums.reduce((a, b) => a + b, 0) / nums.length;
         const variance = nums.reduce((a, b) => a + (b - mean) ** 2, 0) / nums.length;
         const sd = Math.sqrt(variance);
@@ -118,15 +137,19 @@ export function computeSurveyReportStats(input: SurveyReportInput): SurveyReport
       for (const r of input.responses) {
         const raw = r.answers?.[q.id];
         if (raw === undefined || raw === null || raw === '') continue;
+        const arr = (Array.isArray(raw) ? raw : [raw]).filter(
+          (item) => item !== undefined && item !== null && String(item).trim() !== ''
+        );
+        if (arr.length === 0) continue;
         answered++;
-        const arr = Array.isArray(raw) ? raw : [raw];
         for (const item of arr) {
+          const s = String(item);
           const label =
-            item === '__other__'
+            s === '__other__' || s === 'other'
               ? `อื่น ๆ (${String(r.otherAnswers?.[q.id] || '').trim() || 'ไม่ระบุ'})`
-              : item === '__none__'
+              : s === '__none__' || s === 'none'
                 ? 'ไม่มี'
-                : String(item);
+                : s;
           counts.set(label, (counts.get(label) || 0) + 1);
         }
       }
@@ -138,7 +161,32 @@ export function computeSurveyReportStats(input: SurveyReportInput): SurveyReport
             count,
             pct: Number(((count / answered) * 100).toFixed(1)),
           }));
-        choiceBlocks.push({ question: q.question, answered, items });
+        choiceBlocks.push({
+          question: q.question,
+          answered,
+          isMultiple: qType === 'multiple_select',
+          items,
+        });
+      }
+    } else if (qType === 'number') {
+      const nums: number[] = [];
+      for (const r of input.responses) {
+        const rawVal = r.answers?.[q.id];
+        if (rawVal === undefined || rawVal === null || rawVal === '') continue;
+        const n = Number(Array.isArray(rawVal) ? rawVal[0] : rawVal);
+        if (Number.isFinite(n)) nums.push(n);
+      }
+      if (nums.length > 0) {
+        const mean = nums.reduce((a, b) => a + b, 0) / nums.length;
+        const variance = nums.reduce((a, b) => a + (b - mean) ** 2, 0) / nums.length;
+        numberRows.push({
+          question: q.question,
+          count: nums.length,
+          min: Math.min(...nums),
+          mean: Number(mean.toFixed(2)),
+          max: Math.max(...nums),
+          sd: Number(Math.sqrt(variance).toFixed(2)),
+        });
       }
     } else if (qType === 'text' || qType === 'textarea') {
       const comments: string[] = [];
@@ -154,20 +202,32 @@ export function computeSurveyReportStats(input: SurveyReportInput): SurveyReport
     }
   }
 
+  const overallMaxScale = likertRows[0]?.maxScale ?? 5;
   const overallMean =
     likertRows.length > 0
       ? Number((likertRows.reduce((s, r) => s + r.mean, 0) / likertRows.length).toFixed(2))
       : null;
-  const overallInterpretation = overallMean != null ? interpretLikertMean(overallMean, 5) : null;
+  let overallSd: number | null = null;
+  if (allLikertValues.length > 0) {
+    const pooledMean = allLikertValues.reduce((a, b) => a + b, 0) / allLikertValues.length;
+    const pooledVar =
+      allLikertValues.reduce((a, b) => a + (b - pooledMean) ** 2, 0) / allLikertValues.length;
+    overallSd = Number(Math.sqrt(pooledVar).toFixed(2));
+  }
+  const overallInterpretation =
+    overallMean != null ? interpretLikertMean(overallMean, overallMaxScale) : null;
 
   return {
     totalResponses,
     totalAttendees,
     responseRatePct,
     overallMean,
+    overallSd,
+    overallMaxScale,
     overallInterpretation,
     likertRows,
     choiceBlocks,
+    numberRows,
     textBlocks,
   };
 }
@@ -180,29 +240,15 @@ function esc(s: string | number | null | undefined): string {
     .replace(/"/g, '&quot;');
 }
 
-function buildChoiceSvgChart(block: ChoiceStatBlock): string {
-  const rows = block.items.slice(0, 8);
-  const barW = 280;
-  const rowH = 26;
-  const h = rows.length * rowH + 12;
-  const svgRows = rows
-    .map((item, idx) => {
-      const y = idx * rowH + 6;
-      const w = Math.max(4, Math.round((item.pct / 100) * barW));
-      const shortLabel = item.label.length > 34 ? `${item.label.slice(0, 33)}…` : item.label;
-      return `
-        <text x="0" y="${y + 14}" font-size="11" fill="#1e293b">${esc(shortLabel)}</text>
-        <rect x="210" y="${y + 3}" width="${barW}" height="14" rx="4" fill="#f1f5f9" />
-        <rect x="210" y="${y + 3}" width="${w}" height="14" rx="4" fill="#2563eb" />
-        <text x="${218 + barW}" y="${y + 14}" font-size="11" font-weight="600" fill="#0f172a">${item.count} (${item.pct}%)</text>
-      `;
-    })
-    .join('');
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="580" height="${h}" viewBox="0 0 580 ${h}" style="max-width:100%;height:auto;display:block;margin-top:6px;">${svgRows}</svg>`;
+function formatNumber(n: number): string {
+  return n.toLocaleString('th-TH');
 }
 
-/** สร้าง HTML รายงานสรุปผลโครงการพร้อมพิมพ์เป็น PDF */
-export function buildSurveyReportHtml(input: SurveyReportInput, opts: { forWord?: boolean } = {}): string {
+/** สร้าง HTML รายงานสรุปผลโครงการแบบทางการ ขาว-ดำล้วน พร้อมพิมพ์ PDF และส่งออก Word (.doc) */
+export function buildSurveyReportHtml(
+  input: SurveyReportInput,
+  opts: { forWord?: boolean } = {}
+): string {
   const stats = computeSurveyReportStats(input);
   const now = input.generatedAt ?? new Date();
   const dateLabel = new Intl.DateTimeFormat('th-TH', {
@@ -210,191 +256,631 @@ export function buildSurveyReportHtml(input: SurveyReportInput, opts: { forWord?
     day: 'numeric',
     month: 'long',
     year: 'numeric',
+  }).format(now);
+  const timeLabel = new Intl.DateTimeFormat('th-TH', {
+    timeZone: 'Asia/Bangkok',
     hour: '2-digit',
     minute: '2-digit',
     hour12: false,
   }).format(now);
 
-  const ai = input.aiSummary;
-  const aiBlock = ai?.executiveSummary
-    ? `
-      <section class="card ai-box">
-        <h2>บทสรุปผู้บริหารโดย AI ${ai.model ? `<span class="pill">${esc(ai.model)}</span>` : ''}</h2>
-        ${ai.headline ? `<p class="headline">${esc(ai.headline)}</p>` : ''}
-        <p>${esc(ai.executiveSummary)}</p>
-        <div class="grid3">
-          <div>
-            <h3>จุดเด่นที่ได้รับคำชม</h3>
-            <ul>${(ai.strengths || []).map((s) => `<li>${esc(s)}</li>`).join('') || '<li>—</li>'}</ul>
-          </div>
-          <div>
-            <h3>ประเด็นที่ควรปรับปรุง</h3>
-            <ul>${(ai.improvements || []).map((s) => `<li>${esc(s)}</li>`).join('') || '<li>—</li>'}</ul>
-          </div>
-          <div>
-            <h3>ข้อเสนอแนะเชิงปฏิบัติ</h3>
-            <ul>${(ai.actionItems || []).map((s) => `<li>${esc(s)}</li>`).join('') || '<li>—</li>'}</ul>
-          </div>
-        </div>
-      </section>
-    `
-    : '';
+  let sectionNo = 0;
+  let tableNo = 0;
+  const nextSection = () => ++sectionNo;
+  const nextTable = () => ++tableNo;
 
+  // ─── ส่วนที่ 1: ข้อมูลทั่วไปและภาพรวมผลการประเมิน ───
+  const sec1No = nextSection();
+  const overviewTableNo = nextTable();
+  const overviewRows: Array<{ label: string; value: string }> = [];
+  if (stats.totalAttendees > 0) {
+    overviewRows.push({
+      label: 'จำนวนผู้เข้าร่วมกิจกรรม (ลงทะเบียน/เช็กอิน)',
+      value: `${formatNumber(stats.totalAttendees)} คน`,
+    });
+  }
+  overviewRows.push({
+    label: 'จำนวนผู้ตอบแบบประเมินทั้งหมด',
+    value: `${formatNumber(stats.totalResponses)} คน`,
+  });
+  if (stats.responseRatePct != null) {
+    overviewRows.push({
+      label: 'อัตราการตอบกลับแบบประเมิน',
+      value: `ร้อยละ ${stats.responseRatePct.toFixed(1)}`,
+    });
+  }
+  if (stats.overallMean != null) {
+    overviewRows.push({
+      label: `ระดับความพึงพอใจเฉลี่ยโดยรวม (เต็ม ${stats.overallMaxScale.toFixed(2)} คะแนน)`,
+      value: `${stats.overallMean.toFixed(2)} คะแนน${stats.overallSd != null ? ` (S.D. = ${stats.overallSd.toFixed(2)})` : ''} — ระดับ${stats.overallInterpretation}`,
+    });
+  }
+
+  const overviewSection = `
+  <section class="doc-section">
+    <h2>ส่วนที่ ${sec1No} ข้อมูลทั่วไปและภาพรวมการตอบแบบประเมิน</h2>
+    <p class="table-caption">ตารางที่ ${overviewTableNo} สรุปภาพรวมการตอบแบบประเมินโครงการ/กิจกรรม</p>
+    <table class="formal-table">
+      <thead>
+        <tr>
+          <th style="width:62%;text-align:left;">รายการ</th>
+          <th style="width:38%;text-align:right;">ผลสรุป</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${overviewRows
+          .map(
+            (r) => `
+        <tr>
+          <td>${esc(r.label)}</td>
+          <td style="text-align:right;font-weight:700;">${esc(r.value)}</td>
+        </tr>`
+          )
+          .join('')}
+      </tbody>
+    </table>
+  </section>`;
+
+  // ─── ส่วนที่ 2: ผลการประเมินความพึงพอใจ (มาตราส่วนประมาณค่า / Likert) ───
   const likertSection = stats.likertRows.length
-    ? `
-      <section class="card">
-        <h2>ผลการประเมินระดับความพึงพอใจ (ค่าเฉลี่ย และส่วนเบี่ยงเบนมาตรฐาน)</h2>
-        <table>
-          <thead>
-            <tr>
-              <th style="width:6%;text-align:center;">ที่</th>
-              <th>ประเด็นการประเมิน</th>
-              <th style="width:10%;text-align:center;">จำนวน</th>
-              <th style="width:12%;text-align:center;">ค่าเฉลี่ย (x̄)</th>
-              <th style="width:12%;text-align:center;">S.D.</th>
-              <th style="width:16%;text-align:center;">แปลความหมาย</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${stats.likertRows
-              .map(
-                (r, idx) => `
-              <tr>
-                <td style="text-align:center;">${idx + 1}</td>
-                <td>${esc(r.question)}</td>
-                <td style="text-align:center;">${r.count}</td>
-                <td style="text-align:center;font-weight:700;">${r.mean.toFixed(2)}</td>
-                <td style="text-align:center;">${r.sd.toFixed(2)}</td>
-                <td style="text-align:center;font-weight:600;">${esc(r.interpretation)}</td>
-              </tr>`
-              )
-              .join('')}
-            ${
-              stats.overallMean != null
-                ? `<tr class="total-row">
-                    <td colspan="3" style="text-align:right;font-weight:700;">ค่าเฉลี่ยรวมทุกด้าน</td>
-                    <td style="text-align:center;font-weight:800;">${stats.overallMean.toFixed(2)}</td>
-                    <td style="text-align:center;">—</td>
-                    <td style="text-align:center;font-weight:800;">${esc(stats.overallInterpretation)}</td>
-                  </tr>`
-                : ''
-            }
-          </tbody>
-        </table>
-        <p class="footnote">เกณฑ์แปลความหมาย: 4.50–5.00 = มากที่สุด · 3.50–4.49 = มาก · 2.50–3.49 = ปานกลาง · 1.50–2.49 = น้อย · 1.00–1.49 = น้อยที่สุด</p>
-      </section>
-    `
+    ? (() => {
+        const sNo = nextSection();
+        const tNo = nextTable();
+        return `
+  <section class="doc-section">
+    <h2>ส่วนที่ ${sNo} ผลการประเมินความพึงพอใจรายประเด็น</h2>
+    <p class="table-caption">ตารางที่ ${tNo} ค่าเฉลี่ย (x&#772;) ส่วนเบี่ยงเบนมาตรฐาน (S.D.) และระดับความพึงพอใจจำแนกรายประเด็น</p>
+    <table class="formal-table">
+      <thead>
+        <tr>
+          <th style="width:7%;text-align:center;">ที่</th>
+          <th style="width:45%;text-align:left;">รายการประเมิน</th>
+          <th style="width:11%;text-align:center;">จำนวน (n)</th>
+          <th style="width:12%;text-align:center;">ค่าเฉลี่ย (x&#772;)</th>
+          <th style="width:10%;text-align:center;">S.D.</th>
+          <th style="width:15%;text-align:center;">ระดับความพึงพอใจ</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${stats.likertRows
+          .map(
+            (r, idx) => `
+        <tr>
+          <td style="text-align:center;">${idx + 1}</td>
+          <td>${esc(r.question)}</td>
+          <td style="text-align:center;">${formatNumber(r.count)}</td>
+          <td style="text-align:center;">${r.mean.toFixed(2)}</td>
+          <td style="text-align:center;">${r.sd.toFixed(2)}</td>
+          <td style="text-align:center;">${esc(r.interpretation)}</td>
+        </tr>`
+          )
+          .join('')}
+        ${
+          stats.overallMean != null
+            ? `
+        <tr class="summary-row">
+          <td colspan="3" style="text-align:right;">รวมเฉลี่ยทุกประเด็น</td>
+          <td style="text-align:center;">${stats.overallMean.toFixed(2)}</td>
+          <td style="text-align:center;">${stats.overallSd != null ? stats.overallSd.toFixed(2) : '—'}</td>
+          <td style="text-align:center;">${esc(stats.overallInterpretation)}</td>
+        </tr>`
+            : ''
+        }
+      </tbody>
+    </table>
+    <p class="table-note">หมายเหตุ: เกณฑ์การแปลความหมายค่าเฉลี่ย (มาตราส่วน 5 ระดับ) 4.50–5.00 = มากที่สุด, 3.50–4.49 = มาก, 2.50–3.49 = ปานกลาง, 1.50–2.49 = น้อย และ 1.00–1.49 = น้อยที่สุด</p>
+  </section>`;
+      })()
     : '';
 
+  // ─── ส่วนถัดไป: คำถามแบบเลือกตอบ ───
   const choiceSection = stats.choiceBlocks.length
-    ? `
-      <section class="card">
-        <h2>สรุปคำถามแบบเลือกตอบ</h2>
-        ${stats.choiceBlocks
-          .map(
-            (b, idx) => `
-          <div class="sub-block">
-            <h3>${idx + 1}. ${esc(b.question)} <span class="muted">(ผู้ตอบ ${b.answered} คน)</span></h3>
-            ${opts.forWord ? '' : buildChoiceSvgChart(b)}
-            <table style="margin-top:6px;">
-              <thead><tr><th>ตัวเลือก</th><th style="width:18%;text-align:center;">จำนวน (คน)</th><th style="width:18%;text-align:center;">ร้อยละ</th></tr></thead>
-              <tbody>
-                ${b.items
-                  .map(
-                    (it) =>
-                      `<tr><td>${esc(it.label)}</td><td style="text-align:center;">${it.count}</td><td style="text-align:center;">${it.pct.toFixed(1)}%</td></tr>`
-                  )
-                  .join('')}
-              </tbody>
-            </table>
-          </div>`
-          )
-          .join('')}
-      </section>
-    `
+    ? (() => {
+        const sNo = nextSection();
+        return `
+  <section class="doc-section">
+    <h2>ส่วนที่ ${sNo} ผลการวิเคราะห์ข้อมูลแบบเลือกตอบ</h2>
+    ${stats.choiceBlocks
+      .map((b, idx) => {
+        const tNo = nextTable();
+        const multiHint = b.isMultiple ? ' — ตอบได้มากกว่า 1 ข้อ (ร้อยละเทียบจากจำนวนผู้ตอบข้อนี้)' : '';
+        return `
+    <div class="table-block">
+      <p class="table-caption">ตารางที่ ${tNo} ${esc(b.question)} (ผู้ตอบ ${formatNumber(b.answered)} คน${multiHint})</p>
+      <table class="formal-table">
+        <thead>
+          <tr>
+            <th style="width:8%;text-align:center;">ที่</th>
+            <th style="width:58%;text-align:left;">รายการตัวเลือก</th>
+            <th style="width:17%;text-align:center;">จำนวน (คน)</th>
+            <th style="width:17%;text-align:center;">ร้อยละ</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${b.items
+            .map(
+              (it, itemIdx) => `
+          <tr>
+            <td style="text-align:center;">${itemIdx + 1}</td>
+            <td>${esc(it.label)}</td>
+            <td style="text-align:center;">${formatNumber(it.count)}</td>
+            <td style="text-align:center;">${it.pct.toFixed(1)}</td>
+          </tr>`
+            )
+            .join('')}
+          <tr class="summary-row">
+            <td colspan="2" style="text-align:right;">${b.isMultiple ? 'จำนวนผู้ตอบคำถามข้อนี้ทั้งหมด' : 'รวมทั้งหมด'}</td>
+            <td style="text-align:center;">${formatNumber(b.answered)}</td>
+            <td style="text-align:center;">${b.isMultiple ? '—' : '100.0'}</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>${idx < stats.choiceBlocks.length - 1 ? '' : ''}`;
+      })
+      .join('')}
+  </section>`;
+      })()
     : '';
 
-  const textSection = stats.textBlocks.length
-    ? `
-      <section class="card">
-        <h2>ข้อเสนอแนะและความคิดเห็นเพิ่มเติมจากผู้เข้าร่วม</h2>
-        ${stats.textBlocks
+  // ─── ส่วนถัดไป: ข้อมูลเชิงตัวเลข (ถ้ามี) ───
+  const numberSection = stats.numberRows.length
+    ? (() => {
+        const sNo = nextSection();
+        const tNo = nextTable();
+        return `
+  <section class="doc-section">
+    <h2>ส่วนที่ ${sNo} ผลการวิเคราะห์ข้อมูลเชิงตัวเลข</h2>
+    <p class="table-caption">ตารางที่ ${tNo} สรุปค่าสถิติพื้นฐานของคำถามเชิงตัวเลข</p>
+    <table class="formal-table">
+      <thead>
+        <tr>
+          <th style="width:7%;text-align:center;">ที่</th>
+          <th style="width:41%;text-align:left;">รายการ</th>
+          <th style="width:11%;text-align:center;">จำนวน (n)</th>
+          <th style="width:10%;text-align:center;">ต่ำสุด</th>
+          <th style="width:11%;text-align:center;">ค่าเฉลี่ย</th>
+          <th style="width:10%;text-align:center;">สูงสุด</th>
+          <th style="width:10%;text-align:center;">S.D.</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${stats.numberRows
           .map(
-            (b) => `
-          <div class="sub-block">
-            <h3>${esc(b.question)} <span class="muted">(${b.comments.length} ความเห็น)</span></h3>
-            <ol class="comment-list">
-              ${b.comments.slice(0, 80).map((c) => `<li>${esc(c)}</li>`).join('')}
-            </ol>
-          </div>`
+            (r, idx) => `
+        <tr>
+          <td style="text-align:center;">${idx + 1}</td>
+          <td>${esc(r.question)}</td>
+          <td style="text-align:center;">${formatNumber(r.count)}</td>
+          <td style="text-align:center;">${r.min}</td>
+          <td style="text-align:center;">${r.mean.toFixed(2)}</td>
+          <td style="text-align:center;">${r.max}</td>
+          <td style="text-align:center;">${r.sd.toFixed(2)}</td>
+        </tr>`
           )
           .join('')}
-      </section>
-    `
+      </tbody>
+    </table>
+  </section>`;
+      })()
     : '';
+
+  // ─── ส่วนถัดไป: ความคิดเห็นและข้อเสนอแนะเพิ่มเติม ───
+  const textSection = stats.textBlocks.length
+    ? (() => {
+        const sNo = nextSection();
+        return `
+  <section class="doc-section">
+    <h2>ส่วนที่ ${sNo} ความคิดเห็นและข้อเสนอแนะเพิ่มเติมจากผู้เข้าร่วม</h2>
+    ${stats.textBlocks
+      .map(
+        (b, idx) => `
+    <div class="text-block">
+      <h3>${sNo}.${idx + 1} ${esc(b.question)} (จำนวน ${formatNumber(b.comments.length)} ความคิดเห็น)</h3>
+      <ol class="formal-list">
+        ${b.comments
+          .slice(0, 100)
+          .map((c) => `<li>${esc(c)}</li>`)
+          .join('')}
+      </ol>
+    </div>`
+      )
+      .join('')}
+  </section>`;
+      })()
+    : '';
+
+  // ─── ส่วนถัดไป: บทสรุปและข้อเสนอแนะเชิงวิเคราะห์ (ถ้ามีบทสรุป AI) ───
+  const ai = input.aiSummary;
+  const aiSection = ai?.executiveSummary
+    ? (() => {
+        const sNo = nextSection();
+        const subGroups: Array<{ title: string; items: string[] }> = [
+          {
+            title: 'จุดเด่นที่ได้รับคำชื่นชม',
+            items: (ai.strengths || []).filter((s) => String(s || '').trim()),
+          },
+          {
+            title: 'ประเด็นที่ควรปรับปรุงพัฒนา',
+            items: (ai.improvements || []).filter((s) => String(s || '').trim()),
+          },
+          {
+            title: 'ข้อเสนอแนะสำหรับการดำเนินงานครั้งถัดไป',
+            items: (ai.actionItems || []).filter((s) => String(s || '').trim()),
+          },
+        ].filter((g) => g.items.length > 0);
+        return `
+  <section class="doc-section">
+    <h2>ส่วนที่ ${sNo} บทสรุปผลการประเมินและข้อเสนอแนะเชิงวิเคราะห์</h2>
+    ${ai.headline ? `<p class="lead-line">${esc(ai.headline)}</p>` : ''}
+    <p class="formal-paragraph">${esc(ai.executiveSummary)}</p>
+    ${subGroups
+      .map(
+        (g, idx) => `
+    <div class="text-block">
+      <h3>${sNo}.${idx + 1} ${g.title}</h3>
+      <ol class="formal-list">
+        ${g.items.map((s) => `<li>${esc(s)}</li>`).join('')}
+      </ol>
+    </div>`
+      )
+      .join('')}
+  </section>`;
+      })()
+    : '';
+
+  // ─── ข้อมูลเมตาของโครงการ (ตารางไร้เส้นขอบจัดแนวเป็นระเบียบ รองรับทั้ง PDF และ Word) ───
+  const metaRows: Array<{ label: string; value: string }> = [
+    { label: 'ชื่อโครงการ/กิจกรรม', value: input.activityName },
+    { label: 'รหัสกิจกรรม', value: input.activityCode },
+    ...(input.department ? [{ label: 'หน่วยงาน/สังกัด', value: input.department }] : []),
+    ...(input.location ? [{ label: 'สถานที่จัดกิจกรรม', value: input.location }] : []),
+    { label: 'วันที่จัดทำรายงาน', value: `${dateLabel} เวลา ${timeLabel} น.` },
+  ];
 
   const wordNs = opts.forWord
     ? ' xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40"'
     : '';
 
+  const wordXmlHead = opts.forWord
+    ? `<!--[if gte mso 9]><xml>
+  <w:WordDocument>
+    <w:View>Print</w:View>
+    <w:Zoom>100</w:Zoom>
+    <w:DoNotOptimizeForBrowser/>
+  </w:WordDocument>
+</xml><![endif]-->`
+    : '';
+
+  const fontImport = opts.forWord
+    ? ''
+    : "@import url('https://fonts.googleapis.com/css2?family=Sarabun:ital,wght@0,400;0,600;0,700;1,400&display=swap');";
+
   return `<!DOCTYPE html>
 <html lang="th"${wordNs}>
 <head>
   <meta charset="utf-8" />
-  <title>รายงานสรุปผลแบบประเมิน — ${esc(input.activityName)}</title>
+  <title>รายงานสรุปผลการประเมินโครงการ — ${esc(input.activityName)}</title>
+  ${wordXmlHead}
   <style>
-    @page { size: A4; margin: 16mm 14mm; }
-    body { font-family: 'Sarabun', 'TH Sarabun New', 'Segoe UI', sans-serif; color: #0f172a; line-height: 1.55; font-size: 13px; margin: 0; padding: 20px; background: #fff; }
-    .report-header { border-bottom: 2px solid #1e3a5f; padding-bottom: 12px; margin-bottom: 16px; }
-    .report-header h1 { margin: 0 0 4px; font-size: 20px; color: #1e3a5f; }
-    .meta-line { color: #475569; font-size: 12px; margin: 2px 0; }
-    .kpi-grid { display: flex; gap: 10px; margin: 14px 0 18px; flex-wrap: wrap; }
-    .kpi { flex: 1; min-width: 130px; border: 1px solid #cbd5e1; border-radius: 8px; padding: 10px 12px; background: #f8fafc; }
-    .kpi .k-label { font-size: 11px; color: #64748b; }
-    .kpi .k-val { font-size: 19px; font-weight: 800; color: #0f172a; margin-top: 2px; }
-    .card { margin-bottom: 18px; page-break-inside: avoid; }
-    .ai-box { border: 1px solid #c7d2fe; background: #eef2ff; border-radius: 10px; padding: 12px 14px; }
-    h2 { font-size: 15px; color: #1e3a5f; margin: 0 0 8px; border-left: 4px solid #2563eb; padding-left: 8px; }
-    h3 { font-size: 13px; color: #1e293b; margin: 8px 0 4px; }
-    .headline { font-weight: 700; color: #1e3a8a; margin: 4px 0 6px; }
-    .pill { display: inline-block; font-size: 10px; background: #e0e7ff; color: #3730a3; padding: 1px 6px; border-radius: 99px; font-weight: 600; vertical-align: middle; }
-    .grid3 { display: flex; gap: 12px; margin-top: 8px; }
-    .grid3 > div { flex: 1; background: #fff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 8px 10px; }
-    ul, ol { margin: 4px 0 0 18px; padding: 0; }
-    li { margin-bottom: 3px; }
-    table { width: 100%; border-collapse: collapse; font-size: 12px; }
-    th, td { border: 1px solid #cbd5e1; padding: 6px 8px; vertical-align: top; }
-    th { background: #1e293b; color: #fff; font-weight: 700; }
-    .total-row td { background: #e2e8f0; }
-    .sub-block { margin-bottom: 12px; }
-    .muted { color: #64748b; font-weight: 400; font-size: 11px; }
-    .footnote { font-size: 11px; color: #64748b; margin-top: 6px; }
-    .no-print { margin-bottom: 14px; display: flex; gap: 8px; }
-    .print-btn { background: #1e3a5f; color: #fff; border: 0; border-radius: 8px; padding: 8px 16px; font-weight: 700; cursor: pointer; }
-    @media print { .no-print { display: none !important; } body { padding: 0; } }
+    ${fontImport}
+    @page {
+      size: A4 portrait;
+      margin: 2.2cm 2.0cm 2.2cm 2.5cm;
+    }
+    @page WordSection1 {
+      size: 21.0cm 29.7cm;
+      margin: 2.2cm 2.0cm 2.2cm 2.5cm;
+      mso-header-margin: 1.25cm;
+      mso-footer-margin: 1.25cm;
+    }
+    div.WordSection1 { page: WordSection1; }
+
+    * { box-sizing: border-box; }
+
+    body {
+      font-family: 'TH Sarabun New', 'Sarabun', 'TH SarabunPSK', 'Cordia New', sans-serif;
+      color: #000000;
+      background: #ffffff;
+      font-size: ${opts.forWord ? '15pt' : '15px'};
+      line-height: 1.5;
+      margin: 0;
+      padding: ${opts.forWord ? '0' : '24px 16px'};
+    }
+
+    .page-sheet {
+      max-width: ${opts.forWord ? '100%' : '210mm'};
+      margin: 0 auto;
+      background: #ffffff;
+    }
+
+    /* ส่วนหัวเอกสารทางการ */
+    .report-header {
+      text-align: center;
+      padding-bottom: 10pt;
+      margin-bottom: 14pt;
+      border-bottom: 1.5pt solid #000000;
+    }
+    .report-title {
+      margin: 0 0 3pt 0;
+      font-size: ${opts.forWord ? '18pt' : '20px'};
+      font-weight: 700;
+      color: #000000;
+      line-height: 1.3;
+    }
+    .report-subtitle {
+      margin: 0;
+      font-size: ${opts.forWord ? '16pt' : '17px'};
+      font-weight: 700;
+      color: #000000;
+      line-height: 1.35;
+    }
+    .report-dept {
+      margin: 2pt 0 0 0;
+      font-size: ${opts.forWord ? '15pt' : '15px'};
+      font-weight: 400;
+      color: #000000;
+    }
+
+    /* ตารางเมตาข้อมูลแบบไร้เส้นขอบ */
+    .meta-table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 0 0 14pt 0;
+      border: 0;
+    }
+    .meta-table td {
+      border: 0;
+      padding: 2pt 4pt;
+      vertical-align: top;
+      color: #000000;
+      font-size: ${opts.forWord ? '15pt' : '14.5px'};
+    }
+    .meta-table td.meta-label {
+      width: 24%;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+    .meta-table td.meta-sep {
+      width: 2%;
+      text-align: center;
+    }
+    .meta-table td.meta-val {
+      width: 74%;
+    }
+
+    /* หัวข้อส่วนและหัวข้อย่อย */
+    .doc-section {
+      margin-top: 14pt;
+      margin-bottom: 12pt;
+    }
+    h2 {
+      font-size: ${opts.forWord ? '16pt' : '16.5px'};
+      font-weight: 700;
+      color: #000000;
+      margin: 0 0 6pt 0;
+      padding-bottom: 2pt;
+      border-bottom: 0.75pt solid #000000;
+      page-break-after: avoid;
+    }
+    h3 {
+      font-size: ${opts.forWord ? '15pt' : '15px'};
+      font-weight: 700;
+      color: #000000;
+      margin: 8pt 0 3pt 0;
+      page-break-after: avoid;
+    }
+
+    .table-block {
+      margin-top: 8pt;
+      margin-bottom: 10pt;
+      page-break-inside: avoid;
+    }
+    .table-caption {
+      margin: 6pt 0 4pt 0;
+      font-weight: 700;
+      color: #000000;
+      font-size: ${opts.forWord ? '15pt' : '14.5px'};
+      page-break-after: avoid;
+    }
+
+    /* ตารางมาตรฐานราชการ ขาว-ดำ 100% */
+    table.formal-table {
+      width: 100%;
+      border-collapse: collapse;
+      border: 0.75pt solid #000000;
+      margin: 0 0 6pt 0;
+      background: #ffffff;
+    }
+    table.formal-table thead {
+      display: table-header-group;
+    }
+    table.formal-table tr {
+      page-break-inside: avoid;
+    }
+    table.formal-table th,
+    table.formal-table td {
+      border: 0.75pt solid #000000;
+      padding: 4pt 6pt;
+      vertical-align: top;
+      color: #000000;
+      background: #ffffff;
+      font-size: ${opts.forWord ? '14.5pt' : '14px'};
+      line-height: 1.4;
+    }
+    table.formal-table th {
+      font-weight: 700;
+      border-bottom: 1.25pt solid #000000;
+    }
+    table.formal-table tr.summary-row td {
+      font-weight: 700;
+      border-top: 1.25pt solid #000000;
+    }
+
+    .table-note {
+      margin: 3pt 0 0 0;
+      font-size: ${opts.forWord ? '13.5pt' : '13px'};
+      color: #222222;
+      line-height: 1.4;
+    }
+
+    .lead-line {
+      margin: 4pt 0 4pt 0;
+      font-weight: 700;
+      color: #000000;
+    }
+    .formal-paragraph {
+      margin: 4pt 0 8pt 0;
+      text-indent: 2.2em;
+      text-align: justify;
+      color: #000000;
+      white-space: pre-line;
+    }
+
+    .text-block {
+      margin-bottom: 8pt;
+    }
+    ol.formal-list {
+      margin: 2pt 0 6pt 22pt;
+      padding: 0;
+    }
+    ol.formal-list li {
+      margin-bottom: 2.5pt;
+      color: #000000;
+      line-height: 1.45;
+      word-break: break-word;
+    }
+
+    /* ส่วนลงนามท้ายรายงาน */
+    .signoff-wrap {
+      margin-top: 28pt;
+      page-break-inside: avoid;
+    }
+    .signoff-table {
+      width: 100%;
+      border-collapse: collapse;
+      border: 0;
+    }
+    .signoff-table td {
+      border: 0;
+      padding: 3pt 0;
+      color: #000000;
+      font-size: ${opts.forWord ? '15pt' : '14.5px'};
+    }
+
+    /* แถบปุ่มพิมพ์บนหน้าจอ (ซ่อนอัตโนมัติเมื่อพิมพ์/บันทึก PDF) */
+    .no-print {
+      max-width: 210mm;
+      margin: 0 auto 16px auto;
+      padding-bottom: 12px;
+      border-bottom: 1px solid #d4d4d8;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .no-print-hint {
+      font-size: 13px;
+      color: #333333;
+    }
+    .print-actions {
+      display: flex;
+      gap: 8px;
+    }
+    .print-btn {
+      background: #111111;
+      color: #ffffff;
+      border: 1px solid #111111;
+      border-radius: 6px;
+      padding: 6px 14px;
+      font-family: inherit;
+      font-size: 14px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .print-btn-secondary {
+      background: #ffffff;
+      color: #111111;
+      border: 1px solid #555555;
+      border-radius: 6px;
+      padding: 6px 14px;
+      font-family: inherit;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    @media print {
+      .no-print { display: none !important; }
+      body { padding: 0; margin: 0; }
+      .page-sheet { max-width: 100%; margin: 0; }
+    }
   </style>
 </head>
 <body>
-  ${opts.forWord ? '' : '<div class="no-print"><button class="print-btn" onclick="window.print()">พิมพ์ / บันทึกเป็น PDF</button></div>'}
-  <header class="report-header">
-    <h1>รายงานสรุปผลแบบประเมินโครงการ</h1>
-    <div class="meta-line"><strong>โครงการ/กิจกรรม:</strong> ${esc(input.activityName)} (รหัส: ${esc(input.activityCode)})</div>
-    ${input.location ? `<div class="meta-line"><strong>สถานที่จัดกิจกรรม:</strong> ${esc(input.location)}</div>` : ''}
-    ${input.department ? `<div class="meta-line"><strong>หน่วยงาน/สังกัด:</strong> ${esc(input.department)}</div>` : ''}
-    <div class="meta-line"><strong>จัดทำรายงานเมื่อ:</strong> ${esc(dateLabel)} น.</div>
-  </header>
+  ${
+    opts.forWord
+      ? ''
+      : `<div class="no-print">
+    <span class="no-print-hint">เอกสารรูปแบบมาตรฐาน A4 (ขาว-ดำ) พร้อมพิมพ์หรือบันทึกเป็น PDF</span>
+    <div class="print-actions">
+      <button type="button" class="print-btn" onclick="window.print()">พิมพ์ / บันทึกเป็น PDF</button>
+      <button type="button" class="print-btn-secondary" onclick="window.close()">ปิดหน้าต่าง</button>
+    </div>
+  </div>`
+  }
 
-  <section class="kpi-grid">
-    <div class="kpi"><div class="k-label">ผู้ตอบแบบประเมิน</div><div class="k-val">${stats.totalResponses} คน</div></div>
-    ${stats.totalAttendees > 0 ? `<div class="kpi"><div class="k-label">ผู้เข้าร่วมกิจกรรม</div><div class="k-val">${stats.totalAttendees} คน</div></div>` : ''}
-    ${stats.responseRatePct != null ? `<div class="kpi"><div class="k-label">อัตราการตอบกลับ</div><div class="k-val">${stats.responseRatePct}%</div></div>` : ''}
-    ${stats.overallMean != null ? `<div class="kpi"><div class="k-label">ความพึงพอใจเฉลี่ยรวม</div><div class="k-val">${stats.overallMean.toFixed(2)} (${esc(stats.overallInterpretation)})</div></div>` : ''}
-  </section>
+  <div class="WordSection1 page-sheet">
+    <header class="report-header">
+      <h1 class="report-title">รายงานสรุปผลการประเมินความพึงพอใจโครงการ/กิจกรรม</h1>
+      <p class="report-subtitle">${esc(input.activityName)}</p>
+      ${input.department ? `<p class="report-dept">${esc(input.department)}</p>` : ''}
+    </header>
 
-  ${aiBlock}
-  ${likertSection}
-  ${choiceSection}
-  ${textSection}
+    <table class="meta-table">
+      <tbody>
+        ${metaRows
+          .map(
+            (m) => `
+        <tr>
+          <td class="meta-label">${esc(m.label)}</td>
+          <td class="meta-sep">:</td>
+          <td class="meta-val">${esc(m.value)}</td>
+        </tr>`
+          )
+          .join('')}
+      </tbody>
+    </table>
+
+    ${overviewSection}
+    ${likertSection}
+    ${choiceSection}
+    ${numberSection}
+    ${textSection}
+    ${aiSection}
+
+    <div class="signoff-wrap">
+      <table class="signoff-table">
+        <tbody>
+          <tr>
+            <td style="width:48%;"></td>
+            <td style="width:52%;text-align:center;">ลงชื่อ ............................................................ ผู้จัดทำรายงาน</td>
+          </tr>
+          <tr>
+            <td></td>
+            <td style="text-align:center;">( ............................................................ )</td>
+          </tr>
+          <tr>
+            <td></td>
+            <td style="text-align:center;">ตำแหน่ง ............................................................</td>
+          </tr>
+          <tr>
+            <td></td>
+            <td style="text-align:center;">วันที่ ............ / ............................ / ................</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
 </body>
 </html>`;
 }

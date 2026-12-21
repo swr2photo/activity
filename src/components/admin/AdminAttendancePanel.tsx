@@ -579,8 +579,8 @@ const AdminAttendancePanel: React.FC<Props> = ({
         {/* Filters */}
         <Card className="border-0 shadow-sm">
           <CardContent className="p-3 sm:p-6">
-            <div className="grid grid-cols-1 md:grid-cols-4 gap-3 sm:gap-4">
-              <div className="relative">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+              <div className="relative min-w-0">
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
                 <Input
                   placeholder="ค้นหารหัส ชื่อ หรือกิจกรรม..."
@@ -590,7 +590,7 @@ const AdminAttendancePanel: React.FC<Props> = ({
                 />
               </div>
 
-              <div className="relative flex items-center">
+              <div className="relative flex items-center min-w-0">
                 <DateTimeField
                   aria-label="วันที่และเวลาเริ่มต้น"
                   value={filters.dateRange.start}
@@ -601,7 +601,7 @@ const AdminAttendancePanel: React.FC<Props> = ({
                 />
               </div>
 
-              <div className="relative flex items-center">
+              <div className="relative flex items-center min-w-0">
                 <DateTimeField
                   aria-label="วันที่และเวลาสิ้นสุด"
                   value={filters.dateRange.end}
@@ -612,17 +612,17 @@ const AdminAttendancePanel: React.FC<Props> = ({
                 />
               </div>
 
-              <div className="flex gap-2">
-                <Button variant="outline" className="flex-1" onClick={() => { setOffset(0); loadData(false); }} disabled={loading}>
-                  <RefreshCw className={cn("h-4 w-4 mr-2", loading && "animate-spin")} /> โหลด
+              <div className="flex flex-wrap gap-2 min-w-0">
+                <Button variant="outline" className="flex-1 min-w-[76px]" onClick={() => { setOffset(0); loadData(false); }} disabled={loading}>
+                  <RefreshCw className={cn("h-4 w-4 mr-1.5 shrink-0", loading && "animate-spin")} /> โหลด
                 </Button>
-                <Button variant="outline" onClick={printBarcodeList} disabled={!filteredRecords.length} title="พิมพ์ใบรายชื่อพร้อมบาร์โค้ด Code 128">
+                <Button variant="outline" className="shrink-0" onClick={printBarcodeList} disabled={!filteredRecords.length} title="พิมพ์ใบรายชื่อพร้อมบาร์โค้ด Code 128">
                   <Printer className="h-4 w-4 sm:mr-1.5" />
                   <span className="hidden sm:inline">บาร์โค้ด</span>
                 </Button>
                 {canExport && (
-                  <Button variant="default" className="flex-1 bg-emerald-600 hover:bg-emerald-700" onClick={() => setExportOpen(true)}>
-                    <Download className="h-4 w-4 mr-2" /> Export
+                  <Button variant="default" className="flex-1 min-w-[88px] bg-emerald-600 hover:bg-emerald-700" onClick={() => setExportOpen(true)}>
+                    <Download className="h-4 w-4 mr-1.5 shrink-0" /> Export
                   </Button>
                 )}
               </div>

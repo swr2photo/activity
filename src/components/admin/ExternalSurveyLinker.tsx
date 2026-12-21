@@ -478,7 +478,7 @@ export default function ExternalSurveyLinker({
   return (
     <div
       className={cn(
-        'rounded-2xl border transition-colors',
+        'w-full min-w-0 max-w-full overflow-hidden rounded-2xl border transition-colors',
         enabled
           ? 'border-indigo-500/40 bg-indigo-500/[0.035]'
           : 'border-border/80 bg-card/60'
@@ -551,36 +551,38 @@ export default function ExternalSurveyLinker({
               )}
             </div>
 
-            <div className="flex flex-col gap-2 sm:flex-row">
+            <div className="flex flex-col gap-2 md:flex-row min-w-0">
               <Input
                 type="url"
                 value={current.formUrl}
                 onChange={(e) => handleUrlChange(e.target.value)}
                 placeholder="https://docs.google.com/forms/d/e/... หรือ https://forms.office.com/r/..."
-                className="h-10 flex-1 rounded-xl text-xs"
+                className="h-10 min-w-0 flex-1 rounded-xl text-xs"
               />
-              {current.formUrl.trim() && (
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {current.formUrl.trim() && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-10 rounded-xl gap-1.5"
+                    onClick={() => window.open(current.formUrl.trim(), '_blank', 'noopener,noreferrer')}
+                  >
+                    <ExternalLink className="size-3.5" />
+                    เปิดดู
+                  </Button>
+                )}
                 <Button
                   type="button"
-                  variant="outline"
                   size="sm"
-                  className="h-10 rounded-xl gap-1.5 shrink-0"
-                  onClick={() => window.open(current.formUrl.trim(), '_blank', 'noopener,noreferrer')}
+                  disabled={analyzing}
+                  onClick={handleAnalyze}
+                  className="h-10 rounded-xl gap-1.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold"
                 >
-                  <ExternalLink className="size-3.5" />
-                  เปิดดู
+                  {analyzing ? <Loader2 className="size-3.5 animate-spin" /> : <Wand2 className="size-3.5" />}
+                  {analyzing ? 'กำลังวิเคราะห์...' : 'วิเคราะห์คำถามด้วย AI'}
                 </Button>
-              )}
-              <Button
-                type="button"
-                size="sm"
-                disabled={analyzing}
-                onClick={handleAnalyze}
-                className="h-10 rounded-xl gap-1.5 bg-indigo-600 hover:bg-indigo-700 text-white shrink-0 font-bold"
-              >
-                {analyzing ? <Loader2 className="size-3.5 animate-spin" /> : <Wand2 className="size-3.5" />}
-                {analyzing ? 'กำลังวิเคราะห์...' : 'วิเคราะห์คำถามด้วย AI'}
-              </Button>
+              </div>
             </div>
 
             {/* Extra fallback inputs for org-locked forms (MS Forms / PSU Google Forms) */}
@@ -935,44 +937,48 @@ export default function ExternalSurveyLinker({
                       /* ignore clipboard permission error */
                     }
                   }}
-                  className="inline-flex items-center gap-1 rounded-md border border-emerald-500/30 bg-background px-2 py-0.5 text-[10px] font-mono text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/10"
+                  className="inline-flex max-w-full items-center gap-1 rounded-md border border-emerald-500/30 bg-background px-2 py-0.5 text-[10px] font-mono text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/10 break-all text-left"
                   title="คลิกเพื่อคัดลอกอีเมลบัญชีบริการสำหรับแชร์สิทธิ์ Viewer ใน Google Sheet"
                 >
-                  {copiedSa ? <Check className="size-3" /> : <Copy className="size-3" />}
-                  {copiedSa ? 'คัดลอกอีเมลแล้ว' : `แชร์ Viewer ให้: ${readiness.serviceAccountEmail}`}
+                  {copiedSa ? <Check className="size-3 shrink-0" /> : <Copy className="size-3 shrink-0" />}
+                  <span className="break-all">
+                    {copiedSa ? 'คัดลอกอีเมลแล้ว' : `แชร์ Viewer ให้: ${readiness.serviceAccountEmail}`}
+                  </span>
                 </button>
               )}
             </div>
-            <div className="flex flex-col gap-1.5 sm:flex-row">
+            <div className="flex flex-col gap-2 md:flex-row min-w-0">
               <Input
                 type="url"
                 value={current.responseSheetUrl || ''}
                 onChange={(e) => patch({ responseSheetUrl: e.target.value || undefined })}
                 placeholder="https://docs.google.com/spreadsheets/d/... (แชร์ Viewer ให้บัญชีบริการด้านบน)"
-                className="h-9 flex-1 rounded-lg text-xs bg-background"
+                className="h-9 min-w-0 flex-1 rounded-lg text-xs bg-background"
               />
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={testingSheet || !current.responseSheetUrl?.trim()}
-                onClick={handleTestResponseSheet}
-                className="h-9 rounded-lg text-xs gap-1.5 shrink-0"
-              >
-                {testingSheet ? <Loader2 className="size-3.5 animate-spin" /> : <FileSpreadsheet className="size-3.5" />}
-                ทดสอบอ่านชีต
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={analyzing || !current.responseSheetUrl?.trim()}
-                onClick={handleAnalyzeFromSheet}
-                className="h-9 rounded-lg text-xs gap-1.5 shrink-0 border-indigo-500/40 text-indigo-700 hover:bg-indigo-500/10 dark:text-indigo-300"
-              >
-                {analyzing ? <Loader2 className="size-3.5 animate-spin" /> : <Wand2 className="size-3.5" />}
-                ดึงคำถามจากชีต
-              </Button>
+              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={testingSheet || !current.responseSheetUrl?.trim()}
+                  onClick={handleTestResponseSheet}
+                  className="h-9 rounded-lg text-xs gap-1.5"
+                >
+                  {testingSheet ? <Loader2 className="size-3.5 animate-spin" /> : <FileSpreadsheet className="size-3.5" />}
+                  ทดสอบอ่านชีต
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={analyzing || !current.responseSheetUrl?.trim()}
+                  onClick={handleAnalyzeFromSheet}
+                  className="h-9 rounded-lg text-xs gap-1.5 border-indigo-500/40 text-indigo-700 hover:bg-indigo-500/10 dark:text-indigo-300"
+                >
+                  {analyzing ? <Loader2 className="size-3.5 animate-spin" /> : <Wand2 className="size-3.5" />}
+                  ดึงคำถามจากชีต
+                </Button>
+              </div>
             </div>
             {sheetTestMsg ? (
               <p className="text-[11px] font-medium text-foreground">{sheetTestMsg}</p>
@@ -1167,7 +1173,7 @@ export default function ExternalSurveyLinker({
                           {m.reason && <p className="mt-0.5 text-[10px] text-muted-foreground">{m.reason}</p>}
                         </div>
 
-                        <div className="sm:col-span-3">
+                        <div className="sm:col-span-3 min-w-0">
                           <select
                             value={m.source}
                             onChange={(e) => {
@@ -1179,7 +1185,7 @@ export default function ExternalSurveyLinker({
                                 staticValue: nextSource === 'static' ? m.staticValue || '' : undefined,
                               });
                             }}
-                            className="h-8 w-full rounded-lg border border-input bg-background px-2 text-xs"
+                            className="h-8 w-full min-w-0 rounded-lg border border-input bg-background px-2 text-xs"
                           >
                             <option value="question">คำถามในแบบประเมิน</option>
                             <option value="profile">ข้อมูลนักศึกษาอัตโนมัติ</option>
@@ -1188,7 +1194,7 @@ export default function ExternalSurveyLinker({
                           </select>
                         </div>
 
-                        <div className="sm:col-span-4">
+                        <div className="sm:col-span-4 min-w-0">
                           {m.source === 'question' && (
                             <select
                               value={m.questionId || ''}

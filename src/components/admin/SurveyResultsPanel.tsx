@@ -44,7 +44,7 @@ import {
 import { adminDb as db } from '@/lib/firebaseAdminClient';
 import { adminFetchJson } from '@/lib/adminApiClient';
 import SurveyFileLinks from './SurveyFileLinks';
-import { ROLE_PERMISSIONS, type AdminProfile } from '@/types/admin';
+import { DEPARTMENT_LABELS, ROLE_PERMISSIONS, type AdminProfile } from '@/types/admin';
 import {
   Activity,
   SurveyQuestion,
@@ -530,20 +530,25 @@ const SurveyResultsPanel: React.FC<Props> = ({ currentAdmin }) => {
     }
   };
 
-  const buildCurrentReportPayload = () => ({
-    activityName: selectedActivity?.activityName || selectedActivityCode,
-    activityCode: selectedActivityCode,
-    location: selectedActivity?.venueRoom || selectedActivity?.location || undefined,
-    department: selectedActivity?.department || undefined,
-    totalAttendees: checkinCount ?? undefined,
-    questions,
-    responses: responses.map((r) => ({
-      answers: r.answers,
-      otherAnswers: r.otherAnswers,
-      submittedAt: r.timestamp,
-    })),
-    aiSummary: aiSummary && aiSummary.activityCode === selectedActivityCode ? aiSummary : null,
-  });
+  const buildCurrentReportPayload = () => {
+    const rawDept = selectedActivity?.department || '';
+    const deptLabel =
+      (rawDept && DEPARTMENT_LABELS[rawDept as keyof typeof DEPARTMENT_LABELS]) || rawDept || undefined;
+    return {
+      activityName: selectedActivity?.activityName || selectedActivityCode,
+      activityCode: selectedActivityCode,
+      location: selectedActivity?.venueRoom || selectedActivity?.location || undefined,
+      department: deptLabel,
+      totalAttendees: checkinCount ?? undefined,
+      questions,
+      responses: responses.map((r) => ({
+        answers: r.answers,
+        otherAnswers: r.otherAnswers,
+        submittedAt: r.timestamp,
+      })),
+      aiSummary: aiSummary && aiSummary.activityCode === selectedActivityCode ? aiSummary : null,
+    };
+  };
 
   const handlePrintPdfReport = () => {
     if (!selectedActivity) return;
@@ -1171,87 +1176,81 @@ const SurveyResultsPanel: React.FC<Props> = ({ currentAdmin }) => {
         </div>
       </div>
 
-      {/* Top Filter & Activity Selector Card (D:\01-web ResponsesView Card Style) */}
-      <div className="rounded-2xl border border-border/80 bg-card p-4 sm:p-5 shadow-xs space-y-4">
-        <div className="flex flex-col lg:flex-row gap-3 lg:items-end">
-          <div className="flex-1 min-w-0 space-y-1.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <label className="text-xs font-semibold text-muted-foreground block">
-                {showAllActivities ? 'เลือกกิจกรรม (แสดงทั้งหมด)' : 'เลือกกิจกรรม (ที่มีแบบประเมิน/ชีตคำตอบ)'}
+      {/* Top Filter & Activity Selector Card */}
+      <div className="rounded-2xl border border-border/80 bg-card p-4 sm:p-5 shadow-xs space-y-3.5 overflow-hidden">
+        {/* Row 1: Full-width Activity Selector + Refresh */}
+        <div className="space-y-1.5 min-w-0">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label className="text-xs font-semibold text-muted-foreground">
+              {showAllActivities ? 'เลือกกิจกรรม (แสดงทั้งหมด)' : 'เลือกกิจกรรม (ที่มีแบบประเมิน/ชีตคำตอบ)'}
+            </label>
+            {allActivities.length > 0 && (
+              <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground cursor-pointer select-none hover:text-foreground">
+                <input
+                  type="checkbox"
+                  checked={showAllActivities}
+                  onChange={(e) => setShowAllActivities(e.target.checked)}
+                  className="rounded border-input accent-primary shrink-0"
+                />
+                <span>แสดงทุกกิจกรรม (สำหรับแนบชีตคำตอบย้อนหลัง)</span>
               </label>
-              {allActivities.length > 0 && (
-                <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground cursor-pointer select-none hover:text-foreground">
-                  <input
-                    type="checkbox"
-                    checked={showAllActivities}
-                    onChange={(e) => setShowAllActivities(e.target.checked)}
-                    className="rounded border-input accent-primary"
-                  />
-                  แสดงทุกกิจกรรม (สำหรับแนบชีตคำตอบย้อนหลัง)
-                </label>
-              )}
-            </div>
-            <CustomSelect
-              value={selectedId}
-              disabled={activitiesLoading || activities.length === 0}
-              placeholder="— ไม่มีกิจกรรม —"
-              searchable={activities.length > 5}
-              searchPlaceholder="ค้นหาชื่อหรือรหัสกิจกรรม..."
-              onChange={(val) => setSelectedId(val)}
-              options={activities.map((a) => {
-                const qLen = a.surveyConfig?.questions?.length ?? 0;
-                const hasExt = hasExternalSurveyEnabled(a.surveyConfig);
-                const hasSheet = Boolean(a.surveyConfig?.externalForm?.responseSheetUrl?.trim());
-                const badge = hasExt
-                  ? `${qLen ? `${qLen} ข้อ · ` : ''}${EXTERNAL_PROVIDER_LABELS[(a.surveyConfig?.externalForm?.provider as ExternalFormProvider) || 'custom']}`
-                  : qLen > 0
-                    ? `${qLen} ข้อ${hasSheet ? ' · ชีตคำตอบ' : ''}`
-                    : hasSheet
-                      ? 'แนบชีตคำตอบแล้ว'
-                      : 'ยังไม่มีแบบประเมิน';
-                return {
-                  value: a.id,
-                  label: a.activityName,
-                  description: a.activityCode,
-                  badge,
-                };
-              })}
-            />
+            )}
           </div>
-
-          <div className="flex flex-wrap gap-2 shrink-0">
+          <div className="flex flex-col sm:flex-row gap-2 sm:items-center min-w-0">
+            <div className="min-w-0 flex-1">
+              <CustomSelect
+                value={selectedId}
+                disabled={activitiesLoading || activities.length === 0}
+                placeholder="— ไม่มีกิจกรรม —"
+                searchable={activities.length > 5}
+                searchPlaceholder="ค้นหาชื่อหรือรหัสกิจกรรม..."
+                onChange={(val) => setSelectedId(val)}
+                options={activities.map((a) => {
+                  const qLen = a.surveyConfig?.questions?.length ?? 0;
+                  const hasExt = hasExternalSurveyEnabled(a.surveyConfig);
+                  const hasSheet = Boolean(a.surveyConfig?.externalForm?.responseSheetUrl?.trim());
+                  const badge = hasExt
+                    ? `${qLen ? `${qLen} ข้อ · ` : ''}${EXTERNAL_PROVIDER_LABELS[(a.surveyConfig?.externalForm?.provider as ExternalFormProvider) || 'custom']}`
+                    : qLen > 0
+                      ? `${qLen} ข้อ${hasSheet ? ' · ชีตคำตอบ' : ''}`
+                      : hasSheet
+                        ? 'แนบชีตคำตอบแล้ว'
+                        : 'ยังไม่มีแบบประเมิน';
+                  return {
+                    value: a.id,
+                    label: a.activityName,
+                    description: a.activityCode,
+                    badge,
+                  };
+                })}
+              />
+            </div>
             <Button
               variant="outline"
               size="sm"
               onClick={fetchResponses}
               disabled={loading || bulkBusy || !selectedActivity}
-              className="h-10 rounded-xl gap-1.5"
+              className="h-10 rounded-xl gap-1.5 shrink-0"
             >
               <RefreshCw className={cn('h-4 w-4', loading && 'animate-spin')} />
               รีเฟรช
             </Button>
+          </div>
+        </div>
+
+        {/* Row 2: Action Toolbar (wraps cleanly, never crushes selector or overflows screen) */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-3">
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
             <Button
               size="sm"
               variant="outline"
               onClick={generateAiSummary}
               disabled={responses.length === 0 || aiSummaryBusy || loading || !selectedActivity}
-              className="h-10 rounded-xl gap-1.5 border-indigo-500/40 text-indigo-700 hover:bg-indigo-500/10 dark:text-indigo-300"
+              className="h-9 rounded-xl gap-1.5 text-xs border-indigo-500/40 text-indigo-700 hover:bg-indigo-500/10 dark:text-indigo-300"
             >
-              {aiSummaryBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
+              {aiSummaryBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
               {aiSummaryBusy ? 'AI กำลังสรุป...' : 'สรุปผลด้วย AI'}
             </Button>
-            {canMutateSurvey && unsyncedExternalCount > 0 && (
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={retryExternalSync}
-                disabled={retryExternalBusy || loading}
-                className="h-10 rounded-xl gap-1.5 border-amber-500/40 text-amber-700 hover:bg-amber-500/10 dark:text-amber-300"
-              >
-                {retryExternalBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
-                ส่งต่อ Google Form ซ้ำ ({unsyncedExternalCount})
-              </Button>
-            )}
             {canMutateSurvey && selectedActivity && (
               <Button
                 size="sm"
@@ -1259,14 +1258,26 @@ const SurveyResultsPanel: React.FC<Props> = ({ currentAdmin }) => {
                 onClick={() => setSheetPanelOpen((v) => !v)}
                 disabled={sheetVerifyBusy || loading}
                 className={cn(
-                  'h-10 rounded-xl gap-1.5',
+                  'h-9 rounded-xl gap-1.5 text-xs',
                   sheetPanelOpen
                     ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
                     : 'border-emerald-500/45 text-emerald-700 hover:bg-emerald-500/10 dark:text-emerald-300'
                 )}
               >
-                {sheetVerifyBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileSpreadsheet className="h-4 w-4" />}
+                {sheetVerifyBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FileSpreadsheet className="h-3.5 w-3.5" />}
                 {hasResponseSheet ? 'ซิงก์/แก้ชีตคำตอบ' : 'แนบชีตคำตอบ (ฟอร์มปิด)'}
+              </Button>
+            )}
+            {canMutateSurvey && unsyncedExternalCount > 0 && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={retryExternalSync}
+                disabled={retryExternalBusy || loading}
+                className="h-9 rounded-xl gap-1.5 text-xs border-amber-500/40 text-amber-700 hover:bg-amber-500/10 dark:text-amber-300"
+              >
+                {retryExternalBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
+                ส่งต่อ Google Form ซ้ำ ({unsyncedExternalCount})
               </Button>
             )}
             {canMutateSurvey && pendingUsers.length > 0 && (
@@ -1275,20 +1286,23 @@ const SurveyResultsPanel: React.FC<Props> = ({ currentAdmin }) => {
                 variant="outline"
                 onClick={handleSendNudge}
                 disabled={nudgeBusy || loading}
-                className="h-10 rounded-xl gap-1.5 border-sky-500/40 text-sky-700 hover:bg-sky-500/10 dark:text-sky-300"
+                className="h-9 rounded-xl gap-1.5 text-xs border-sky-500/40 text-sky-700 hover:bg-sky-500/10 dark:text-sky-300"
               >
-                {nudgeBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <BellRing className="h-4 w-4" />}
+                {nudgeBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <BellRing className="h-3.5 w-3.5" />}
                 ทวงแบบประเมิน ({pendingUsers.length})
               </Button>
             )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
             <Button
               size="sm"
               variant="outline"
               onClick={handlePrintPdfReport}
               disabled={responses.length === 0 || bulkBusy || !selectedActivity}
-              className="h-10 rounded-xl gap-1.5"
+              className="h-9 rounded-xl gap-1.5 text-xs"
             >
-              <Printer className="h-4 w-4" />
+              <Printer className="h-3.5 w-3.5" />
               รายงาน PDF
             </Button>
             <Button
@@ -1296,18 +1310,18 @@ const SurveyResultsPanel: React.FC<Props> = ({ currentAdmin }) => {
               variant="outline"
               onClick={handleDownloadWordReport}
               disabled={responses.length === 0 || bulkBusy || !selectedActivity}
-              className="h-10 rounded-xl gap-1.5"
+              className="h-9 rounded-xl gap-1.5 text-xs"
             >
-              <FileText className="h-4 w-4" />
+              <FileText className="h-3.5 w-3.5" />
               Word (.doc)
             </Button>
             <Button
               size="sm"
               onClick={exportCSV}
               disabled={filteredResponses.length === 0 || bulkBusy}
-              className="h-10 rounded-xl gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white"
+              className="h-9 rounded-xl gap-1.5 text-xs bg-emerald-600 hover:bg-emerald-700 text-white"
             >
-              <Download className="h-4 w-4" />
+              <Download className="h-3.5 w-3.5" />
               <span>ส่งออก CSV</span>
               {selectedIds.length > 0 && (
                 <span className="rounded-full bg-white/25 px-1.5 py-0.5 text-[10px]">
@@ -1321,9 +1335,9 @@ const SurveyResultsPanel: React.FC<Props> = ({ currentAdmin }) => {
                 size="sm"
                 onClick={resetAllResponses}
                 disabled={responses.length === 0 || loading || bulkBusy || !selectedActivity}
-                className="h-10 rounded-xl gap-1.5 border-rose-200 dark:border-rose-900 text-rose-700 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                className="h-9 rounded-xl gap-1.5 text-xs border-rose-200 dark:border-rose-900 text-rose-700 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40"
               >
-                <RotateCcw className={cn('h-4 w-4', bulkBusy && 'animate-spin')} />
+                <RotateCcw className={cn('h-3.5 w-3.5', bulkBusy && 'animate-spin')} />
                 ลบทั้งหมด
               </Button>
             )}
@@ -1333,7 +1347,7 @@ const SurveyResultsPanel: React.FC<Props> = ({ currentAdmin }) => {
         {/* Status Pill Strip */}
         {selectedActivity && (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/70 bg-muted/30 px-3.5 py-2.5 text-xs">
-            <div className="flex items-center gap-2 min-w-0">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
               <Clock className="size-4 text-primary shrink-0" />
               <span className="font-semibold text-foreground">
                 สถานะ:{' '}
@@ -1414,7 +1428,7 @@ const SurveyResultsPanel: React.FC<Props> = ({ currentAdmin }) => {
               </div>
             )}
 
-            <div className="flex flex-col gap-2 sm:flex-row">
+            <div className="flex flex-col gap-2 sm:flex-row min-w-0">
               <Input
                 type="url"
                 value={sheetUrlInput}
@@ -1423,31 +1437,33 @@ const SurveyResultsPanel: React.FC<Props> = ({ currentAdmin }) => {
                   setSheetPreview(null);
                 }}
                 placeholder="วางลิงก์ https://docs.google.com/spreadsheets/d/..."
-                className="h-10 flex-1 rounded-xl bg-background text-xs"
+                className="h-10 min-w-0 flex-1 rounded-xl bg-background text-xs"
               />
-              {sheetUrlInput.trim() && (
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {sheetUrlInput.trim() && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="h-10 rounded-xl gap-1.5"
+                    onClick={() => window.open(sheetUrlInput.trim(), '_blank', 'noopener,noreferrer')}
+                  >
+                    <ExternalLink className="size-3.5" />
+                    เปิดชีต
+                  </Button>
+                )}
                 <Button
                   type="button"
                   size="sm"
                   variant="outline"
-                  className="h-10 rounded-xl gap-1.5 shrink-0"
-                  onClick={() => window.open(sheetUrlInput.trim(), '_blank', 'noopener,noreferrer')}
+                  disabled={sheetVerifyBusy || !sheetUrlInput.trim()}
+                  onClick={handlePreviewResponseSheet}
+                  className="h-10 rounded-xl gap-1.5 border-emerald-500/40 font-semibold"
                 >
-                  <ExternalLink className="size-3.5" />
-                  เปิดชีต
+                  {sheetVerifyBusy ? <Loader2 className="size-3.5 animate-spin" /> : <Search className="size-3.5" />}
+                  ตรวจสอบชีต
                 </Button>
-              )}
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={sheetVerifyBusy || !sheetUrlInput.trim()}
-                onClick={handlePreviewResponseSheet}
-                className="h-10 rounded-xl gap-1.5 shrink-0 border-emerald-500/40 font-semibold"
-              >
-                {sheetVerifyBusy ? <Loader2 className="size-3.5 animate-spin" /> : <Search className="size-3.5" />}
-                ตรวจสอบชีต
-              </Button>
+              </div>
             </div>
 
             <div className="flex flex-wrap gap-x-5 gap-y-2 text-xs text-foreground">
@@ -1535,8 +1551,8 @@ const SurveyResultsPanel: React.FC<Props> = ({ currentAdmin }) => {
                     </p>
                     <div className="max-h-36 overflow-y-auto rounded-lg border border-border/70 divide-y divide-border/50 text-[11px]">
                       {sheetPreview.detectedQuestions.map((q, idx) => (
-                        <div key={q.fieldId} className="flex items-center justify-between gap-2 px-2.5 py-1.5">
-                          <span className="truncate text-foreground">
+                        <div key={q.fieldId} className="flex items-center justify-between gap-2 px-2.5 py-1.5 min-w-0">
+                          <span className="min-w-0 flex-1 truncate text-foreground">
                             {idx + 1}. {q.label}
                           </span>
                           <Badge variant="outline" className="text-[9px] shrink-0">
@@ -2047,7 +2063,7 @@ const SurveyResultsPanel: React.FC<Props> = ({ currentAdmin }) => {
                         )}
                       >
                         <div className="p-4 sm:p-5 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                          <div className="flex items-start gap-3 min-w-0">
+                          <div className="flex items-start gap-3 min-w-0 flex-1">
                             <button
                               type="button"
                               onClick={() => toggleSelect(r.id)}
@@ -2529,14 +2545,14 @@ const StatCard: React.FC<{
   sublabel?: string;
   extra?: React.ReactNode;
 }> = ({ label, value, icon, iconBg, sublabel, extra }) => (
-  <div className="rounded-2xl border border-border/80 bg-card p-4 sm:p-5 shadow-[0_4px_0_rgba(15,23,42,0.05)] dark:shadow-[0_4px_0_rgba(0,0,0,0.3)]">
-    <div className="flex items-start justify-between gap-2">
-      <div className="min-w-0">
-        <p className="text-xs text-muted-foreground font-medium">{label}</p>
-        <p className="mt-1 text-2xl sm:text-3xl font-bold text-foreground tabular-nums truncate">
+  <div className="min-w-0 rounded-2xl border border-border/80 bg-card p-4 sm:p-5 shadow-[0_4px_0_rgba(15,23,42,0.05)] dark:shadow-[0_4px_0_rgba(0,0,0,0.3)]">
+    <div className="flex items-start justify-between gap-2 min-w-0">
+      <div className="min-w-0 flex-1">
+        <p className="text-xs text-muted-foreground font-medium truncate">{label}</p>
+        <p className="mt-1 text-xl sm:text-2xl lg:text-3xl font-bold text-foreground tabular-nums truncate">
           {value}
         </p>
-        {sublabel && <p className="mt-0.5 text-[11px] text-muted-foreground">{sublabel}</p>}
+        {sublabel && <p className="mt-0.5 text-[11px] text-muted-foreground truncate">{sublabel}</p>}
       </div>
       <div className={cn('h-10 w-10 shrink-0 rounded-xl flex items-center justify-center', iconBg)}>
         {icon}
