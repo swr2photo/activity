@@ -13,6 +13,7 @@ import { getWorkspaceSenderIssue, sendMail, type InlineImage } from '@/lib/email
 import { publishRealtime } from '@/lib/realtime';
 import { formatThai } from '@/lib/datetime';
 import { getSurveyWindowStatus } from '@/lib/surveyWindow';
+import { hasExternalSurveyEnabled } from '@/lib/externalSurveyCore';
 import { missingSessions, requiredSurveySessions } from '@/lib/surveyAccess';
 import { PRIMARY_PUBLIC_ORIGIN } from '@/lib/psuNetworkAccess';
 import { eventWhenShort } from '@/lib/eventDetails';
@@ -207,6 +208,7 @@ function surveyWindowFor(act: ActivityRow, uid: string | null) {
   return getSurveyWindowStatus({
     enabled: cfg.enabled === true,
     questionsLength: Array.isArray(cfg.questions) ? cfg.questions.length : 0,
+    hasExternalForm: hasExternalSurveyEnabled(cfg),
     openAt: cfg.openAt,
     closeAt: cfg.closeAt,
     surveyOpenMinutes: typeof cfg.surveyOpenMinutes === 'number' ? cfg.surveyOpenMinutes : undefined,

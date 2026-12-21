@@ -99,6 +99,7 @@ export const AIImageDialog: React.FC<AIImageDialogProps> = ({
   const [ratio, setRatio] = useState<AspectRatioKey>(initialRatio);
   const [style, setStyle] = useState<string>('poster');
   const [generating, setGenerating] = useState(false);
+  const [enhancing, setEnhancing] = useState(false);
   const [applying, setApplying] = useState(false);
   const [resultDataUrl, setResultDataUrl] = useState<string | null>(null);
   const [resultMeta, setResultMeta] = useState<{ provider: string; model: string } | null>(null);
@@ -223,7 +224,32 @@ export const AIImageDialog: React.FC<AIImageDialogProps> = ({
     }
   };
 
-  const busy = generating || applying;
+  const handleEnhancePrompt = async () => {
+    if (!prompt.trim()) {
+      setError('กรุณาพิมพ์ไอเดียภาพเบื้องต้นก่อนให้ AI ช่วยแต่ง Prompt');
+      return;
+    }
+    setEnhancing(true);
+    setError('');
+    try {
+      const idToken = await auth.currentUser?.getIdToken();
+      if (!idToken) throw new Error('กรุณาเข้าสู่ระบบแอดมินก่อนใช้งาน');
+      const res = await fetch('/api/admin/ai-assist', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${idToken}` },
+        body: JSON.stringify({ mode: 'banner_prompt', prompt: prompt.trim(), style }),
+      });
+      const json = (await res.json().catch(() => null)) as { prompt?: string; error?: string } | null;
+      if (!res.ok || !json?.prompt) throw new Error(json?.error || 'แต่ง Prompt ไม่สำเร็จ');
+      setPrompt(json.prompt);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'ไม่สามารถแต่ง Prompt ได้');
+    } finally {
+      setEnhancing(false);
+    }
+  };
+
+  const busy = generating || applying || enhancing;
 
   return (
     <Dialog
@@ -247,9 +273,22 @@ export const AIImageDialog: React.FC<AIImageDialogProps> = ({
             {/* Left side: Controls */}
             <div className="space-y-4 lg:col-span-6">
               <div className="space-y-1.5">
-                <Label htmlFor="ai-image-prompt" className="text-xs font-semibold">
-                  คำอธิบายรูปภาพ (รองรับทั้งภาษาไทยและภาษาอังกฤษ)
-                </Label>
+                <div className="flex items-center justify-between gap-2">
+                  <Label htmlFor="ai-image-prompt" className="text-xs font-semibold">
+                    คำอธิบายรูปภาพ (รองรับทั้งภาษาไทยและภาษาอังกฤษ)
+                  </Label>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={busy || !prompt.trim()}
+                    onClick={handleEnhancePrompt}
+                    className="h-7 rounded-lg text-[11px] gap-1 px-2 border-indigo-500/40 text-indigo-700 hover:bg-indigo-500/10 dark:text-indigo-300"
+                  >
+                    {enhancing ? <Spinner className="h-3 w-3" /> : <Sparkles className="h-3 w-3" />}
+                    {enhancing ? 'กำลังแต่ง...' : 'AI แต่ง Prompt ให้สวยขึ้น'}
+                  </Button>
+                </div>
                 <Textarea
                   id="ai-image-prompt"
                   rows={3}

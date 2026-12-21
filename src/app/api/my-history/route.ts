@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { ApiAuthError, verifyUserToken } from '@/lib/apiAuth';
 import { getSql, isDbConfigured } from '@/lib/db';
 import { mapActivityRecordRow, mapActivityRow } from '@/lib/activitiesDb';
+import { sanitizeSurveyConfigForPublic } from '@/lib/externalSurveyCore';
 import { normalizePairKind } from '@/lib/signupBuddy';
 import { normalizeLinkedActivityCode } from '@/lib/signupActivityLink';
 import { getLinkedActivityMapForSignups } from '@/lib/eventActivityLink';
@@ -139,7 +140,10 @@ export async function GET(req: NextRequest) {
       `) as Record<string, any>[];
       for (const row of actRows) {
         const mapped = mapActivityRow(row);
-        activitiesByCode[mapped.activityCode.toUpperCase()] = mapped;
+        activitiesByCode[mapped.activityCode.toUpperCase()] = {
+          ...mapped,
+          surveyConfig: sanitizeSurveyConfigForPublic(mapped.surveyConfig),
+        };
       }
     }
 

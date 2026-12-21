@@ -6,6 +6,8 @@
 export type SurveyWindowInput = {
   enabled?: boolean;
   questionsLength?: number;
+  /** true เมื่อเชื่อมแบบประเมินภายนอกไว้ (ให้เปิดทำได้แม้ยังไม่มีคำถามในระบบ) */
+  hasExternalForm?: boolean;
   /** @deprecated ใช้ openAt/closeAt แทน — คงไว้เพื่อกิจกรรมเก่า */
   surveyOpenMinutes?: number;
   /** วันเวลาเปิดแบบประเมิน (Date / Timestamp) */
@@ -42,11 +44,12 @@ export type SurveyWindowStatus = {
 const toDateSafe = (v: unknown): Date | null => {
   if (!v) return null;
   if (v instanceof Date) return Number.isNaN(+v) ? null : v;
-  if (typeof (v as any)?.toDate === 'function') {
-    const d = (v as any).toDate();
+  const maybeTs = v as { toDate?: () => Date };
+  if (typeof maybeTs?.toDate === 'function') {
+    const d = maybeTs.toDate();
     return d instanceof Date && !Number.isNaN(+d) ? d : null;
   }
-  const d = new Date(v as any);
+  const d = new Date(v as string | number);
   return Number.isNaN(+d) ? null : d;
 };
 
@@ -91,7 +94,7 @@ export function resolveEffectiveForceOpenUntil(input: {
 export function getSurveyWindowStatus(input: SurveyWindowInput): SurveyWindowStatus {
   const now = input.now ?? new Date();
   const openMinutes = Math.max(1, Number(input.surveyOpenMinutes ?? 1440) || 1440);
-  const enabled = Boolean(input.enabled) && (input.questionsLength ?? 0) > 0;
+  const enabled = Boolean(input.enabled) && ((input.questionsLength ?? 0) > 0 || Boolean(input.hasExternalForm));
   const endTime = resolveActivityEndTime(input);
   const { until: forceOpenUntil, userForced } = resolveEffectiveForceOpenUntil(input);
 
@@ -139,11 +142,10 @@ export function getSurveyWindowStatus(input: SurveyWindowInput): SurveyWindowSta
   const expired =
     !open && !notStarted && !!(closeTime && now > closeTime && !forcedOpen);
 
-  let label: SurveyWindowStatus['label'] = 'expired';
+  let label: SurveyWindowStatus['label'];
   if (forcedOpen && !naturalOpen) label = 'forced_open';
   else if (open) label = 'open';
   else if (notStarted) label = 'not_started';
-  else if (!closeTime && !openTime) label = 'expired';
   else label = 'expired';
 
   return {

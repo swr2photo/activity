@@ -4,6 +4,7 @@
  * ฟังก์ชันบริสุทธิ์ — ใช้ร่วมกันได้ทั้งฝั่งเซิร์ฟเวอร์ หน้าเว็บ และ unit tests
  */
 import { getSurveyWindowStatus, resolveActivityEndTime, type SurveyWindowStatus } from './surveyWindow.ts';
+import { hasExternalSurveyEnabled } from './externalSurveyCore.ts';
 
 export type LinkedActivityState = 'upcoming' | 'open' | 'ended' | 'closed';
 
@@ -50,6 +51,7 @@ export type LinkedActivityComputeInput = {
   surveyConfig?: {
     enabled?: boolean;
     questions?: unknown[];
+    externalForm?: { enabled?: boolean; formUrl?: string } | null;
     surveyOpenMinutes?: number;
     openAt?: unknown;
     closeAt?: unknown;
@@ -130,6 +132,7 @@ export function computeLinkedActivitySummary(input: LinkedActivityComputeInput):
   const surveyWin = getSurveyWindowStatus({
     enabled: Boolean(cfg?.enabled),
     questionsLength: Array.isArray(cfg?.questions) ? cfg.questions.length : 0,
+    hasExternalForm: hasExternalSurveyEnabled(cfg),
     surveyOpenMinutes: cfg?.surveyOpenMinutes,
     openAt: cfg?.openAt,
     closeAt: cfg?.closeAt,

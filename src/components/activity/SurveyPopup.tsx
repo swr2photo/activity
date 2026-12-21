@@ -11,6 +11,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/compone
 import { Button } from '@/components/ui/button';
 import SurveyForm from './SurveyForm';
 import type { SurveyConfig } from '@/lib/surveyModel';
+import { EXTERNAL_PROVIDER_LABELS } from '@/lib/externalSurveyCore';
 
 type Props = React.ComponentProps<typeof SurveyForm> & {
   activityName?: string;
@@ -24,6 +25,8 @@ export default function SurveyPopup({ activityName, autoOpen = true, onCompleted
   const [open, setOpen] = useState(false);
   const cfg: SurveyConfig = formProps.surveyConfig;
   const count = cfg.questions?.length ?? 0;
+  const ext = cfg.externalForm?.enabled && cfg.externalForm.formUrl?.trim() ? cfg.externalForm : null;
+  const extLabel = ext ? EXTERNAL_PROVIDER_LABELS[ext.provider] : null;
 
   useEffect(() => {
     if (!autoOpen) return;
@@ -54,7 +57,9 @@ export default function SurveyPopup({ activityName, autoOpen = true, onCompleted
         <div className="min-w-0 flex-1">
           <p className="font-extrabold text-foreground">{cfg.title?.trim() || 'แบบประเมินกิจกรรมเปิดแล้ว'}</p>
           <p className="mt-0.5 text-xs text-muted-foreground">
-            {count} ข้อ · ใช้เวลาไม่กี่นาที · ปิดหน้าต่างระหว่างทำได้ คำตอบบันทึกไว้ให้
+            {ext?.mode === 'direct_gate'
+              ? `เชื่อมกับ ${extLabel} · เปิดทำและยืนยันการส่งได้ทันที`
+              : `${count} ข้อ${extLabel ? ` · เชื่อมกับ ${extLabel}` : ''} · ใช้เวลาไม่กี่นาที · ปิดหน้าต่างระหว่างทำได้ คำตอบบันทึกไว้ให้`}
           </p>
         </div>
         <Button onClick={() => setOpen(true)} className="h-11 rounded-xl px-5 font-bold">

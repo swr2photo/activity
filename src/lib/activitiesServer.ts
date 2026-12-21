@@ -6,6 +6,7 @@ import { mapActivityListRow, toEpochMs } from '@/lib/activitiesDb';
 import { publicBannerUrl } from '@/lib/inlineMediaCore';
 import type { PublicActivityAccessRules } from '@/lib/activityEligibility';
 import { resolvePublicActivityAccess } from '@/lib/activityAccessServer';
+import { sanitizeSurveyConfigForPublic } from '@/lib/externalSurveyCore';
 
 const MAX_ITEMS = 200;
 
@@ -191,7 +192,7 @@ export async function getPublicActivityByCode(
       customCode: r.custom_code ? String(r.custom_code) : undefined,
       geoGuard: extraObj.geoGuard,
       sessions: Array.isArray(r.sessions) ? r.sessions : undefined,
-      surveyConfig: r.survey_config ?? undefined,
+      surveyConfig: r.survey_config ? sanitizeSurveyConfigForPublic(r.survey_config) : undefined,
       attachedFiles: Array.isArray(r.attached_files) ? r.attached_files : undefined,
       department: r.department ? String(r.department) : undefined,
       accessRules: publicAccess.accessRules,

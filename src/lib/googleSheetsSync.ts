@@ -149,6 +149,11 @@ async function getAuthorizedClients(preferImpersonate: boolean) {
   };
 }
 
+export async function getAuthorizedSheetsClient() {
+  const { sheets, sa } = await getAuthorizedClients(true);
+  return { sheets, serviceAccountEmail: sa.client_email };
+}
+
 /** เขียนทุกแท็บของ MasterWorkbook ลงใน Spreadsheet เป้าหมาย (สร้างแท็บใหม่ให้อัตโนมัติ + จัดรูปแบบครบ) */
 async function pushWorkbookToSpreadsheet(
   sheets: sheets_v4.Sheets,

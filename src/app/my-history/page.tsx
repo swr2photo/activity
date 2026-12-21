@@ -13,6 +13,7 @@ import { cn } from '@/lib/utils';
 import { auth } from '../../lib/firebase';
 import { notifyAuthError, useAuth } from '../../lib/firebaseAuth';
 import { getSurveyWindowStatus, surveyStatusLabelTh } from '../../lib/surveyWindow';
+import { hasExternalSurveyEnabled } from '@/lib/externalSurveyCore';
 import Navbar from '@/components/Navbar';
 import Footer from '@/components/Footer';
 import AuroraBackground from '@/components/graphics/AuroraBackground';
@@ -272,6 +273,7 @@ const MyHistoryPage: React.FC = () => {
               ? getSurveyWindowStatus({
                   enabled: cfg.enabled,
                   questionsLength: cfg.questions?.length ?? 0,
+                  hasExternalForm: hasExternalSurveyEnabled(cfg),
                   openAt: cfg.openAt,
                   closeAt: cfg.closeAt,
                   surveyOpenMinutes: cfg.surveyOpenMinutes,

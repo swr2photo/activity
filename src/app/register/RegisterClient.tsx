@@ -64,6 +64,7 @@ import {
 import type { ServerActivityDetail } from '@/lib/activitiesServer';
 import { venueLabel } from '@/lib/eventDetails';
 import { getSurveyWindowStatus } from '@/lib/surveyWindow';
+import { hasExternalSurveyEnabled } from '@/lib/externalSurveyCore';
 import { normalizeGeoGuard, toleranceFor, type GeoSample } from '@/lib/geoGuardCore';
 import { collectGeoFix, deviceFingerprint, GeoCollectError, getDeviceId, type GeoProgress } from '@/lib/geoCollect';
 import { sanitizeRichHtml } from '@/lib/sanitizeHtml';
@@ -593,6 +594,7 @@ export default function RegisterClient({
     return getSurveyWindowStatus({
       enabled: cfg?.enabled,
       questionsLength: cfg?.questions?.length ?? 0,
+      hasExternalForm: hasExternalSurveyEnabled(cfg),
       openAt: cfg?.openAt,
       closeAt: cfg?.closeAt,
       surveyOpenMinutes: cfg?.surveyOpenMinutes,

@@ -1,13 +1,15 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
+  BookmarkPlus,
   Circle,
   Copy,
   FlaskConical,
   Folder,
+  FolderOpen,
   GripVertical,
   Heart,
   ImagePlus,
@@ -37,7 +39,10 @@ import { MonthPicker } from '@/components/ui/month-picker';
 import { YearPicker } from '@/components/ui/year-picker';
 import { cn } from '@/lib/utils';
 import SurveyForm from '@/components/activity/SurveyForm';
+import ExternalSurveyLinker from './ExternalSurveyLinker';
 import { uploadSurveyImage } from '@/lib/surveyImageUpload';
+import type { ExternalFormConfig } from '@/lib/externalSurveyCore';
+import { adminFetchJson } from '@/lib/adminApiClient';
 import { enqueueSnackbar } from '@/lib/toast';
 import {
   DEFAULT_FREQUENCY_7_LABELS,
@@ -68,6 +73,8 @@ export interface SurveyBuilderValue {
   privacyNote?: string;
   sections?: SurveySection[];
   questions: SurveyQuestion[];
+  /** การเชื่อมแบบประเมินภายนอก (Google Forms / Microsoft Forms / ฟอร์มอื่น ๆ) */
+  externalForm?: ExternalFormConfig;
 }
 
 interface SurveyBuilderProps {
@@ -152,6 +159,39 @@ export default function SurveyBuilder({ value, onChange, mode = 'survey' }: Surv
   const [dragId, setDragId] = useState<string | null>(null);
   const [previewWidth, setPreviewWidth] = useState<'mobile' | 'tablet' | 'full'>('full');
   const [previewKey, setPreviewKey] = useState(0);
+  const [aiGenOpen, setAiGenOpen] = useState(false);
+  const [aiGenTopic, setAiGenTopic] = useState('');
+  const [aiGenCount, setAiGenCount] = useState(8);
+  const [aiGenBusy, setAiGenBusy] = useState(false);
+  const [presetsOpen, setPresetsOpen] = useState(false);
+  const [presets, setPresets] = useState<
+    Array<{
+      id: string;
+      name: string;
+      title?: string;
+      surveyDescription?: string;
+      privacyNote?: string;
+      sections?: SurveySection[];
+      questions: SurveyQuestion[];
+      externalForm?: ExternalFormConfig;
+      createdBy?: string;
+    }>
+  >([]);
+  const [presetName, setPresetName] = useState('');
+  const [presetBusy, setPresetBusy] = useState(false);
+
+  useEffect(() => {
+    if (isSignupMode || !presetsOpen) return;
+    let alive = true;
+    adminFetchJson<{ presets: typeof presets }>('/api/admin/surveys/presets')
+      .then((res) => {
+        if (alive && Array.isArray(res.presets)) setPresets(res.presets);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [isSignupMode, presetsOpen]);
 
   const activeQuestion =
     questions.find((q) => q.id === selectedId) ?? questions[0] ?? null;
@@ -165,6 +205,7 @@ export default function SurveyBuilder({ value, onChange, mode = 'survey' }: Surv
       privacyNote: value.privacyNote,
       sections: value.sections,
       questions,
+      externalForm: value.externalForm,
       ...patch,
     });
   };
@@ -348,10 +389,29 @@ export default function SurveyBuilder({ value, onChange, mode = 'survey' }: Surv
     privacyNote: value.privacyNote,
     sections: value.sections,
     questions,
+    externalForm: value.externalForm,
   };
 
   return (
     <div className="space-y-4">
+      {!isSignupMode && (
+        <ExternalSurveyLinker
+          value={value.externalForm}
+          existingQuestions={questions}
+          onChange={(nextExt) => commit({ externalForm: nextExt })}
+          onImportQuestions={({ title, description, sections: nextSecs, questions: nextQs, externalForm }) => {
+            commit({
+              title: value.title?.trim() ? value.title : title,
+              description: value.description?.trim() ? value.description : description,
+              sections: nextSecs.length > 0 ? nextSecs : undefined,
+              questions: nextQs,
+              externalForm,
+            });
+            if (nextQs[0]?.id) setSelectedId(nextQs[0].id);
+          }}
+        />
+      )}
+
       {/* Meta & Template Card (D:\01-web Editor Meta style) */}
       <div className="rounded-2xl border border-border/80 bg-card p-4 shadow-xs space-y-3.5">
         <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-border/60">
@@ -364,24 +424,241 @@ export default function SurveyBuilder({ value, onChange, mode = 'survey' }: Surv
             </span>
           </div>
 
-          <div className="w-full sm:w-64">
-            <CustomSelect
-              portal={false}
-              size="xs"
-              value=""
-              placeholder="ใช้ชุดคำถามสำเร็จรูป..."
-              onChange={(val) => {
-                if (val) applyTemplate(val);
-              }}
-              options={SURVEY_STARTER_TEMPLATES.map((t) => ({
-                value: t.id,
-                label: t.label,
-                description: t.description,
-                icon: <Sparkles className="size-3.5" />,
-              }))}
-            />
+          <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+            <Button
+              type="button"
+              size="sm"
+              variant={aiGenOpen ? 'default' : 'outline'}
+              onClick={() => setAiGenOpen((v) => !v)}
+              className="h-8 rounded-lg gap-1.5 text-xs font-bold"
+            >
+              <Sparkles className="size-3.5 text-indigo-500" />
+              ให้ AI ช่วยร่างคำถาม
+            </Button>
+            {!isSignupMode && (
+              <Button
+                type="button"
+                size="sm"
+                variant={presetsOpen ? 'default' : 'outline'}
+                onClick={() => setPresetsOpen((v) => !v)}
+                className="h-8 rounded-lg gap-1.5 text-xs font-semibold"
+              >
+                <FolderOpen className="size-3.5" />
+                คลังแม่แบบ
+              </Button>
+            )}
+            <div className="w-full sm:w-56">
+              <CustomSelect
+                portal={false}
+                size="xs"
+                value=""
+                placeholder="ใช้ชุดคำถามสำเร็จรูป..."
+                onChange={(val) => {
+                  if (val) applyTemplate(val);
+                }}
+                options={SURVEY_STARTER_TEMPLATES.map((t) => ({
+                  value: t.id,
+                  label: t.label,
+                  description: t.description,
+                  icon: <Sparkles className="size-3.5" />,
+                }))}
+              />
+            </div>
           </div>
         </div>
+
+        {!isSignupMode && presetsOpen && (
+          <div className="space-y-2.5 rounded-xl border border-border bg-muted/25 p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs font-bold text-foreground flex items-center gap-1.5">
+                <BookmarkPlus className="size-3.5 text-primary" />
+                คลังแม่แบบแบบประเมิน & Mapping ที่บันทึกไว้ (ใช้ซ้ำข้ามกิจกรรม)
+              </p>
+              <span className="text-[11px] text-muted-foreground">{presets.length} รายการ</span>
+            </div>
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <Input
+                value={presetName}
+                onChange={(e) => setPresetName(e.target.value)}
+                placeholder="ตั้งชื่อแม่แบบ เช่น แบบประเมินมาตรฐานคณะวิทย์ฯ (พร้อม Google Form Mapping)"
+                className="h-8 flex-1 rounded-lg text-xs bg-background"
+              />
+              <Button
+                type="button"
+                size="sm"
+                disabled={presetBusy}
+                onClick={async () => {
+                  const name = presetName.trim() || value.title?.trim() || '';
+                  if (!name) {
+                    enqueueSnackbar('กรุณาตั้งชื่อแม่แบบก่อนบันทึก', { variant: 'warning' });
+                    return;
+                  }
+                  setPresetBusy(true);
+                  try {
+                    const res = await adminFetchJson<{ presets: typeof presets }>('/api/admin/surveys/presets', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({
+                        name,
+                        title: value.title,
+                        surveyDescription: value.description,
+                        privacyNote: value.privacyNote,
+                        sections: value.sections,
+                        questions,
+                        externalForm: value.externalForm,
+                      }),
+                    });
+                    setPresets(res.presets || []);
+                    setPresetName('');
+                    enqueueSnackbar(`บันทึกแม่แบบ "${name}" ลงคลังแล้ว`, { variant: 'success' });
+                  } catch (err) {
+                    enqueueSnackbar(err instanceof Error ? err.message : 'บันทึกแม่แบบไม่สำเร็จ', { variant: 'error' });
+                  } finally {
+                    setPresetBusy(false);
+                  }
+                }}
+                className="h-8 rounded-lg text-xs font-bold gap-1 shrink-0"
+              >
+                {presetBusy ? <Loader2 className="size-3.5 animate-spin" /> : <BookmarkPlus className="size-3.5" />}
+                บันทึกชุดปัจจุบัน
+              </Button>
+            </div>
+            {presets.length > 0 && (
+              <div className="max-h-44 overflow-y-auto divide-y divide-border/60 rounded-lg border border-border bg-background">
+                {presets.map((p) => (
+                  <div key={p.id} className="flex items-center justify-between gap-2 px-3 py-2 text-xs">
+                    <div className="min-w-0 flex-1">
+                      <p className="font-semibold text-foreground truncate">{p.name}</p>
+                      <p className="text-[10px] text-muted-foreground">
+                        {p.questions.length} ข้อ
+                        {p.externalForm?.enabled ? ` · เชื่อม ${p.externalForm.provider}` : ''}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="h-7 rounded-lg text-[11px]"
+                        onClick={() => {
+                          commit({
+                            title: p.title ?? value.title,
+                            description: p.surveyDescription ?? value.description,
+                            privacyNote: p.privacyNote ?? value.privacyNote,
+                            sections: p.sections,
+                            questions: p.questions,
+                            externalForm: p.externalForm,
+                          });
+                          if (p.questions[0]?.id) setSelectedId(p.questions[0].id);
+                          setPresetsOpen(false);
+                          enqueueSnackbar(`โหลดแม่แบบ "${p.name}" เรียบร้อย`, { variant: 'success' });
+                        }}
+                      >
+                        ใช้งาน
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        className="h-7 px-1.5 text-rose-600"
+                        aria-label="ลบแม่แบบ"
+                        onClick={async () => {
+                          try {
+                            const res = await adminFetchJson<{ presets: typeof presets }>(
+                              `/api/admin/surveys/presets?id=${encodeURIComponent(p.id)}`,
+                              { method: 'DELETE' }
+                            );
+                            setPresets(res.presets || []);
+                          } catch {}
+                        }}
+                      >
+                        <Trash2 className="size-3.5" />
+                      </Button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {aiGenOpen && (
+          <div className="space-y-2.5 rounded-xl border border-indigo-500/35 bg-indigo-500/[0.05] p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs font-bold text-indigo-700 dark:text-indigo-300 flex items-center gap-1.5">
+                <Sparkles className="size-3.5" />
+                PSU dotBlue AI ช่วยออกแบบคำถามอัตโนมัติ (Qwen4-Max)
+              </p>
+              <div className="flex items-center gap-1.5 text-[11px]">
+                <span className="text-muted-foreground">จำนวนข้อ:</span>
+                <select
+                  value={aiGenCount}
+                  onChange={(e) => setAiGenCount(Number(e.target.value) || 8)}
+                  className="rounded-lg border border-input bg-background px-2 py-0.5 text-xs"
+                >
+                  {[5, 8, 10, 12, 15].map((n) => (
+                    <option key={n} value={n}>{n} ข้อ</option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <Input
+                value={aiGenTopic}
+                onChange={(e) => setAiGenTopic(e.target.value)}
+                placeholder={
+                  isSignupMode
+                    ? 'เช่น รับสมัครค่ายอบรม AI สำหรับนักศึกษาปี 1-2 (ต้องการไซซ์เสื้อ, แพ้อาหาร, ความคาดหวัง)'
+                    : 'เช่น โครงการรับน้องใหม่ สาขาวิทยาการคอมพิวเตอร์ ประเมินความพึงพอใจ วิทยากร สถานที่ และอาหาร'
+                }
+                className="h-9 flex-1 rounded-xl text-xs bg-background"
+              />
+              <Button
+                type="button"
+                size="sm"
+                disabled={aiGenBusy}
+                onClick={async () => {
+                  const topic = aiGenTopic.trim() || value.title?.trim() || '';
+                  if (!topic) {
+                    enqueueSnackbar('กรุณาพิมพ์ชื่อหรือรายละเอียดกิจกรรมก่อนสร้างคำถาม', { variant: 'warning' });
+                    return;
+                  }
+                  setAiGenBusy(true);
+                  try {
+                    const res = await adminFetchJson<{
+                      title?: string;
+                      description?: string;
+                      sections: SurveySection[];
+                      questions: SurveyQuestion[];
+                      model: string;
+                    }>('/api/admin/surveys/generate', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ topic, mode, questionCount: aiGenCount }),
+                    });
+                    commit({
+                      title: value.title?.trim() ? value.title : res.title || value.title,
+                      description: value.description?.trim() ? value.description : res.description || value.description,
+                      sections: res.sections.length > 0 ? res.sections : undefined,
+                      questions: res.questions,
+                    });
+                    if (res.questions[0]?.id) setSelectedId(res.questions[0].id);
+                    setAiGenOpen(false);
+                    enqueueSnackbar(`สร้างคำถาม ${res.questions.length} ข้อสำเร็จ (${res.model})`, { variant: 'success' });
+                  } catch (err) {
+                    enqueueSnackbar(err instanceof Error ? err.message : 'สร้างคำถามด้วย AI ไม่สำเร็จ', { variant: 'error' });
+                  } finally {
+                    setAiGenBusy(false);
+                  }
+                }}
+                className="h-9 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold gap-1.5 shrink-0"
+              >
+                {aiGenBusy ? <Loader2 className="size-3.5 animate-spin" /> : <Sparkles className="size-3.5" />}
+                {aiGenBusy ? 'กำลังสร้าง...' : 'สร้างคำถามด้วย AI'}
+              </Button>
+            </div>
+          </div>
+        )}
 
         {!isSignupMode && (
           <div className="grid gap-3 sm:grid-cols-2">
@@ -608,7 +885,7 @@ export default function SurveyBuilder({ value, onChange, mode = 'survey' }: Surv
 
             {/* Question List */}
             <div className="max-h-[460px] space-y-2.5 overflow-y-auto overscroll-contain pr-0.5">
-              {questions.length === 0 ? (
+              {questions.length === 0 && !value.externalForm?.enabled ? (
                 <div className="rounded-xl border border-dashed border-border py-8 px-3 text-center text-xs text-muted-foreground space-y-2">
                   <p>ยังไม่มีคำถามในแบบประเมิน</p>
                   <p className="text-[11px]">กด &ldquo;เพิ่มคำถาม&rdquo; หรือเลือกชุดคำถามสำเร็จรูปด้านบน</p>
@@ -1743,7 +2020,7 @@ export default function SurveyBuilder({ value, onChange, mode = 'survey' }: Surv
             </div>
           </div>
 
-          {questions.length === 0 ? (
+          {questions.length === 0 && !value.externalForm?.enabled ? (
             <div className="rounded-2xl border border-dashed border-border p-10 text-center text-sm text-muted-foreground">
               ยังไม่มีคำถามสำหรับทดลองกรอก กรุณาเพิ่มคำถามในแท็บ &ldquo;ออกแบบคำถาม&rdquo; ก่อน
             </div>

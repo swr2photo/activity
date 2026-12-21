@@ -21,6 +21,16 @@ import {
   Square,
   User,
   SlidersHorizontal,
+  Sparkles,
+  Copy,
+  Check,
+  Loader2,
+  Send,
+  Printer,
+  FileSpreadsheet,
+  BellRing,
+  ShieldCheck,
+  AlertTriangle,
 } from 'lucide-react';
 import {
   collection,
@@ -63,6 +73,8 @@ import {
   getSurveyWindowStatus,
   surveyStatusLabelTh,
 } from '@/lib/surveyWindow';
+import { EXTERNAL_PROVIDER_LABELS, hasExternalSurveyEnabled, type ExternalFormProvider } from '@/lib/externalSurveyCore';
+import { buildSurveyReportHtml, buildSurveyReportWordDoc } from '@/lib/surveyReportBuilder';
 
 /* ============================= Types ============================= */
 
@@ -72,6 +84,7 @@ type SurveyResponse = {
   userId: string;
   answers: Record<string, SurveyAnswerValue>;
   otherAnswers?: Record<string, string>;
+  meta?: Record<string, any>;
   timestamp: Date;
 };
 
@@ -152,6 +165,24 @@ const SurveyResultsPanel: React.FC<Props> = ({ currentAdmin }) => {
   const [pendingUsers, setPendingUsers] = useState<PendingUser[]>([]);
   const [grantBusyId, setGrantBusyId] = useState<string | null>(null);
   const [manualStudentId, setManualStudentId] = useState('');
+  const [aiSummaryBusy, setAiSummaryBusy] = useState(false);
+  const [aiSummary, setAiSummary] = useState<{
+    activityCode: string;
+    model: string;
+    totalResponses: number;
+    headline: string;
+    executiveSummary: string;
+    strengths: string[];
+    improvements: string[];
+    actionItems: string[];
+    sentiment: { positive: number; neutral: number; negative: number };
+  } | null>(null);
+  const [aiSummaryCopied, setAiSummaryCopied] = useState(false);
+  const [retryExternalBusy, setRetryExternalBusy] = useState(false);
+  const [sheetVerifyBusy, setSheetVerifyBusy] = useState(false);
+  const [nudgeBusy, setNudgeBusy] = useState(false);
+  const [proofBusyId, setProofBusyId] = useState<string | null>(null);
+  const [actionNotice, setActionNotice] = useState('');
 
   /* ---------- โหลดกิจกรรมที่มีแบบประเมิน ---------- */
   useEffect(() => {
@@ -159,7 +190,9 @@ const SurveyResultsPanel: React.FC<Props> = ({ currentAdmin }) => {
     (async () => {
       try {
         const all = await getActivitiesByDepartment(currentAdmin.department);
-        const withSurvey = all.filter((a) => (a.surveyConfig?.questions?.length ?? 0) > 0);
+        const withSurvey = all.filter(
+          (a) => (a.surveyConfig?.questions?.length ?? 0) > 0 || hasExternalSurveyEnabled(a.surveyConfig)
+        );
         if (!cancelled) {
           setActivities(withSurvey);
           if (withSurvey.length > 0) setSelectedId(withSurvey[0].id);
@@ -187,6 +220,7 @@ const SurveyResultsPanel: React.FC<Props> = ({ currentAdmin }) => {
     return getSurveyWindowStatus({
       enabled: cfg?.enabled,
       questionsLength: cfg?.questions?.length ?? 0,
+      hasExternalForm: hasExternalSurveyEnabled(cfg),
       openAt: cfg?.openAt,
       closeAt: cfg?.closeAt,
       surveyOpenMinutes: cfg?.surveyOpenMinutes,
@@ -198,6 +232,189 @@ const SurveyResultsPanel: React.FC<Props> = ({ currentAdmin }) => {
 
   /* ---------- โหลดคำตอบ + โปรไฟล์ผู้ตอบ + ยอดเช็คอิน (0 N+1 reads!) ---------- */
   const selectedActivityCode = selectedActivity?.activityCode || '';
+  const unsyncedExternalCount = useMemo(() => {
+    const ext = selectedActivity?.surveyConfig?.externalForm;
+    if (!ext?.enabled || ext.mode !== 'mirror' || ext.provider !== 'google_forms') return 0;
+    return responses.filter((r) => r.meta?.externalSync?.status !== 'synced').length;
+  }, [selectedActivity, responses]);
+
+  const generateAiSummary = async () => {
+    if (!selectedActivityCode || responses.length === 0) return;
+    setAiSummaryBusy(true);
+    setError('');
+    try {
+      const data = await adminFetchJson<NonNullable<typeof aiSummary>>('/api/admin/surveys/ai-summary', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ activityCode: selectedActivityCode }),
+      });
+      setAiSummary(data);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'ไม่สามารถสรุปผลด้วย AI ได้');
+    } finally {
+      setAiSummaryBusy(false);
+    }
+  };
+
+  const retryExternalSync = async () => {
+    if (!selectedActivityCode) return;
+    setRetryExternalBusy(true);
+    setError('');
+    try {
+      const data = await adminFetchJson<{ attempted: number; synced: number; failed: number; lastReason?: string }>(
+        '/api/admin/surveys/retry-external',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ activityCode: selectedActivityCode }),
+        }
+      );
+      await fetchResponses();
+      if (data.failed > 0 && data.lastReason) {
+        setError(`ส่งต่อสำเร็จ ${data.synced}/${data.attempted} รายการ (${data.lastReason})`);
+      } else {
+        setActionNotice(`ส่งต่อเข้า Google Form สำเร็จ ${data.synced}/${data.attempted} รายการ`);
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'ส่งต่อซ้ำเข้าฟอร์มภายนอกไม่สำเร็จ');
+    } finally {
+      setRetryExternalBusy(false);
+    }
+  };
+
+  const hasResponseSheet = Boolean(selectedActivity?.surveyConfig?.externalForm?.responseSheetUrl?.trim());
+
+  const handleVerifyExternalSheet = async () => {
+    if (!selectedActivityCode) return;
+    setSheetVerifyBusy(true);
+    setError('');
+    setActionNotice('');
+    try {
+      const preview = await adminFetchJson<{
+        sheetTitle: string;
+        rowCount: number;
+        matchedCount: number;
+      }>('/api/admin/surveys/verify-sheet', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ activityCode: selectedActivityCode, importResponses: false }),
+      });
+      if (preview.matchedCount === 0) {
+        setActionNotice(`ตรวจชีต "${preview.sheetTitle}" (${preview.rowCount} แถว) แล้ว — ยังไม่พบผู้ที่ส่งเพิ่มใหม่`);
+        return;
+      }
+      const ok = await confirm({
+        title: `พบผู้ส่งแล้วในชีตปลายทาง ${preview.matchedCount} คน`,
+        description: `ต้องการนำเข้าสถานะ "ทำแบบประเมินแล้ว" ให้ทั้ง ${preview.matchedCount} คนจากชีต "${preview.sheetTitle}" เลยหรือไม่?`,
+        confirmText: `นำเข้า ${preview.matchedCount} คน`,
+      });
+      if (!ok) return;
+      const imported = await adminFetchJson<{ imported: number }>('/api/admin/surveys/verify-sheet', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ activityCode: selectedActivityCode, importResponses: true }),
+      });
+      await fetchResponses();
+      setActionNotice(`ซิงก์ 2-Way สำเร็จ: นำเข้าสถานะทำแบบประเมินแล้ว ${imported.imported} คน`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'ตรวจสอบชีตปลายทางไม่สำเร็จ');
+    } finally {
+      setSheetVerifyBusy(false);
+    }
+  };
+
+  const handleSendNudge = async () => {
+    if (!selectedActivityCode || pendingUsers.length === 0) return;
+    const ok = await confirm({
+      title: `ส่งแจ้งเตือนทวงแบบประเมิน (${pendingUsers.length} คน)`,
+      description: 'ระบบจะส่งการแจ้งเตือนบนเว็บและอีเมลไปยังผู้เข้าร่วมที่ยังไม่ได้ทำแบบประเมิน (กันส่งซ้ำภายในวันเดียวกันอัตโนมัติ)',
+      confirmText: 'ส่งแจ้งเตือนเลย',
+    });
+    if (!ok) return;
+    setNudgeBusy(true);
+    setError('');
+    setActionNotice('');
+    try {
+      const res = await adminFetchJson<{ sent: number; skippedAlreadyNudged: number; totalTargets: number }>(
+        '/api/admin/surveys/nudge',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ activityCode: selectedActivityCode, closingSoon: true }),
+        }
+      );
+      setActionNotice(
+        `ส่งแจ้งเตือนสำเร็จ ${res.sent} คน${res.skippedAlreadyNudged > 0 ? ` (ข้ามที่ส่งไปแล้ววันนี้ ${res.skippedAlreadyNudged} คน)` : ''}`
+      );
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'ส่งแจ้งเตือนไม่สำเร็จ');
+    } finally {
+      setNudgeBusy(false);
+    }
+  };
+
+  const handleVerifyProof = async (responseId: string, action: 'ai' | 'approve' | 'flag') => {
+    setProofBusyId(responseId);
+    setError('');
+    try {
+      const res = await adminFetchJson<{ verification: Record<string, any> }>('/api/admin/surveys/verify-proof', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ responseId, action }),
+      });
+      setResponses((prev) =>
+        prev.map((item) =>
+          item.id === responseId
+            ? { ...item, meta: { ...(item.meta || {}), externalProofVerification: res.verification } }
+            : item
+        )
+      );
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'ตรวจสอบหลักฐานไม่สำเร็จ');
+    } finally {
+      setProofBusyId(null);
+    }
+  };
+
+  const buildCurrentReportPayload = () => ({
+    activityName: selectedActivity?.activityName || selectedActivityCode,
+    activityCode: selectedActivityCode,
+    location: selectedActivity?.venueRoom || selectedActivity?.location || undefined,
+    department: selectedActivity?.department || undefined,
+    totalAttendees: checkinCount ?? undefined,
+    questions,
+    responses: responses.map((r) => ({
+      answers: r.answers,
+      otherAnswers: r.otherAnswers,
+      submittedAt: r.timestamp,
+    })),
+    aiSummary: aiSummary && aiSummary.activityCode === selectedActivityCode ? aiSummary : null,
+  });
+
+  const handlePrintPdfReport = () => {
+    if (!selectedActivity) return;
+    const html = buildSurveyReportHtml(buildCurrentReportPayload());
+    const win = window.open('', '_blank', 'width=960,height=780');
+    if (!win) {
+      setError('เบราว์เซอร์บล็อกหน้าต่างป๊อปอัป กรุณาอนุญาตป๊อปอัปเพื่อพิมพ์รายงาน PDF');
+      return;
+    }
+    win.document.open();
+    win.document.write(html);
+    win.document.close();
+  };
+
+  const handleDownloadWordReport = () => {
+    if (!selectedActivity) return;
+    const docHtml = buildSurveyReportWordDoc(buildCurrentReportPayload());
+    const blob = new Blob([docHtml], { type: 'application/msword;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `survey-report-${selectedActivityCode}.doc`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   const fetchResponses = useCallback(async () => {
     if (!selectedActivityCode) return;
@@ -236,6 +453,7 @@ const SurveyResultsPanel: React.FC<Props> = ({ currentAdmin }) => {
             userId: uid,
             answers: data.answers || {},
             otherAnswers: data.otherAnswers || undefined,
+            meta: data.meta && typeof data.meta === 'object' ? data.meta : undefined,
             timestamp: toDateSafe(data.submittedAt || data.timestamp),
           };
         })
@@ -817,7 +1035,9 @@ const SurveyResultsPanel: React.FC<Props> = ({ currentAdmin }) => {
                 value: a.id,
                 label: a.activityName,
                 description: a.activityCode,
-                badge: `${a.surveyConfig?.questions?.length ?? 0} ข้อ`,
+                badge: hasExternalSurveyEnabled(a.surveyConfig)
+                  ? `${a.surveyConfig?.questions?.length ? `${a.surveyConfig.questions.length} ข้อ · ` : ''}${EXTERNAL_PROVIDER_LABELS[(a.surveyConfig?.externalForm?.provider as ExternalFormProvider) || 'custom']}`
+                  : `${a.surveyConfig?.questions?.length ?? 0} ข้อ`,
               }))}
             />
           </div>
@@ -832,6 +1052,72 @@ const SurveyResultsPanel: React.FC<Props> = ({ currentAdmin }) => {
             >
               <RefreshCw className={cn('h-4 w-4', loading && 'animate-spin')} />
               รีเฟรช
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={generateAiSummary}
+              disabled={responses.length === 0 || aiSummaryBusy || loading || !selectedActivity}
+              className="h-10 rounded-xl gap-1.5 border-indigo-500/40 text-indigo-700 hover:bg-indigo-500/10 dark:text-indigo-300"
+            >
+              {aiSummaryBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
+              {aiSummaryBusy ? 'AI กำลังสรุป...' : 'สรุปผลด้วย AI'}
+            </Button>
+            {canMutateSurvey && unsyncedExternalCount > 0 && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={retryExternalSync}
+                disabled={retryExternalBusy || loading}
+                className="h-10 rounded-xl gap-1.5 border-amber-500/40 text-amber-700 hover:bg-amber-500/10 dark:text-amber-300"
+              >
+                {retryExternalBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
+                ส่งต่อ Google Form ซ้ำ ({unsyncedExternalCount})
+              </Button>
+            )}
+            {canMutateSurvey && hasResponseSheet && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={handleVerifyExternalSheet}
+                disabled={sheetVerifyBusy || loading}
+                className="h-10 rounded-xl gap-1.5 border-emerald-500/40 text-emerald-700 hover:bg-emerald-500/10 dark:text-emerald-300"
+              >
+                {sheetVerifyBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileSpreadsheet className="h-4 w-4" />}
+                ซิงก์ชีตคำตอบ (2-Way)
+              </Button>
+            )}
+            {canMutateSurvey && pendingUsers.length > 0 && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={handleSendNudge}
+                disabled={nudgeBusy || loading}
+                className="h-10 rounded-xl gap-1.5 border-sky-500/40 text-sky-700 hover:bg-sky-500/10 dark:text-sky-300"
+              >
+                {nudgeBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <BellRing className="h-4 w-4" />}
+                ทวงแบบประเมิน ({pendingUsers.length})
+              </Button>
+            )}
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={handlePrintPdfReport}
+              disabled={responses.length === 0 || bulkBusy || !selectedActivity}
+              className="h-10 rounded-xl gap-1.5"
+            >
+              <Printer className="h-4 w-4" />
+              รายงาน PDF
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={handleDownloadWordReport}
+              disabled={responses.length === 0 || bulkBusy || !selectedActivity}
+              className="h-10 rounded-xl gap-1.5"
+            >
+              <FileText className="h-4 w-4" />
+              Word (.doc)
             </Button>
             <Button
               size="sm"
@@ -894,7 +1180,123 @@ const SurveyResultsPanel: React.FC<Props> = ({ currentAdmin }) => {
           </div>
         )}
 
+        {actionNotice && (
+          <div className="rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3.5 py-2 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+            {actionNotice}
+          </div>
+        )}
         {error && <p className="text-sm text-destructive font-medium">{error}</p>}
+
+        {aiSummary && aiSummary.activityCode === selectedActivityCode && (
+          <div className="rounded-2xl border border-indigo-500/35 bg-indigo-500/[0.04] p-4 sm:p-5 space-y-3.5">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div className="space-y-0.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-sm font-extrabold text-indigo-700 dark:text-indigo-300">
+                    <Sparkles className="size-4" />
+                    บทสรุปผลแบบประเมินโดย PSU dotBlue AI
+                  </span>
+                  <Badge variant="outline" className="text-[10px] font-mono">
+                    {aiSummary.model}
+                  </Badge>
+                  <Badge variant="secondary" className="text-[10px]">
+                    จาก {aiSummary.totalResponses} คำตอบ (นิรนาม · PDPA)
+                  </Badge>
+                </div>
+                {aiSummary.headline && (
+                  <p className="text-xs font-semibold text-foreground">{aiSummary.headline}</p>
+                )}
+              </div>
+              <div className="flex items-center gap-1.5">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="h-8 rounded-lg text-xs gap-1.5"
+                  onClick={async () => {
+                    const txt = [
+                      `สรุปผลแบบประเมิน: ${selectedActivity?.activityName || selectedActivityCode} (${aiSummary.totalResponses} คน)`,
+                      aiSummary.headline,
+                      '',
+                      aiSummary.executiveSummary,
+                      '',
+                      'จุดเด่น:',
+                      ...aiSummary.strengths.map((s) => `- ${s}`),
+                      '',
+                      'ประเด็นที่ควรปรับปรุง:',
+                      ...aiSummary.improvements.map((s) => `- ${s}`),
+                      '',
+                      'ข้อเสนอแนะเชิงปฏิบัติ:',
+                      ...aiSummary.actionItems.map((s) => `- ${s}`),
+                    ].join('\n');
+                    try {
+                      await navigator.clipboard.writeText(txt);
+                      setAiSummaryCopied(true);
+                      setTimeout(() => setAiSummaryCopied(false), 1800);
+                    } catch {}
+                  }}
+                >
+                  {aiSummaryCopied ? <Check className="size-3.5 text-emerald-600" /> : <Copy className="size-3.5" />}
+                  {aiSummaryCopied ? 'คัดลอกแล้ว' : 'คัดลอกรายงาน'}
+                </Button>
+                <button
+                  type="button"
+                  onClick={() => setAiSummary(null)}
+                  className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted"
+                  aria-label="ปิดบทสรุป AI"
+                >
+                  <X className="size-4" />
+                </button>
+              </div>
+            </div>
+
+            {aiSummary.executiveSummary && (
+              <p className="rounded-xl border border-border/70 bg-background/90 p-3 text-xs leading-relaxed text-foreground whitespace-pre-line">
+                {aiSummary.executiveSummary}
+              </p>
+            )}
+
+            <div className="grid gap-3 md:grid-cols-3 text-xs">
+              <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/[0.05] p-3 space-y-1.5">
+                <p className="font-bold text-emerald-700 dark:text-emerald-300">จุดเด่นที่ได้รับคำชม</p>
+                <ul className="list-disc pl-4 space-y-1 text-foreground">
+                  {aiSummary.strengths.map((s, i) => (
+                    <li key={i}>{s}</li>
+                  ))}
+                </ul>
+              </div>
+              <div className="rounded-xl border border-amber-500/25 bg-amber-500/[0.05] p-3 space-y-1.5">
+                <p className="font-bold text-amber-700 dark:text-amber-300">ประเด็นที่ควรปรับปรุง</p>
+                <ul className="list-disc pl-4 space-y-1 text-foreground">
+                  {aiSummary.improvements.map((s, i) => (
+                    <li key={i}>{s}</li>
+                  ))}
+                </ul>
+              </div>
+              <div className="rounded-xl border border-indigo-500/25 bg-indigo-500/[0.05] p-3 space-y-1.5">
+                <p className="font-bold text-indigo-700 dark:text-indigo-300">ข้อเสนอแนะสำหรับครั้งต่อไป</p>
+                <ul className="list-disc pl-4 space-y-1 text-foreground">
+                  {aiSummary.actionItems.map((s, i) => (
+                    <li key={i}>{s}</li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3 text-[11px] text-muted-foreground">
+              <span>แนวโน้มความเห็นโดยรวม:</span>
+              <span className="font-semibold text-emerald-600 dark:text-emerald-400">
+                เชิงบวก {aiSummary.sentiment.positive}%
+              </span>
+              <span className="font-semibold text-slate-600 dark:text-slate-400">
+                เป็นกลาง {aiSummary.sentiment.neutral}%
+              </span>
+              <span className="font-semibold text-rose-600 dark:text-rose-400">
+                เชิงลบ {aiSummary.sentiment.negative}%
+              </span>
+            </div>
+          </div>
+        )}
         {actionMsg && <p className="text-sm text-emerald-600 dark:text-emerald-400 font-medium">{actionMsg}</p>}
       </div>
 
@@ -1334,44 +1736,142 @@ const SurveyResultsPanel: React.FC<Props> = ({ currentAdmin }) => {
                             </div>
 
                             {activeSubTab === 'answers' && (
-                              <div className="overflow-x-auto rounded-xl border border-border bg-card shadow-xs">
-                                <table className="w-full text-left text-xs">
-                                  <thead className="bg-muted/50 border-b border-border text-[11px] font-semibold text-muted-foreground">
-                                    <tr>
-                                      <th className="p-3 w-1/2">ข้อคำถาม</th>
-                                      <th className="p-3">คำตอบ</th>
-                                    </tr>
-                                  </thead>
-                                  <tbody className="divide-y divide-border/60">
-                                    {questions.map((q, qi) => {
-                                      const formatted = formatAnswerForDisplay(
-                                        q,
-                                        r.answers[q.id],
-                                        r.otherAnswers?.[q.id]
-                                      );
-                                      return (
-                                        <tr key={q.id} className="hover:bg-muted/20">
-                                          <td className="p-3 font-medium text-foreground align-top">
-                                            {qi + 1}. {q.question}
-                                          </td>
-                                          <td className="p-3 text-foreground align-top whitespace-pre-wrap">
-                                            {normalizeQuestionType(q.type) === 'file_upload' && r.answers[q.id] ? (
-                                              <SurveyFileLinks
-                                                files={(Array.isArray(r.answers[q.id]) ? (r.answers[q.id] as string[]) : [String(r.answers[q.id])]).map(String)}
-                                              />
-                                            ) : formatted ? (
-                                              <span className="font-semibold">{formatted}</span>
-                                            ) : (
-                                              <span className="text-muted-foreground italic">
-                                                — ไม่ได้ตอบ —
-                                              </span>
-                                            )}
-                                          </td>
+                              <div className="space-y-2.5">
+                                {r.meta?.externalSync && (
+                                  <div className="flex flex-wrap items-center gap-2 rounded-xl border border-indigo-500/25 bg-indigo-500/[0.05] px-3 py-2 text-xs">
+                                    <Badge variant="outline" className="border-indigo-500/40 text-indigo-700 dark:text-indigo-300">
+                                      {EXTERNAL_PROVIDER_LABELS[(r.meta.externalProvider as ExternalFormProvider) || 'custom']}
+                                    </Badge>
+                                    <span className="font-semibold text-foreground">
+                                      {r.meta.externalSync.status === 'synced'
+                                        ? 'ส่งคำตอบเข้าฟอร์มภายนอกอัตโนมัติแล้ว'
+                                        : r.meta.externalSync.status === 'confirmed'
+                                          ? 'ยืนยันการทำแบบประเมินภายนอกแล้ว'
+                                          : r.meta.externalSync.status === 'prefill_ready'
+                                            ? 'เปิดลิงก์เติมคำตอบล่วงหน้า (Pre-fill)'
+                                            : 'รอยืนยันส่งต่อด้วยตนเอง'}
+                                    </span>
+                                    {r.meta.completionCodeVerified && (
+                                      <Badge className="bg-emerald-600 text-[10px] text-white">ยืนยันรหัสผ่านแล้ว</Badge>
+                                    )}
+                                    {r.meta.sheetVerified && (
+                                      <Badge className="bg-emerald-600 text-[10px] text-white">ยืนยันจากชีต 2-Way ✓</Badge>
+                                    )}
+                                    {r.meta.externalProofVerification && (
+                                      <Badge
+                                        className={cn(
+                                          'text-[10px] gap-1',
+                                          r.meta.externalProofVerification.verdict === 'verified'
+                                            ? 'bg-emerald-600 text-white'
+                                            : r.meta.externalProofVerification.verdict === 'suspicious'
+                                              ? 'bg-rose-600 text-white'
+                                              : 'bg-amber-500 text-white'
+                                        )}
+                                      >
+                                        {r.meta.externalProofVerification.verdict === 'verified' ? (
+                                          <ShieldCheck className="size-3" />
+                                        ) : (
+                                          <AlertTriangle className="size-3" />
+                                        )}
+                                        {r.meta.externalProofVerification.verdict === 'verified'
+                                          ? 'AI ตรวจหลักฐานผ่าน'
+                                          : r.meta.externalProofVerification.verdict === 'suspicious'
+                                            ? 'AI เตือนต้องตรวจหลักฐาน'
+                                            : 'รอตรวจหลักฐาน'}
+                                      </Badge>
+                                    )}
+                                    {r.meta.externalProofVerification?.reason && (
+                                      <p className="w-full text-[11px] text-muted-foreground">
+                                        ผลตรวจหลักฐาน: {r.meta.externalProofVerification.reason}
+                                        {r.meta.externalProofVerification.detectedText
+                                          ? ` (“${r.meta.externalProofVerification.detectedText}”)`
+                                          : ''}
+                                      </p>
+                                    )}
+                                    {typeof r.meta.externalProofPath === 'string' && r.meta.externalProofPath && (
+                                      <div className="w-full pt-1 space-y-1.5">
+                                        <p className="text-[11px] font-semibold text-muted-foreground">ภาพหลักฐานการส่งฟอร์มภายนอก:</p>
+                                        <SurveyFileLinks files={[r.meta.externalProofPath]} />
+                                        {canMutateSurvey && (
+                                          <div className="flex flex-wrap gap-1.5 pt-1">
+                                            <Button
+                                              type="button"
+                                              size="sm"
+                                              variant="outline"
+                                              disabled={proofBusyId === r.id}
+                                              onClick={() => void handleVerifyProof(r.id, 'ai')}
+                                              className="h-7 rounded-lg text-[11px] gap-1"
+                                            >
+                                              {proofBusyId === r.id ? <Loader2 className="size-3 animate-spin" /> : <Sparkles className="size-3 text-indigo-500" />}
+                                              ให้ AI ตรวจภาพใหม่
+                                            </Button>
+                                            <Button
+                                              type="button"
+                                              size="sm"
+                                              variant="outline"
+                                              disabled={proofBusyId === r.id}
+                                              onClick={() => void handleVerifyProof(r.id, 'approve')}
+                                              className="h-7 rounded-lg text-[11px] text-emerald-700 border-emerald-500/40"
+                                            >
+                                              อนุมัติผ่าน
+                                            </Button>
+                                            <Button
+                                              type="button"
+                                              size="sm"
+                                              variant="outline"
+                                              disabled={proofBusyId === r.id}
+                                              onClick={() => void handleVerifyProof(r.id, 'flag')}
+                                              className="h-7 rounded-lg text-[11px] text-rose-700 border-rose-500/40"
+                                            >
+                                              ติดธงตรวจสอบ
+                                            </Button>
+                                          </div>
+                                        )}
+                                      </div>
+                                    )}
+                                  </div>
+                                )}
+                                {questions.length > 0 && (
+                                  <div className="overflow-x-auto rounded-xl border border-border bg-card shadow-xs">
+                                    <table className="w-full text-left text-xs">
+                                      <thead className="bg-muted/50 border-b border-border text-[11px] font-semibold text-muted-foreground">
+                                        <tr>
+                                          <th className="p-3 w-1/2">ข้อคำถาม</th>
+                                          <th className="p-3">คำตอบ</th>
                                         </tr>
-                                      );
-                                    })}
-                                  </tbody>
-                                </table>
+                                      </thead>
+                                      <tbody className="divide-y divide-border/60">
+                                        {questions.map((q, qi) => {
+                                          const formatted = formatAnswerForDisplay(
+                                            q,
+                                            r.answers[q.id],
+                                            r.otherAnswers?.[q.id]
+                                          );
+                                          return (
+                                            <tr key={q.id} className="hover:bg-muted/20">
+                                              <td className="p-3 font-medium text-foreground align-top">
+                                                {qi + 1}. {q.question}
+                                              </td>
+                                              <td className="p-3 text-foreground align-top whitespace-pre-wrap">
+                                                {normalizeQuestionType(q.type) === 'file_upload' && r.answers[q.id] ? (
+                                                  <SurveyFileLinks
+                                                    files={(Array.isArray(r.answers[q.id]) ? (r.answers[q.id] as string[]) : [String(r.answers[q.id])]).map(String)}
+                                                  />
+                                                ) : formatted ? (
+                                                  <span className="font-semibold">{formatted}</span>
+                                                ) : (
+                                                  <span className="text-muted-foreground italic">
+                                                    — ไม่ได้ตอบ —
+                                                  </span>
+                                                )}
+                                              </td>
+                                            </tr>
+                                          );
+                                        })}
+                                      </tbody>
+                                    </table>
+                                  </div>
+                                )}
                               </div>
                             )}
 

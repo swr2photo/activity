@@ -8,12 +8,19 @@ import {
   Check,
   CheckCircle2,
   ClipboardList,
+  Copy,
+  ExternalLink,
   RotateCcw,
   Send,
   ShieldCheck,
 } from 'lucide-react';
 import Link from 'next/link';
 import { auth } from '../../lib/firebase';
+import {
+  EXTERNAL_PROVIDER_LABELS,
+  type ExternalFormProvider,
+} from '@/lib/externalSurveyCore';
+import ExternalSurveyView from './ExternalSurveyView';
 import {
   getOrderedSections,
   getQuestionSectionId,
@@ -76,6 +83,15 @@ export default function SurveyForm({
   const [submitting, setSubmitting] = useState(false);
   const [draftSaved, setDraftSaved] = useState(false);
   const [previewDone, setPreviewDone] = useState(false);
+  const [externalHandoff, setExternalHandoff] = useState<{
+    status: string;
+    provider: ExternalFormProvider;
+    reason?: string;
+    prefillUrl?: string;
+    supportsPrefill?: boolean;
+    copyPairs: Array<{ label: string; value: string }>;
+  } | null>(null);
+  const [copiedIdx, setCopiedIdx] = useState<number | 'all' | null>(null);
   // รับทราบการเก็บข้อมูลส่วนบุคคล (PDPA) ก่อนส่ง
   const [consent, setConsent] = useState(false);
   const [consentMissing, setConsentMissing] = useState(false);
@@ -398,12 +414,159 @@ export default function SurveyForm({
       try {
         window.localStorage.removeItem(draftKey);
       } catch {}
+      const extSync = json?.externalSync;
+      if (
+        extSync &&
+        (extSync.status === 'prefill_ready' || extSync.status === 'needs_manual') &&
+        (extSync.prefillUrl || (Array.isArray(extSync.copyPairs) && extSync.copyPairs.length > 0))
+      ) {
+        setSubmitting(false);
+        setExternalHandoff({
+          status: String(extSync.status),
+          provider: (extSync.provider as ExternalFormProvider) || 'custom',
+          reason: typeof extSync.reason === 'string' ? extSync.reason : undefined,
+          prefillUrl: typeof extSync.prefillUrl === 'string' ? extSync.prefillUrl : undefined,
+          supportsPrefill: Boolean(extSync.supportsPrefill),
+          copyPairs: Array.isArray(extSync.copyPairs) ? extSync.copyPairs : [],
+        });
+        return;
+      }
       onCompleted();
     } catch (err: any) {
       setError(err?.message || 'เกิดข้อผิดพลาดในการส่งแบบประเมิน');
       setSubmitting(false);
     }
   };
+
+  // โหมดเปิดฟอร์มภายนอกโดยตรง (Direct Gate) — แสดงหน้าเปิด/ฝังฟอร์ม + ยืนยันทันที
+  const directExternal =
+    !isSignupMode &&
+    surveyConfig.externalForm?.enabled &&
+    surveyConfig.externalForm.mode === 'direct_gate' &&
+    surveyConfig.externalForm.formUrl?.trim()
+      ? surveyConfig.externalForm
+      : null;
+
+  if (directExternal) {
+    return (
+      <ExternalSurveyView
+        activityCode={activityCode}
+        activityDocId={activityDocId}
+        surveyConfig={surveyConfig}
+        externalForm={directExternal}
+        userProfile={userProfile}
+        onCompleted={onCompleted}
+        previewMode={previewMode}
+      />
+    );
+  }
+
+  // โหมด Mirror: หลังส่งลงระบบเราแล้ว แสดงหน้าส่งต่อไปยังฟอร์มภายนอก (Pre-fill หรือผู้ช่วยคัดลอกคำตอบสำหรับ MS Forms / ฟอร์มล็อกอิน)
+  if (externalHandoff) {
+    const providerLabel = EXTERNAL_PROVIDER_LABELS[externalHandoff.provider] || 'ฟอร์มภายนอก';
+    const copyText = async (text: string, key: number | 'all') => {
+      try {
+        await navigator.clipboard.writeText(text);
+        setCopiedIdx(key);
+        setTimeout(() => setCopiedIdx((cur) => (cur === key ? null : cur)), 1800);
+      } catch {
+        /* clipboard blocked */
+      }
+    };
+    return (
+      <div className="rounded-2xl border border-emerald-500/35 bg-card p-5 sm:p-6 space-y-4 shadow-xs">
+        <div className="flex items-start gap-3">
+          <div className="flex size-11 shrink-0 items-center justify-center rounded-2xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+            <CheckCircle2 className="size-6" />
+          </div>
+          <div className="min-w-0 flex-1">
+            <h3 className="text-base font-extrabold text-foreground">
+              บันทึกในระบบเรียบร้อยแล้ว · ขั้นตอนสุดท้ายส่งเข้า {providerLabel}
+            </h3>
+            <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+              {externalHandoff.reason ||
+                (externalHandoff.supportsPrefill
+                  ? `กดปุ่มด้านล่างเพื่อเปิด ${providerLabel} (ระบบเติมคำตอบให้ล่วงหน้าแล้ว) แล้วกด "ส่ง" ด้วยบัญชีของคุณ`
+                  : `กดเปิด ${providerLabel} แล้วคัดลอกคำตอบด้านล่างไปวางได้ทันที`)}
+            </p>
+            {surveyConfig.externalForm?.instructions?.trim() && (
+              <p className="mt-1 text-xs font-medium text-indigo-700 dark:text-indigo-300">
+                {surveyConfig.externalForm.instructions.trim()}
+              </p>
+            )}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          {externalHandoff.prefillUrl && (
+            <Button
+              type="button"
+              onClick={() => window.open(externalHandoff.prefillUrl, '_blank', 'noopener,noreferrer')}
+              className="h-11 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold gap-2"
+            >
+              <ExternalLink className="size-4" />
+              {externalHandoff.supportsPrefill
+                ? `เปิด ${providerLabel} (เติมคำตอบให้แล้ว)`
+                : `เปิด ${providerLabel}`}
+            </Button>
+          )}
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => onCompleted()}
+            className="h-11 rounded-xl font-semibold"
+          >
+            เสร็จสิ้น / ปิดหน้าต่าง
+          </Button>
+        </div>
+
+        {externalHandoff.copyPairs.length > 0 && (
+          <div className="space-y-2 rounded-xl border border-border bg-muted/25 p-3">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-bold text-foreground">
+                ผู้ช่วยคัดลอกคำตอบ ({externalHandoff.copyPairs.length} ข้อ)
+              </p>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="h-7 rounded-lg text-[11px] gap-1"
+                onClick={() =>
+                  void copyText(
+                    externalHandoff.copyPairs.map((p) => `${p.label}: ${p.value}`).join('\n'),
+                    'all'
+                  )
+                }
+              >
+                {copiedIdx === 'all' ? <Check className="size-3 text-emerald-600" /> : <Copy className="size-3" />}
+                {copiedIdx === 'all' ? 'คัดลอกทั้งหมดแล้ว' : 'คัดลอกทั้งหมด'}
+              </Button>
+            </div>
+            <div className="max-h-64 overflow-y-auto divide-y divide-border/60 rounded-lg border border-border bg-background">
+              {externalHandoff.copyPairs.map((pair, idx) => (
+                <div key={idx} className="flex items-center justify-between gap-2 px-3 py-2 text-xs">
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[11px] text-muted-foreground truncate">{pair.label}</p>
+                    <p className="font-semibold text-foreground break-words">{pair.value}</p>
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    className="h-7 shrink-0 px-2 text-[11px] gap-1"
+                    onClick={() => void copyText(pair.value, idx)}
+                  >
+                    {copiedIdx === idx ? <Check className="size-3 text-emerald-600" /> : <Copy className="size-3" />}
+                    {copiedIdx === idx ? 'คัดลอกแล้ว' : 'คัดลอก'}
+                  </Button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
 
   if (previewMode && previewDone) {
     return (

@@ -3,6 +3,7 @@
  * รองรับย้อนหลังกับข้อมูลเดิมใน Firestore (type: 'text' | 'choice' | 'rating', answers: Record<string, string>) 100%
  */
 import type { CustomSelectItem } from '@/components/ui/custom-select';
+import type { ExternalFormConfig } from './externalSurveyCore.ts';
 
 export type SurveyQuestionType =
   | 'rating'
@@ -118,6 +119,8 @@ export interface SurveyConfig {
   forceOpenUntil?: any;
   /** แอดมินเปิดให้รายบุคคล: map uid → deadline */
   userForceOpenUntil?: Record<string, any>;
+  /** การเชื่อมแบบประเมินภายนอก (Google Forms / Microsoft Forms / ฟอร์มอื่น ๆ) */
+  externalForm?: ExternalFormConfig;
 }
 
 export type SurveyAnswerValue = string | string[];

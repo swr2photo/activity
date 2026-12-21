@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getSql, isDbConfigured } from '@/lib/db';
 import { verifyUserToken } from '@/lib/apiAuth';
 import { mapActivityRecordRow, mapActivityRow } from '@/lib/activitiesDb';
+import { sanitizeSurveyConfigForPublic } from '@/lib/externalSurveyCore';
 import { findCheckedInLinkedSignupForActivity } from '@/lib/eventActivityLink';
 import {
   checkActivityEligibilityForUser,
@@ -52,6 +53,7 @@ export async function GET(req: NextRequest, { params }: Ctx) {
     });
     const activity = {
       ...mapped,
+      surveyConfig: sanitizeSurveyConfigForPublic(mapped.surveyConfig),
       accessRules: publicAccess.accessRules,
       accessSummary: publicAccess.accessSummary,
     };

@@ -4,6 +4,7 @@ import { ApiAuthError, verifyUserToken } from '@/lib/apiAuth';
 import { getSql, isDbConfigured } from '@/lib/db';
 import { getAdminBucket } from '@/lib/firebaseAdmin';
 import { getSurveyWindowStatus } from '@/lib/surveyWindow';
+import { hasExternalSurveyEnabled, type ExternalFormConfig } from '@/lib/externalSurveyCore';
 import {
   getFileAccept,
   isOwnSurveyFile,
@@ -57,14 +58,22 @@ export async function POST(req: NextRequest) {
     }
 
     const act = await loadSurvey(activityCode);
-    const cfg = (act?.survey_config ?? null) as { enabled?: boolean; questions?: SurveyQuestion[] } & Record<string, unknown> | null;
-    const q = cfg?.questions?.find((x) => x.id === questionId);
-    if (!act || !cfg || !q || normalizeQuestionType(q.type) !== 'file_upload') {
+    const cfg = (act?.survey_config ?? null) as ({
+      enabled?: boolean;
+      questions?: SurveyQuestion[];
+      externalForm?: ExternalFormConfig;
+    } & Record<string, unknown>) | null;
+    const isExternalProofUpload =
+      questionId === '__external_proof__' &&
+      Boolean(cfg?.externalForm?.enabled && cfg.externalForm.mode === 'direct_gate' && cfg.externalForm.requireProofScreenshot);
+    const q = isExternalProofUpload ? null : cfg?.questions?.find((x) => x.id === questionId);
+    if (!act || !cfg || (!isExternalProofUpload && (!q || normalizeQuestionType(q.type) !== 'file_upload'))) {
       return NextResponse.json({ error: 'ไม่พบคำถามอัปโหลดไฟล์นี้' }, { status: 404 });
     }
     const win = getSurveyWindowStatus({
       enabled: cfg.enabled,
       questionsLength: cfg.questions?.length ?? 0,
+      hasExternalForm: hasExternalSurveyEnabled(cfg),
       openAt: cfg.openAt,
       closeAt: cfg.closeAt,
       surveyOpenMinutes: cfg.surveyOpenMinutes as number | undefined,
@@ -76,7 +85,7 @@ export async function POST(req: NextRequest) {
     } as Parameters<typeof getSurveyWindowStatus>[0]);
     if (!win.open) return NextResponse.json({ error: 'ขณะนี้ไม่ได้เปิดให้ทำแบบประเมิน' }, { status: 403 });
 
-    const rule = SURVEY_FILE_ACCEPT[getFileAccept(q)];
+    const rule = isExternalProofUpload ? SURVEY_FILE_ACCEPT.image : SURVEY_FILE_ACCEPT[getFileAccept(q!)];
     const name = safeName(file.name);
     if (!rule.exts.test(name) || (file.type && !rule.mimes.test(file.type))) {
       return NextResponse.json({ error: `รับเฉพาะไฟล์${rule.label}` }, { status: 415 });

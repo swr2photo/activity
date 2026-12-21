@@ -110,6 +110,7 @@ import { DEPARTMENT_LABELS, type AdminProfile, type AdminDepartment } from '../.
 import { QuillEditor } from './QuillEditor';
 import { ActivityTable } from './qr/ActivityTable';
 import SurveyBuilder from './SurveyBuilder';
+import type { ExternalFormConfig } from '@/lib/externalSurveyCore';
 import AIImageDialog from './AIImageDialog';
 import { clearLocalDraft, formatDraftTime, loadLocalDraft, saveLocalDraft } from '@/lib/formDraft';
 
@@ -522,6 +523,7 @@ type CreateForm = {
     questions: SurveyQuestion[];
     forceOpenUntil?: any;
     userForceOpenUntil?: Record<string, any>;
+    externalForm?: ExternalFormConfig;
   };
 
   // ไฟล์/เอกสารแนบกิจกรรมหลัก
@@ -615,6 +617,9 @@ const serializeSurveyConfig = (cfg: CreateForm['surveyConfig']) => {
   if (cfg.forceOpenUntil != null) out.forceOpenUntil = cfg.forceOpenUntil;
   if (cfg.userForceOpenUntil && Object.keys(cfg.userForceOpenUntil).length > 0) {
     out.userForceOpenUntil = cfg.userForceOpenUntil;
+  }
+  if (cfg.externalForm && (cfg.externalForm.enabled || cfg.externalForm.formUrl?.trim())) {
+    out.externalForm = cfg.externalForm;
   }
   return out;
 };
@@ -973,6 +978,39 @@ const QRCodeAdminPanel: React.FC<QRCodeAdminPanelProps> = ({ currentAdmin }) => 
   const [saveAction, setSaveAction] = useState<'draft' | 'publish' | null>(null);
   const [errMsg, setErrMsg] = useState('');
   const [openPreview, setOpenPreview] = useState(false);
+  const [aiCopyBusy, setAiCopyBusy] = useState(false);
+
+  const handleAiDraftActivityCopy = async () => {
+    const title = form.activityName.trim();
+    const notes = form.headerTitle.trim() || form.description.replace(/<[^>]+>/g, ' ').trim();
+    if (!title && !notes) {
+      enqueueSnackbar('กรุณาพิมพ์ชื่อกิจกรรมก่อนให้ AI ช่วยร่างคำอธิบาย', { variant: 'warning' });
+      return;
+    }
+    setAiCopyBusy(true);
+    try {
+      const res = await adminFetchJson<{ headerTitle?: string; descriptionHtml?: string; model?: string }>(
+        '/api/admin/ai-assist',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            mode: 'activity_copy',
+            activityName: title,
+            location: [form.venueRoom, form.location].filter(Boolean).join(' · '),
+            notes,
+          }),
+        }
+      );
+      if (res.descriptionHtml) updateForm('description', res.descriptionHtml as any);
+      if (!form.headerTitle.trim() && res.headerTitle) updateForm('headerTitle', res.headerTitle);
+      enqueueSnackbar(`AI ช่วยร่างรายละเอียดกิจกรรมแล้ว${res.model ? ` (${res.model})` : ''}`, { variant: 'success' });
+    } catch (err) {
+      enqueueSnackbar(err instanceof Error ? err.message : 'ไม่สามารถร่างคำอธิบายด้วย AI ได้', { variant: 'error' });
+    } finally {
+      setAiCopyBusy(false);
+    }
+  };
 
   // AI Image Dialog (แบนเนอร์ — แทนที่ Magnific AI เดิม)
   const [aiBannerOpen, setAiBannerOpen] = useState(false);
@@ -1180,7 +1218,8 @@ const QRCodeAdminPanel: React.FC<QRCodeAdminPanelProps> = ({ currentAdmin }) => 
           String(saved.data.location || '').trim() ||
           String(saved.data.venueRoom || '').trim() ||
           (Array.isArray(saved.data.sessions) && saved.data.sessions.length > 0) ||
-          (Array.isArray(saved.data.surveyConfig?.questions) && saved.data.surveyConfig.questions.length > 0))
+          (Array.isArray(saved.data.surveyConfig?.questions) && saved.data.surveyConfig.questions.length > 0) ||
+          Boolean(saved.data.surveyConfig?.externalForm?.enabled))
     );
     if (saved && hasSavedContent) {
       setForm(hydrateDraftForm(saved.data, fresh));
@@ -1222,7 +1261,8 @@ const QRCodeAdminPanel: React.FC<QRCodeAdminPanelProps> = ({ currentAdmin }) => 
           form.location.trim() ||
           (form.venueRoom || '').trim() ||
           form.sessions.length > 0 ||
-          (form.surveyConfig?.questions?.length || 0) > 0
+          (form.surveyConfig?.questions?.length || 0) > 0 ||
+          Boolean(form.surveyConfig?.externalForm?.enabled)
       );
       if (!hasInput) return;
       const timer = window.setTimeout(() => {
@@ -1632,6 +1672,8 @@ const QRCodeAdminPanel: React.FC<QRCodeAdminPanelProps> = ({ currentAdmin }) => 
             enabled: !!raw.enabled,
             title: raw.title || '',
             description: raw.description || '',
+            bannerUrl: raw.bannerUrl || undefined,
+            privacyNote: raw.privacyNote || undefined,
             sections: Array.isArray(raw.sections) ? raw.sections : undefined,
             openAt,
             closeAt,
@@ -1640,6 +1682,7 @@ const QRCodeAdminPanel: React.FC<QRCodeAdminPanelProps> = ({ currentAdmin }) => 
             questions: raw.questions || [],
             forceOpenUntil: raw.forceOpenUntil,
             userForceOpenUntil: raw.userForceOpenUntil,
+            externalForm: raw.externalForm || undefined,
           };
         })(),
         files: a.files || qr?.files || [],
@@ -2247,6 +2290,7 @@ const QRCodeAdminPanel: React.FC<QRCodeAdminPanelProps> = ({ currentAdmin }) => 
                 privacyNote: form.surveyConfig.privacyNote,
                 sections: form.surveyConfig.sections,
                 questions: form.surveyConfig.questions,
+                externalForm: form.surveyConfig.externalForm,
               }}
               onChange={(next) =>
                 updateForm('surveyConfig', {
@@ -2257,6 +2301,7 @@ const QRCodeAdminPanel: React.FC<QRCodeAdminPanelProps> = ({ currentAdmin }) => 
                   privacyNote: next.privacyNote,
                   sections: next.sections,
                   questions: next.questions,
+                  externalForm: next.externalForm,
                 } as any)
               }
             />
@@ -3023,9 +3068,22 @@ const QRCodeAdminPanel: React.FC<QRCodeAdminPanelProps> = ({ currentAdmin }) => 
 
               {/* คำอธิบาย/สถานที่ */}
               <div className="col-span-12">
-                <p className="mb-2 text-sm text-muted-foreground font-medium">
-                  รายละเอียดกิจกรรม (คำอธิบาย)
-                </p>
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-sm text-muted-foreground font-medium">
+                    รายละเอียดกิจกรรม (คำอธิบาย)
+                  </p>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={aiCopyBusy}
+                    onClick={handleAiDraftActivityCopy}
+                    className="h-7 rounded-lg text-xs gap-1.5 border-indigo-500/40 text-indigo-700 hover:bg-indigo-500/10 dark:text-indigo-300"
+                  >
+                    <SparklesIcon className="h-3.5 w-3.5" />
+                    {aiCopyBusy ? 'AI กำลังร่าง...' : 'AI ช่วยร่างคำอธิบาย'}
+                  </Button>
+                </div>
                 <QuillEditor
                   value={form.description}
                   onChange={(val) => updateForm('description', val as any)}
@@ -3619,7 +3677,20 @@ const QRCodeAdminPanel: React.FC<QRCodeAdminPanelProps> = ({ currentAdmin }) => 
 
                 {editSection === 'content' && (
                   <div className="space-y-2">
-                    <p className="text-sm text-muted-foreground">รายละเอียดกิจกรรม (คำอธิบาย)</p>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-sm text-muted-foreground">รายละเอียดกิจกรรม (คำอธิบาย)</p>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={aiCopyBusy}
+                        onClick={handleAiDraftActivityCopy}
+                        className="h-7 rounded-lg text-xs gap-1.5 border-indigo-500/40 text-indigo-700 hover:bg-indigo-500/10 dark:text-indigo-300"
+                      >
+                        <SparklesIcon className="h-3.5 w-3.5" />
+                        {aiCopyBusy ? 'AI กำลังร่าง...' : 'AI ช่วยร่างคำอธิบาย'}
+                      </Button>
+                    </div>
                     <QuillEditor
                       value={form.description}
                       onChange={(val) => updateForm('description', val as any)}
