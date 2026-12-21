@@ -4,9 +4,11 @@
  * ใช้ได้ทั้งกรณี 2-Way Verification และกรณีย้อนหลังเมื่อแบบฟอร์มปิดรับคำตอบไปแล้ว
  */
 import 'server-only';
+import { createHash } from 'node:crypto';
 import { extractSpreadsheetId } from '@/lib/eventMasterSheetCore';
 import { getAuthorizedSheetsClient, getGoogleSheetsReadiness } from '@/lib/googleSheetsSync';
 import {
+  extractSpreadsheetGid,
   parseExternalResponseSheetRows,
   type ParsedResponseSheet,
 } from '@/lib/externalSurveyCore';
@@ -22,6 +24,8 @@ export interface SheetIdentityIndex {
 
 export interface SheetFullData extends SheetIdentityIndex {
   firstTabTitle: string;
+  selectedTabGid?: number;
+  fingerprint: string;
   headers: string[];
   rows: string[][];
   parsed: ParsedResponseSheet;
@@ -29,6 +33,17 @@ export interface SheetFullData extends SheetIdentityIndex {
 
 const STUDENT_ID_RE = /\b(\d{8,12})\b/g;
 const EMAIL_RE = /([a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,})/gi;
+
+function columnIndexToLetter(colCount: number): string {
+  let n = Math.max(1, Math.min(104, Math.floor(colCount)));
+  let out = '';
+  while (n > 0) {
+    const rem = (n - 1) % 26;
+    out = String.fromCharCode(65 + rem) + out;
+    n = Math.floor((n - 1) / 26);
+  }
+  return out;
+}
 
 export function getResponseSheetServiceAccountEmail(): string | null {
   return getGoogleSheetsReadiness().serviceAccountEmail;
@@ -41,17 +56,32 @@ export async function readExternalResponseSheetFull(sheetUrlOrId: string): Promi
   }
 
   const { sheets, serviceAccountEmail } = await getAuthorizedSheetsClient();
+  const requestedGid = extractSpreadsheetGid(sheetUrlOrId);
   try {
     const meta = await sheets.spreadsheets.get({
       spreadsheetId,
-      fields: 'properties.title,sheets.properties.title',
+      fields: 'properties.title,sheets.properties(sheetId,title,gridProperties(rowCount,columnCount))',
     });
-    const firstTab = meta.data.sheets?.[0]?.properties?.title;
+    const sheetsList = meta.data.sheets ?? [];
+    const matchedSheet =
+      requestedGid !== null
+        ? sheetsList.find((s) => Number(s.properties?.sheetId) === requestedGid)
+        : undefined;
+    const targetSheet = matchedSheet ?? sheetsList[0];
+    const firstTab = targetSheet?.properties?.title;
     if (!firstTab) {
       throw new Error('ไม่พบแท็บข้อมูลใน Google Sheet ที่ระบุ');
     }
+    const selectedTabGid =
+      typeof targetSheet?.properties?.sheetId === 'number'
+        ? targetSheet.properties.sheetId
+        : undefined;
+    const gridRows = Number(targetSheet?.properties?.gridProperties?.rowCount ?? 2500);
+    const gridCols = Number(targetSheet?.properties?.gridProperties?.columnCount ?? 52);
+    const maxRow = Math.max(2, Math.min(5000, Number.isFinite(gridRows) ? gridRows : 2500));
+    const maxColLetter = columnIndexToLetter(Number.isFinite(gridCols) ? gridCols : 52);
 
-    const escaped = `'${firstTab.replace(/'/g, "''")}'!A1:AZ2500`;
+    const escaped = `'${firstTab.replace(/'/g, "''")}'!A1:${maxColLetter}${maxRow}`;
     const valRes = await sheets.spreadsheets.values.get({
       spreadsheetId,
       range: escaped,
@@ -89,11 +119,16 @@ export async function readExternalResponseSheetFull(sheetUrlOrId: string): Promi
     }
 
     const parsed = parseExternalResponseSheetRows(headers, dataRows);
+    const fingerprint = createHash('sha256')
+      .update(JSON.stringify([selectedTabGid ?? firstTab, headers, dataRows]))
+      .digest('hex');
 
     return {
       spreadsheetId,
       sheetTitle: meta.data.properties?.title || firstTab,
       firstTabTitle: firstTab,
+      selectedTabGid,
+      fingerprint,
       serviceAccountEmail,
       headers,
       rows: dataRows,

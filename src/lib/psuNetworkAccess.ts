@@ -420,8 +420,9 @@ function isAlwaysAllowedPath(pathname: string): boolean {
     pathname === '/robots.txt' ||
     pathname === '/manifest.json' ||
     pathname.startsWith('/_next/') ||
-    // Vercel Cron ป้องกันด้วย CRON_SECRET ใน route handler อยู่แล้ว
-    pathname.startsWith('/api/cron/')
+    // Vercel Cron และ Webhook ป้องกันด้วยรหัสลับใน route handler อยู่แล้ว
+    pathname.startsWith('/api/cron/') ||
+    pathname.startsWith('/api/webhooks/')
   );
 }
 

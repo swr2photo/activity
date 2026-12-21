@@ -10,7 +10,6 @@ import {
   X,
   ChevronDown,
   Users,
-  MessageSquareText,
   Star,
   BarChart3,
   FileText,
@@ -34,6 +33,9 @@ import {
   ExternalLink,
   CheckCircle2,
   MoreHorizontal,
+  Zap,
+  Code2,
+  KeyRound,
 } from 'lucide-react';
 import {
   collection,
@@ -83,10 +85,34 @@ import {
   getSurveyWindowStatus,
   surveyStatusLabelTh,
 } from '@/lib/surveyWindow';
-import { EXTERNAL_PROVIDER_LABELS, hasExternalSurveyEnabled, type ExternalFormProvider } from '@/lib/externalSurveyCore';
+import {
+  EXTERNAL_PROVIDER_LABELS,
+  buildSurveySheetAppsScript,
+  hasExternalSurveyEnabled,
+  type ExternalFormProvider,
+} from '@/lib/externalSurveyCore';
 import { buildSurveyReportHtml, buildSurveyReportWordDoc } from '@/lib/surveyReportBuilder';
 
 /* ============================= Types ============================= */
+
+type SurveyResponseMeta = {
+  externalProvider?: ExternalFormProvider | string;
+  externalSync?: {
+    status?: string;
+    provider?: string;
+    syncedAt?: string;
+  };
+  completionCodeVerified?: boolean;
+  sheetVerified?: boolean;
+  importedFromSheet?: boolean;
+  externalProofPath?: string;
+  externalProofVerification?: {
+    verdict?: string;
+    reason?: string;
+    detectedText?: string;
+  };
+  [key: string]: unknown;
+};
 
 type SurveyResponse = {
   id: string;
@@ -94,8 +120,42 @@ type SurveyResponse = {
   userId: string;
   answers: Record<string, SurveyAnswerValue>;
   otherAnswers?: Record<string, string>;
-  meta?: Record<string, any>;
+  meta?: SurveyResponseMeta;
   timestamp: Date;
+};
+
+type SurveyConfigExtended = NonNullable<Activity['surveyConfig']> & {
+  openAt?: unknown;
+  closeAt?: unknown;
+  surveyOpenMinutes?: number;
+  forceOpenUntil?: string;
+  userForceOpenUntil?: Record<string, string>;
+};
+
+type RawSurveyResponseDto = {
+  id?: string;
+  activityCode?: string;
+  userId?: string;
+  userName?: string;
+  firstName?: string;
+  lastName?: string;
+  studentId?: string;
+  department?: string;
+  email?: string;
+  answers?: Record<string, SurveyAnswerValue>;
+  otherAnswers?: Record<string, string>;
+  meta?: SurveyResponseMeta | null;
+  submittedAt?: unknown;
+  timestamp?: unknown;
+};
+
+type RawRecordDto = {
+  userId?: string;
+  studentId?: string;
+  firstName?: string;
+  lastName?: string;
+  department?: string;
+  email?: string;
 };
 
 type RespondentProfile = {
@@ -123,10 +183,12 @@ const PAGE_SIZE = 25;
 
 /* ============================= Helpers ============================= */
 
-const toDateSafe = (v: any): Date => {
-  if (v?.toDate) return v.toDate();
+const toDateSafe = (v: unknown): Date => {
+  if (v && typeof v === 'object' && 'toDate' in v && typeof (v as { toDate?: unknown }).toDate === 'function') {
+    return (v as { toDate: () => Date }).toDate();
+  }
   if (v instanceof Date) return v;
-  const d = new Date(v || Date.now());
+  const d = new Date((typeof v === 'string' || typeof v === 'number' ? v : null) || Date.now());
   return isNaN(+d) ? new Date() : d;
 };
 
@@ -203,6 +265,17 @@ const SurveyResultsPanel: React.FC<Props> = ({ currentAdmin }) => {
   const [sheetCreateQuestionsOpt, setSheetCreateQuestionsOpt] = useState(true);
   const [sheetImportAllOpt, setSheetImportAllOpt] = useState(true);
   const [sheetSaveLinkOpt, setSheetSaveLinkOpt] = useState(true);
+  const [sheetAutoSyncOpt, setSheetAutoSyncOpt] = useState(true);
+  const [sheetToggleBusy, setSheetToggleBusy] = useState(false);
+  const [webhookHelperOpen, setWebhookHelperOpen] = useState(false);
+  const [webhookRotateBusy, setWebhookRotateBusy] = useState(false);
+  const [copiedAppsScript, setCopiedAppsScript] = useState(false);
+  const [sheetForceSyncBusy, setSheetForceSyncBusy] = useState(false);
+  const [lastAutoSyncInfo, setLastAutoSyncInfo] = useState<{
+    syncedAt?: string;
+    rowCount?: number;
+    error?: string;
+  } | null>(null);
   const [sheetPreview, setSheetPreview] = useState<{
     sheetTitle: string;
     firstTabTitle?: string;
@@ -228,6 +301,21 @@ const SurveyResultsPanel: React.FC<Props> = ({ currentAdmin }) => {
     []
   );
 
+  const applySelectedActivityState = useCallback((act: Activity | null) => {
+    setSelectedId(act?.id || '');
+    const ext = act?.surveyConfig?.externalForm;
+    setSheetUrlInput(ext?.responseSheetUrl || '');
+    setSheetPreview(null);
+    setWebhookHelperOpen(false);
+    setLastAutoSyncInfo(null);
+    setSheetCreateQuestionsOpt((act?.surveyConfig?.questions?.length ?? 0) === 0);
+    setSheetAutoSyncOpt(ext?.autoSyncSheet !== false);
+    setSheetImportAllOpt(ext?.sheetAutoSyncImportAll !== false);
+    setActionMsg('');
+    setError('');
+    setPage(1);
+  }, []);
+
   /* ---------- โหลดกิจกรรม ---------- */
   useEffect(() => {
     let cancelled = false;
@@ -238,10 +326,10 @@ const SurveyResultsPanel: React.FC<Props> = ({ currentAdmin }) => {
         if (!cancelled) {
           setAllActivities(all);
           if (withSurvey.length > 0) {
-            setSelectedId(withSurvey[0].id);
+            applySelectedActivityState(withSurvey[0]);
           } else if (all.length > 0) {
             setShowAllActivities(true);
-            setSelectedId(all[0].id);
+            applySelectedActivityState(all[0]);
           }
         }
       } catch (e) {
@@ -254,7 +342,7 @@ const SurveyResultsPanel: React.FC<Props> = ({ currentAdmin }) => {
     return () => {
       cancelled = true;
     };
-  }, [currentAdmin.department, hasSurveyOrSheet]);
+  }, [currentAdmin.department, hasSurveyOrSheet, applySelectedActivityState]);
 
   const activities = useMemo(() => {
     if (showAllActivities) return allActivities;
@@ -272,13 +360,6 @@ const SurveyResultsPanel: React.FC<Props> = ({ currentAdmin }) => {
   );
   const deferredSearchText = useDeferredValue(searchText);
 
-  // ซิงก์ค่าในช่องลิงก์ชีตตามกิจกรรมที่เลือก
-  useEffect(() => {
-    setSheetUrlInput(selectedActivity?.surveyConfig?.externalForm?.responseSheetUrl || '');
-    setSheetPreview(null);
-    setSheetCreateQuestionsOpt((selectedActivity?.surveyConfig?.questions?.length ?? 0) === 0);
-  }, [selectedId, selectedActivity?.surveyConfig?.externalForm?.responseSheetUrl, selectedActivity?.surveyConfig?.questions?.length]);
-
   // โหลดอีเมล Service Account เมื่อเปิดแผงแนบชีตคำตอบ
   useEffect(() => {
     if (!sheetPanelOpen || sheetServiceEmail) return;
@@ -287,14 +368,16 @@ const SurveyResultsPanel: React.FC<Props> = ({ currentAdmin }) => {
       .then((res) => {
         if (!cancelled && res.serviceAccountEmail) setSheetServiceEmail(res.serviceAccountEmail);
       })
-      .catch(() => {});
+      .catch(() => {
+        /* ignore service account fetch error */
+      });
     return () => {
       cancelled = true;
     };
   }, [sheetPanelOpen, sheetServiceEmail]);
 
   const surveyWindowStatus = useMemo(() => {
-    const cfg = selectedActivity?.surveyConfig as any;
+    const cfg = selectedActivity?.surveyConfig as SurveyConfigExtended | undefined;
     return getSurveyWindowStatus({
       enabled: cfg?.enabled,
       questionsLength: cfg?.questions?.length ?? 0,
@@ -360,7 +443,92 @@ const SurveyResultsPanel: React.FC<Props> = ({ currentAdmin }) => {
     }
   };
 
-  const hasResponseSheet = Boolean(selectedActivity?.surveyConfig?.externalForm?.responseSheetUrl?.trim());
+  const extFormCfg = selectedActivity?.surveyConfig?.externalForm;
+  const hasResponseSheet = Boolean(extFormCfg?.responseSheetUrl?.trim());
+  const isSheetAutoSyncOn = hasResponseSheet && extFormCfg?.autoSyncSheet !== false;
+  const lastSheetSyncedAt = lastAutoSyncInfo?.syncedAt || extFormCfg?.lastSheetSyncedAt || '';
+  const lastSheetRowCount = lastAutoSyncInfo?.rowCount ?? extFormCfg?.lastSheetRowCount;
+  const sheetWebhookSecret = extFormCfg?.sheetWebhookSecret || '';
+
+  const appsScriptCode = useMemo(() => {
+    if (!selectedActivityCode || !sheetWebhookSecret) return '';
+    const origin =
+      typeof window !== 'undefined' && window.location.origin
+        ? window.location.origin
+        : 'https://event.psuscc.club';
+    return buildSurveySheetAppsScript({
+      webhookUrl: `${origin}/api/webhooks/survey-sheet`,
+      activityCode: selectedActivityCode,
+      secret: sheetWebhookSecret,
+    });
+  }, [selectedActivityCode, sheetWebhookSecret]);
+
+  const handleToggleSheetAutoSync = async (nextVal: boolean) => {
+    setSheetAutoSyncOpt(nextVal);
+    if (!selectedActivity || !hasResponseSheet) return;
+    setSheetToggleBusy(true);
+    setError('');
+    try {
+      const res = await adminFetchJson<{
+        autoSyncSheet: boolean;
+        updatedSurveyConfig?: Activity['surveyConfig'];
+      }>('/api/admin/surveys/verify-sheet', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          activityCode: selectedActivity.activityCode,
+          toggleAutoSync: true,
+          autoSyncSheet: nextVal,
+        }),
+      });
+      if (res.updatedSurveyConfig) {
+        setAllActivities((list) =>
+          list.map((a) => (a.id === selectedActivity.id ? { ...a, surveyConfig: res.updatedSurveyConfig } : a))
+        );
+      }
+      setActionNotice(
+        nextVal
+          ? 'เปิดการดึงข้อมูลอัตโนมัติจาก Google Sheet แล้ว'
+          : 'ปิดการดึงข้อมูลอัตโนมัติจาก Google Sheet ชั่วคราวแล้ว'
+      );
+    } catch (e) {
+      setSheetAutoSyncOpt(!nextVal);
+      setError(e instanceof Error ? e.message : 'เปลี่ยนสถานะการซิงก์อัตโนมัติไม่สำเร็จ');
+    } finally {
+      setSheetToggleBusy(false);
+    }
+  };
+
+  const handleEnsureOrRotateWebhookSecret = async (regenerate: boolean) => {
+    if (!selectedActivity || !hasResponseSheet) return;
+    setWebhookRotateBusy(true);
+    setError('');
+    try {
+      const res = await adminFetchJson<{
+        sheetWebhookSecret?: string;
+        updatedSurveyConfig?: Activity['surveyConfig'];
+      }>('/api/admin/surveys/verify-sheet', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          activityCode: selectedActivity.activityCode,
+          ...(regenerate ? { regenerateWebhookSecret: true } : { ensureWebhookSecret: true }),
+        }),
+      });
+      if (res.updatedSurveyConfig) {
+        setAllActivities((list) =>
+          list.map((a) => (a.id === selectedActivity.id ? { ...a, surveyConfig: res.updatedSurveyConfig } : a))
+        );
+      }
+      if (regenerate) {
+        setActionNotice('สร้างรหัส Webhook ใหม่เรียบร้อยแล้ว (อย่าลืมคัดลอกสคริปต์ไปอัปเดตใน Apps Script)');
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'สร้างรหัส Webhook ไม่สำเร็จ');
+    } finally {
+      setWebhookRotateBusy(false);
+    }
+  };
 
   const handlePreviewResponseSheet = async () => {
     if (!selectedActivityCode) return;
@@ -419,6 +587,8 @@ const SurveyResultsPanel: React.FC<Props> = ({ currentAdmin }) => {
           importResponses: false,
           saveSheetLink: true,
           createQuestionsFromSheet: false,
+          importAllRespondents: sheetImportAllOpt,
+          autoSyncSheet: sheetAutoSyncOpt,
         }),
       });
       if (res.updatedSurveyConfig && selectedActivity) {
@@ -464,6 +634,7 @@ const SurveyResultsPanel: React.FC<Props> = ({ currentAdmin }) => {
           saveSheetLink: sheetSaveLinkOpt,
           createQuestionsFromSheet: sheetCreateQuestionsOpt,
           importAllRespondents: sheetImportAllOpt,
+          autoSyncSheet: sheetAutoSyncOpt,
         }),
       });
 
@@ -472,7 +643,7 @@ const SurveyResultsPanel: React.FC<Props> = ({ currentAdmin }) => {
           list.map((a) => (a.id === selectedActivity.id ? { ...a, surveyConfig: res.updatedSurveyConfig } : a))
         );
       }
-      await fetchResponses();
+      await fetchResponses({ skipAutoSync: true });
       setSheetPreview(null);
       const parts = [
         `นำเข้าคำตอบจากชีต "${res.sheetTitle}" สำเร็จ`,
@@ -523,7 +694,7 @@ const SurveyResultsPanel: React.FC<Props> = ({ currentAdmin }) => {
     setProofBusyId(responseId);
     setError('');
     try {
-      const res = await adminFetchJson<{ verification: Record<string, any> }>('/api/admin/surveys/verify-proof', {
+      const res = await adminFetchJson<{ verification: NonNullable<SurveyResponseMeta['externalProofVerification']> }>('/api/admin/surveys/verify-proof', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ responseId, action }),
@@ -587,137 +758,210 @@ const SurveyResultsPanel: React.FC<Props> = ({ currentAdmin }) => {
     URL.revokeObjectURL(url);
   };
 
-  const fetchResponses = useCallback(async () => {
-    if (!selectedActivityCode) return;
-    setLoading(true);
-    setError('');
-    setExpandedIds(new Set());
-    setSelectedIds([]);
-    setPage(1);
-    try {
-      const code = selectedActivityCode;
-      const res = await adminFetchJson<{
-        responses: Record<string, any>[];
-        records: Record<string, any>[];
-      }>(`/api/admin/surveys?activityCode=${encodeURIComponent(code)}`);
-
-      const profileMap: Record<string, RespondentProfile> = {};
-
-      const rows: SurveyResponse[] = (res.responses || [])
-        .map((data) => {
-          const uid = String(data.userId || '');
-          const nameParts = String(data.userName || '').trim().split(/\s+/);
-          const fName = data.firstName || nameParts[0] || '';
-          const lName = data.lastName || nameParts.slice(1).join(' ') || '';
-          if (uid && (data.studentId || fName || data.email || uid.startsWith('sheet_'))) {
-            profileMap[uid] = {
-              studentId: data.studentId,
-              firstName: fName || (uid.startsWith('sheet_') ? 'ผู้ตอบจากชีต' : ''),
-              lastName: lName,
-              department: data.department,
-              email: data.email,
-            };
-          }
-          return {
-            id: String(data.id),
-            activityCode: String(data.activityCode || ''),
-            userId: uid,
-            answers: data.answers || {},
-            otherAnswers: data.otherAnswers || undefined,
-            meta: data.meta && typeof data.meta === 'object' ? data.meta : undefined,
-            timestamp: toDateSafe(data.submittedAt || data.timestamp),
+  const fetchResponses = useCallback(
+    async (opts?: { forceSync?: boolean; silent?: boolean; skipAutoSync?: boolean }) => {
+      if (!selectedActivityCode) return;
+      const silent = Boolean(opts?.silent);
+      const forceSync = Boolean(opts?.forceSync);
+      const skipAutoSync = Boolean(opts?.skipAutoSync);
+      if (!silent) {
+        setLoading(true);
+        setError('');
+        setExpandedIds(new Set());
+        setSelectedIds([]);
+        setPage(1);
+      }
+      if (forceSync) setSheetForceSyncBusy(true);
+      try {
+        const code = selectedActivityCode;
+        const qs = new URLSearchParams({ activityCode: code });
+        if (forceSync) qs.set('forceSync', '1');
+        if (skipAutoSync) qs.set('skipAutoSync', '1');
+        const res = await adminFetchJson<{
+          activity?: Activity | null;
+          responses: RawSurveyResponseDto[];
+          records: RawRecordDto[];
+          autoSync?: {
+            attempted: boolean;
+            skippedCooldown?: boolean;
+            skippedUnchanged?: boolean;
+            changed: boolean;
+            imported: number;
+            updated: number;
+            rowCount?: number;
+            syncedAt?: string;
+            error?: string;
           };
-        })
-        .sort((a, b) => b.timestamp.getTime() - a.timestamp.getTime());
-      setResponses(rows);
+        }>(`/api/admin/surveys?${qs.toString()}`);
 
-      const recList = Array.isArray(res.records) ? res.records : null;
-      if (recList) {
-        const responded = new Set(rows.map((r) => r.userId).filter(Boolean));
-        const uniqueStudents = new Set<string>();
-        const pending: PendingUser[] = [];
-        const seenUid = new Set<string>();
+        if (res.activity?.surveyConfig) {
+          const freshSurveyConfig = res.activity.surveyConfig;
+          setAllActivities((list) =>
+            list.map((a) =>
+              a.activityCode.toUpperCase() === code.toUpperCase()
+                ? { ...a, surveyConfig: freshSurveyConfig }
+                : a
+            )
+          );
+        }
 
-        for (const data of recList) {
-          if (data.studentId) uniqueStudents.add(data.studentId);
-          const uid = String(data.userId || '');
-          if (uid && !profileMap[uid] && (data.studentId || data.firstName)) {
-            profileMap[uid] = {
+        if (res.autoSync?.attempted) {
+          setLastAutoSyncInfo({
+            syncedAt: res.autoSync.syncedAt,
+            rowCount: res.autoSync.rowCount,
+            error: res.autoSync.error,
+          });
+          if (res.autoSync.changed) {
+            const parts = ['ดึงข้อมูลอัปเดตจาก Google Sheet อัตโนมัติแล้ว'];
+            if (res.autoSync.imported > 0) parts.push(`เพิ่มใหม่ ${res.autoSync.imported} รายการ`);
+            if (res.autoSync.updated > 0) parts.push(`อัปเดต ${res.autoSync.updated} รายการ`);
+            setActionNotice(parts.join(' · '));
+          } else if (forceSync) {
+            if (res.autoSync.error) {
+              setError(res.autoSync.error);
+            } else {
+              setActionNotice(
+                `ตรวจสอบ Google Sheet แล้ว ข้อมูลเป็นปัจจุบันล่าสุด${
+                  typeof res.autoSync.rowCount === 'number' ? ` (${res.autoSync.rowCount} แถว)` : ''
+                }`
+              );
+            }
+          }
+        }
+
+        const profileMap: Record<string, RespondentProfile> = {};
+
+        const rows: SurveyResponse[] = (res.responses || [])
+          .map((data) => {
+            const uid = String(data.userId || '');
+            const nameParts = String(data.userName || '').trim().split(/\s+/);
+            const fName = data.firstName || nameParts[0] || '';
+            const lName = data.lastName || nameParts.slice(1).join(' ') || '';
+            if (uid && (data.studentId || fName || data.email || uid.startsWith('sheet_'))) {
+              profileMap[uid] = {
+                studentId: data.studentId,
+                firstName: fName || (uid.startsWith('sheet_') ? 'ผู้ตอบจากชีต' : ''),
+                lastName: lName,
+                department: data.department,
+                email: data.email,
+              };
+            }
+            return {
+              id: String(data.id),
+              activityCode: String(data.activityCode || ''),
+              userId: uid,
+              answers: data.answers || {},
+              otherAnswers: data.otherAnswers || undefined,
+              meta: data.meta && typeof data.meta === 'object' ? data.meta : undefined,
+              timestamp: toDateSafe(data.submittedAt || data.timestamp),
+            };
+          })
+          .sort((a, b) => b.timestamp.getTime() - a.timestamp.getTime());
+        setResponses(rows);
+
+        const recList = Array.isArray(res.records) ? res.records : null;
+        if (recList) {
+          const responded = new Set(rows.map((r) => r.userId).filter(Boolean));
+          const uniqueStudents = new Set<string>();
+          const pending: PendingUser[] = [];
+          const seenUid = new Set<string>();
+
+          for (const data of recList) {
+            if (data.studentId) uniqueStudents.add(data.studentId);
+            const uid = String(data.userId || '');
+            if (uid && !profileMap[uid] && (data.studentId || data.firstName)) {
+              profileMap[uid] = {
+                studentId: data.studentId,
+                firstName: data.firstName,
+                lastName: data.lastName,
+                department: data.department,
+                email: data.email,
+              };
+            }
+            if (!uid || seenUid.has(uid) || responded.has(uid)) continue;
+            seenUid.add(uid);
+            pending.push({
+              userId: uid,
               studentId: data.studentId,
               firstName: data.firstName,
               lastName: data.lastName,
-              department: data.department,
               email: data.email,
-            };
+              department: data.department,
+            });
           }
-          if (!uid || seenUid.has(uid) || responded.has(uid)) continue;
-          seenUid.add(uid);
-          pending.push({
-            userId: uid,
-            studentId: data.studentId,
-            firstName: data.firstName,
-            lastName: data.lastName,
-            email: data.email,
-            department: data.department,
-          });
+          setCheckinCount(uniqueStudents.size);
+          setPendingUsers(pending);
+        } else {
+          setCheckinCount(null);
+          setPendingUsers([]);
         }
-        setCheckinCount(uniqueStudents.size);
-        setPendingUsers(pending);
-      } else {
-        setCheckinCount(null);
-        setPendingUsers([]);
-      }
 
-      const missingUids = Array.from(
-        new Set(rows.map((r) => r.userId).filter((uid) => uid && !uid.startsWith('sheet_') && !profileMap[uid]))
-      );
-      if (missingUids.length > 0) {
-        const chunks: string[][] = [];
-        for (let i = 0; i < missingUids.length; i += 30) {
-          chunks.push(missingUids.slice(i, i + 30));
-        }
-        const batchSnaps = await Promise.all(
-          chunks.map((chunk) =>
-            getDocs(
-              query(collection(db, 'universityUsers'), where(documentId(), 'in', chunk))
-            ).catch(() => null)
-          )
+        const missingUids = Array.from(
+          new Set(rows.map((r) => r.userId).filter((uid) => uid && !uid.startsWith('sheet_') && !profileMap[uid]))
         );
-        batchSnaps.forEach((bSnap) => {
-          bSnap?.forEach((uDoc) => {
-            const d: any = uDoc.data();
-            profileMap[uDoc.id] = {
-              studentId: d.studentId,
-              firstName: d.firstName,
-              lastName: d.lastName,
-              department: d.department,
-              email: d.email,
-            };
+        if (missingUids.length > 0) {
+          const chunks: string[][] = [];
+          for (let i = 0; i < missingUids.length; i += 30) {
+            chunks.push(missingUids.slice(i, i + 30));
+          }
+          const batchSnaps = await Promise.all(
+            chunks.map((chunk) =>
+              getDocs(
+                query(collection(db, 'universityUsers'), where(documentId(), 'in', chunk))
+              ).catch(() => null)
+            )
+          );
+          batchSnaps.forEach((bSnap) => {
+            bSnap?.forEach((uDoc) => {
+              const d = uDoc.data() as RespondentProfile;
+              profileMap[uDoc.id] = {
+                studentId: d.studentId,
+                firstName: d.firstName,
+                lastName: d.lastName,
+                department: d.department,
+                email: d.email,
+              };
+            });
           });
-        });
-      }
+        }
 
-      setProfiles(profileMap);
-    } catch (e: any) {
-      console.error(e);
-      setError(e?.message || 'โหลดคำตอบแบบประเมินไม่สำเร็จ');
-    } finally {
-      setLoading(false);
-    }
-  }, [selectedActivityCode]);
+        setProfiles(profileMap);
+      } catch (e: unknown) {
+        console.error(e);
+        if (!silent) {
+          setError(e instanceof Error ? e.message : 'โหลดคำตอบแบบประเมินไม่สำเร็จ');
+        }
+      } finally {
+        if (!silent) setLoading(false);
+        if (forceSync) setSheetForceSyncBusy(false);
+      }
+    },
+    [selectedActivityCode]
+  );
 
   useEffect(() => {
-    fetchResponses();
+    void fetchResponses();
   }, [fetchResponses]);
 
+  // ตรวจและดึงอัปเดตจาก Google Sheet อัตโนมัติเมื่อแอดมินสลับกลับมาดูแท็บนี้ หรือทุก 60 วินาที (ฝั่งเซิร์ฟเวอร์มี cooldown + SHA-256 fingerprint)
   useEffect(() => {
-    setActionMsg('');
-    setError('');
-  }, [selectedId]);
-
-  useEffect(() => {
-    setPage(1);
-  }, [searchText, selectedId]);
+    if (!selectedActivityCode || !isSheetAutoSyncOn) return;
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void fetchResponses({ silent: true });
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void fetchResponses({ silent: true });
+      }
+    }, 60_000);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.clearInterval(timer);
+    };
+  }, [selectedActivityCode, isSheetAutoSyncOn, fetchResponses]);
 
   /* ---------- สรุปรายคำถาม (รองรับครบ 13 ประเภท) ---------- */
   const questionStats = useMemo(() => {
@@ -937,9 +1181,12 @@ const SurveyResultsPanel: React.FC<Props> = ({ currentAdmin }) => {
   const applyForceOpen = async (hours: number) => {
     if (!selectedActivity) return null;
     const until = forceOpenUntilFromHours(hours);
-    const prev = (selectedActivity.surveyConfig || { enabled: true, questions: [] }) as any;
-    const nextConfig = { ...prev, forceOpenUntil: until.toISOString() };
-    await updateActivity(selectedActivity.id, { surveyConfig: nextConfig } as any);
+    const prev: SurveyConfigExtended = (selectedActivity.surveyConfig as SurveyConfigExtended | undefined) || {
+      enabled: true,
+      questions: [],
+    };
+    const nextConfig: SurveyConfigExtended = { ...prev, forceOpenUntil: until.toISOString() };
+    await updateActivity(selectedActivity.id, { surveyConfig: nextConfig });
     setAllActivities((list) =>
       list.map((a) => (a.id === selectedActivity.id ? { ...a, surveyConfig: nextConfig } : a))
     );
@@ -949,11 +1196,14 @@ const SurveyResultsPanel: React.FC<Props> = ({ currentAdmin }) => {
   const applyUserForceOpen = async (userId: string, hours: number) => {
     if (!selectedActivity || !userId) return null;
     const until = forceOpenUntilFromHours(hours);
-    const prev = (selectedActivity.surveyConfig || { enabled: true, questions: [] }) as any;
-    const map = { ...(prev.userForceOpenUntil || {}) };
+    const prev: SurveyConfigExtended = (selectedActivity.surveyConfig as SurveyConfigExtended | undefined) || {
+      enabled: true,
+      questions: [],
+    };
+    const map: Record<string, string> = { ...(prev.userForceOpenUntil || {}) };
     map[userId] = until.toISOString();
-    const nextConfig = { ...prev, userForceOpenUntil: map };
-    await updateActivity(selectedActivity.id, { surveyConfig: nextConfig } as any);
+    const nextConfig: SurveyConfigExtended = { ...prev, userForceOpenUntil: map };
+    await updateActivity(selectedActivity.id, { surveyConfig: nextConfig });
     setAllActivities((list) =>
       list.map((a) => (a.id === selectedActivity.id ? { ...a, surveyConfig: nextConfig } : a))
     );
@@ -987,8 +1237,8 @@ const SurveyResultsPanel: React.FC<Props> = ({ currentAdmin }) => {
         { uid: currentAdmin.uid, email: currentAdmin.email }
       );
       setActionMsg(`ขยายเวลาแล้ว — เปิดถึง ${until?.toLocaleString('th-TH') || '-'}`);
-    } catch (e: any) {
-      setError(e?.message || 'ขยายเวลาไม่สำเร็จ');
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : 'ขยายเวลาไม่สำเร็จ');
     } finally {
       setBulkBusy(false);
     }
@@ -1042,9 +1292,9 @@ const SurveyResultsPanel: React.FC<Props> = ({ currentAdmin }) => {
           ? `ลบคำตอบของ ${who} แล้ว และเปิดสิทธิ์รายบุคคลถึง ${until?.toLocaleString('th-TH')}`
           : `ลบคำตอบของ ${who} แล้ว — ผู้ใช้สามารถทำแบบประเมินใหม่ได้`
       );
-      await fetchResponses();
-    } catch (e: any) {
-      setError(e?.message || 'ลบคำตอบไม่สำเร็จ');
+      await fetchResponses({ skipAutoSync: true });
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : 'ลบคำตอบไม่สำเร็จ');
     } finally {
       setDeletingId(null);
     }
@@ -1078,8 +1328,8 @@ const SurveyResultsPanel: React.FC<Props> = ({ currentAdmin }) => {
         { uid: currentAdmin.uid, email: currentAdmin.email }
       );
       setActionMsg(`เปิดสิทธิ์ให้ ${whoLabel} แล้ว — ถึง ${until?.toLocaleString('th-TH') || '-'}`);
-    } catch (e: any) {
-      setError(e?.message || 'เปิดสิทธิ์รายบุคคลไม่สำเร็จ');
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : 'เปิดสิทธิ์รายบุคคลไม่สำเร็จ');
     } finally {
       setGrantBusyId(null);
     }
@@ -1100,12 +1350,12 @@ const SurveyResultsPanel: React.FC<Props> = ({ currentAdmin }) => {
         return;
       }
       const docSnap = snap.docs[0];
-      const d: any = docSnap.data();
+      const d = docSnap.data() as RespondentProfile;
       const who = `${d.firstName || ''} ${d.lastName || ''}`.trim() || d.email || sid;
       await grantUserSurveyAccess(docSnap.id, who);
       setManualStudentId('');
-    } catch (e: any) {
-      setError(e?.message || 'ค้นหาผู้ใช้ไม่สำเร็จ');
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : 'ค้นหาผู้ใช้ไม่สำเร็จ');
     } finally {
       setGrantBusyId(null);
     }
@@ -1158,9 +1408,9 @@ const SurveyResultsPanel: React.FC<Props> = ({ currentAdmin }) => {
           ? `ลบคำตอบทั้งหมด ${ids.length} รายการแล้ว และขยายเวลาถึง ${until?.toLocaleString('th-TH')}`
           : `ลบคำตอบทั้งหมด ${ids.length} รายการแล้ว — ผู้ใช้สามารถทำแบบประเมินใหม่ได้`
       );
-    } catch (e: any) {
-      setError(e?.message || 'ลบคำตอบทั้งหมดไม่สำเร็จ');
-      await fetchResponses();
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : 'ลบคำตอบทั้งหมดไม่สำเร็จ');
+      await fetchResponses({ skipAutoSync: true });
     } finally {
       setBulkBusy(false);
     }
@@ -1216,7 +1466,9 @@ const SurveyResultsPanel: React.FC<Props> = ({ currentAdmin }) => {
                 placeholder="— ไม่มีกิจกรรม —"
                 searchable={activities.length > 5}
                 searchPlaceholder="ค้นหาชื่อหรือรหัสกิจกรรม..."
-                onChange={(val) => setSelectedId(val)}
+                onChange={(val) =>
+                  applySelectedActivityState(allActivities.find((a) => a.id === val) ?? null)
+                }
                 options={activities.map((a) => {
                   const qLen = a.surveyConfig?.questions?.length ?? 0;
                   const hasExt = hasExternalSurveyEnabled(a.surveyConfig);
@@ -1240,11 +1492,11 @@ const SurveyResultsPanel: React.FC<Props> = ({ currentAdmin }) => {
             <Button
               variant="outline"
               size="sm"
-              onClick={fetchResponses}
-              disabled={loading || bulkBusy || !selectedActivity}
+              onClick={() => void fetchResponses({ forceSync: hasResponseSheet })}
+              disabled={loading || bulkBusy || sheetForceSyncBusy || !selectedActivity}
               className="h-10 rounded-xl gap-1.5 shrink-0"
             >
-              <RefreshCw className={cn('h-4 w-4', loading && 'animate-spin')} />
+              <RefreshCw className={cn('h-4 w-4', (loading || sheetForceSyncBusy) && 'animate-spin')} />
               รีเฟรช
             </Button>
           </div>
@@ -1389,32 +1641,81 @@ const SurveyResultsPanel: React.FC<Props> = ({ currentAdmin }) => {
 
         {/* Status Pill Strip */}
         {selectedActivity && (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/70 bg-muted/30 px-3.5 py-2.5 text-xs">
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
-              <Clock className="size-4 text-primary shrink-0" />
-              <span className="font-semibold text-foreground">
-                สถานะ:{' '}
-                <span className={surveyWindowStatus.open ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}>
-                  {surveyStatusLabelTh(surveyWindowStatus)}
+          <div className="rounded-xl border border-border/70 bg-muted/30 px-3.5 py-2.5 text-xs space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
+                <Clock className="size-4 text-primary shrink-0" />
+                <span className="font-semibold text-foreground">
+                  สถานะ:{' '}
+                  <span className={surveyWindowStatus.open ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}>
+                    {surveyStatusLabelTh(surveyWindowStatus)}
+                  </span>
                 </span>
-              </span>
-              <span className="text-muted-foreground hidden sm:inline">·</span>
-              <span className="text-muted-foreground truncate">
-                {surveyWindowStatus.openTime && surveyWindowStatus.closeTime
-                  ? `${surveyWindowStatus.openTime.toLocaleString('th-TH')} – ${surveyWindowStatus.closeTime.toLocaleString('th-TH')}`
-                  : surveyWindowStatus.closeTime
-                    ? `ปิด ${surveyWindowStatus.closeTime.toLocaleString('th-TH')}`
-                    : 'ยังไม่ได้ตั้งช่วงเวลา'}
-              </span>
+                <span className="text-muted-foreground hidden sm:inline">·</span>
+                <span className="text-muted-foreground truncate">
+                  {surveyWindowStatus.openTime && surveyWindowStatus.closeTime
+                    ? `${surveyWindowStatus.openTime.toLocaleString('th-TH')} – ${surveyWindowStatus.closeTime.toLocaleString('th-TH')}`
+                    : surveyWindowStatus.closeTime
+                      ? `ปิด ${surveyWindowStatus.closeTime.toLocaleString('th-TH')}`
+                      : 'ยังไม่ได้ตั้งช่วงเวลา'}
+                </span>
+              </div>
+              {pendingUsers.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setViewTab('access')}
+                  className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-amber-700 dark:text-amber-300 hover:bg-amber-500/25 transition-colors cursor-pointer"
+                >
+                  ยังไม่ทำแบบประเมิน {pendingUsers.length} คน
+                </button>
+              )}
             </div>
-            {pendingUsers.length > 0 && (
-              <button
-                type="button"
-                onClick={() => setViewTab('access')}
-                className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-amber-700 dark:text-amber-300 hover:bg-amber-500/25 transition-colors cursor-pointer"
-              >
-                ยังไม่ทำแบบประเมิน {pendingUsers.length} คน
-              </button>
+
+            {hasResponseSheet && (
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/50 pt-2">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
+                  <span
+                    className={cn(
+                      'inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-semibold',
+                      isSheetAutoSyncOn
+                        ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                        : 'bg-muted text-muted-foreground'
+                    )}
+                  >
+                    <span
+                      className={cn(
+                        'size-1.5 rounded-full',
+                        isSheetAutoSyncOn ? 'bg-emerald-500' : 'bg-muted-foreground/60'
+                      )}
+                    />
+                    {isSheetAutoSyncOn ? 'ซิงก์ชีตอัตโนมัติ: เปิด' : 'ซิงก์ชีตอัตโนมัติ: ปิด'}
+                  </span>
+                  {lastSheetSyncedAt && (
+                    <span className="text-[11px] text-muted-foreground">
+                      ล่าสุด {new Date(lastSheetSyncedAt).toLocaleString('th-TH', { hour: '2-digit', minute: '2-digit', day: 'numeric', month: 'short' })}
+                      {typeof lastSheetRowCount === 'number' ? ` · ${lastSheetRowCount} แถว` : ''}
+                    </span>
+                  )}
+                  {lastAutoSyncInfo?.error && (
+                    <span className="text-[11px] text-amber-700 dark:text-amber-300 truncate max-w-[320px]">
+                      ({lastAutoSyncInfo.error})
+                    </span>
+                  )}
+                </div>
+                {canMutateSurvey && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={sheetForceSyncBusy || loading}
+                      onClick={() => void fetchResponses({ forceSync: true })}
+                      className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/35 bg-background px-2.5 py-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/10 disabled:opacity-50 transition-colors cursor-pointer"
+                    >
+                      <RefreshCw className={cn('size-3', sheetForceSyncBusy && 'animate-spin')} />
+                      เช็กอัปเดตชีตตอนนี้
+                    </button>
+                  </div>
+                )}
+              </div>
             )}
           </div>
         )}
@@ -1540,6 +1841,18 @@ const SurveyResultsPanel: React.FC<Props> = ({ currentAdmin }) => {
                 />
                 <span>บันทึกลิงก์ชีตไว้กับกิจกรรมนี้</span>
               </label>
+              <label className="inline-flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={sheetAutoSyncOpt}
+                  disabled={sheetToggleBusy}
+                  onChange={(e) => void handleToggleSheetAutoSync(e.target.checked)}
+                  className="rounded border-input accent-emerald-600"
+                />
+                <span className="font-semibold text-emerald-800 dark:text-emerald-300">
+                  ดึงข้อมูลอัตโนมัติเมื่อชีตอัปเดต (เมื่อเปิดดูผล / ทรานสคริปต์ / ประจำวัน)
+                </span>
+              </label>
             </div>
 
             {sheetPreview && (
@@ -1631,6 +1944,97 @@ const SurveyResultsPanel: React.FC<Props> = ({ currentAdmin }) => {
                 นำเข้าคำตอบทุกคนจากชีตเลย
               </Button>
             </div>
+
+            {hasResponseSheet && (
+              <div className="rounded-xl border border-border/70 bg-background/85 p-3 space-y-2.5 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextOpen = !webhookHelperOpen;
+                      setWebhookHelperOpen(nextOpen);
+                      if (nextOpen && !sheetWebhookSecret) {
+                        void handleEnsureOrRotateWebhookSecret(false);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 font-bold text-foreground hover:text-emerald-700 dark:hover:text-emerald-300 transition-colors cursor-pointer text-left"
+                  >
+                    <Zap className="size-3.5 text-amber-500 shrink-0" />
+                    <span>ซิงก์ทันทีแบบ Real-time เมื่อมีคนส่งฟอร์มหรือแก้ชีต (Google Apps Script)</span>
+                    <ChevronDown
+                      className={cn(
+                        'size-3.5 text-muted-foreground transition-transform',
+                        webhookHelperOpen && 'rotate-180'
+                      )}
+                    />
+                  </button>
+                  <Badge variant="outline" className="text-[10px]">
+                    เสริม (ไม่บังคับ)
+                  </Badge>
+                </div>
+
+                {webhookHelperOpen && (
+                  <div className="space-y-2.5 pt-1 border-t border-border/50">
+                    <p className="text-[11px] text-muted-foreground leading-relaxed">
+                      ปกติระบบจะดึงอัปเดตให้อัตโนมัติทุกครั้งที่เปิดหน้านี้ / หน้าทรานสคริปต์ / และทุก 60 วินาทีอยู่แล้ว แต่หากต้องการให้เด้งเข้าฐานข้อมูล<strong>ทันทีภายใน 1–2 วินาที</strong>เมื่อมีคนส่งฟอร์มหรือแก้เซลล์ในชีต ให้ติดตั้งสคริปต์นี้ครั้งเดียวใน Google Sheet (ส่วนขยาย &gt; Apps Script → วางโค้ด → กด Run ฟังก์ชัน <code className="rounded bg-muted px-1">installAutoSyncTrigger</code>)
+                    </p>
+
+                    {webhookRotateBusy && !appsScriptCode ? (
+                      <div className="flex items-center gap-2 text-[11px] text-muted-foreground py-2">
+                        <Loader2 className="size-3.5 animate-spin" />
+                        กำลังสร้างรหัสลับ Webhook...
+                      </div>
+                    ) : appsScriptCode ? (
+                      <>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-muted-foreground">
+                            <Code2 className="size-3.5" />
+                            โค้ด Apps Script พร้อมใช้งาน (รหัสลับเฉพาะกิจกรรมนี้)
+                          </span>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              disabled={webhookRotateBusy}
+                              onClick={() => void handleEnsureOrRotateWebhookSecret(true)}
+                              className="h-7 rounded-lg text-[11px] gap-1"
+                            >
+                              {webhookRotateBusy ? (
+                                <Loader2 className="size-3 animate-spin" />
+                              ) : (
+                                <KeyRound className="size-3" />
+                              )}
+                              รีเซ็ตโทเคน
+                            </Button>
+                            <Button
+                              type="button"
+                              size="sm"
+                              onClick={async () => {
+                                try {
+                                  await navigator.clipboard.writeText(appsScriptCode);
+                                  setCopiedAppsScript(true);
+                                  setTimeout(() => setCopiedAppsScript(false), 2000);
+                                } catch {
+                                  /* ignore clipboard error */
+                                }
+                              }}
+                              className="h-7 rounded-lg text-[11px] gap-1 bg-emerald-600 hover:bg-emerald-700 text-white"
+                            >
+                              {copiedAppsScript ? <Check className="size-3" /> : <Copy className="size-3" />}
+                              {copiedAppsScript ? 'คัดลอกสคริปต์แล้ว' : 'คัดลอกสคริปต์ Apps Script'}
+                            </Button>
+                          </div>
+                        </div>
+                        <pre className="max-h-44 overflow-auto rounded-lg border border-border/70 bg-muted/50 p-2.5 text-[10.5px] font-mono leading-relaxed text-foreground whitespace-pre">
+                          {appsScriptCode}
+                        </pre>
+                      </>
+                    ) : null}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
 
@@ -2013,13 +2417,19 @@ const SurveyResultsPanel: React.FC<Props> = ({ currentAdmin }) => {
                       type="text"
                       placeholder="ค้นหา ชื่อ, รหัสผู้เข้าร่วม, สังกัด, คำตอบ..."
                       value={searchText}
-                      onChange={(e) => setSearchText(e.target.value)}
+                      onChange={(e) => {
+                        setSearchText(e.target.value);
+                        setPage(1);
+                      }}
                       className="pl-9 pr-8 h-9 rounded-xl text-sm"
                     />
                     {searchText && (
                       <button
                         type="button"
-                        onClick={() => setSearchText('')}
+                        onClick={() => {
+                          setSearchText('');
+                          setPage(1);
+                        }}
                         className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
                         title="ล้างคำค้นหา"
                       >
@@ -2534,8 +2944,10 @@ const SurveyResultsPanel: React.FC<Props> = ({ currentAdmin }) => {
                         u.email ||
                         u.userId;
                       const busy = grantBusyId === u.userId;
-                      const alreadyGranted = !!(selectedActivity.surveyConfig as any)
-                        ?.userForceOpenUntil?.[u.userId];
+                      const alreadyGranted = Boolean(
+                        (selectedActivity.surveyConfig as SurveyConfigExtended | undefined)
+                          ?.userForceOpenUntil?.[u.userId]
+                      );
                       return (
                         <div
                           key={u.userId}

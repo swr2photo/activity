@@ -86,6 +86,19 @@ export interface ExternalFormConfig {
   /** ลิงก์ Google Sheet เก็บคำตอบของฟอร์มภายนอก (แชร์สิทธิ์อ่านให้ Service Account) สำหรับตรวจสถานะ 2 ทาง */
   responseSheetUrl?: string;
   hasResponseSheet?: boolean;
+  /** ดึงข้อมูลอัตโนมัติเมื่อชีตมีการอัปเดต (ค่าเริ่มต้นเปิดเมื่อมีลิงก์ชีต) */
+  autoSyncSheet?: boolean;
+  /** นำเข้าคำตอบของทุกคนในชีตระหว่างการซิงก์อัตโนมัติ (รวมคนที่ไม่ได้เช็กอินผ่านเว็บ) */
+  sheetAutoSyncImportAll?: boolean;
+  /** เวลาล่าสุดที่ซิงก์ข้อมูลจาก Google Sheet (ISO string) */
+  lastSheetSyncedAt?: string;
+  /** จำนวนแถวคำตอบล่าสุดในชีตที่ซิงก์แล้ว */
+  lastSheetRowCount?: number;
+  /** ลายนิ้วมือ SHA-256 ของข้อมูลในชีตเพื่อข้ามการอัปเดตซ้ำเมื่อข้อมูลไม่เปลี่ยน (ลบออกก่อนส่งให้ผู้ใช้ทั่วไป) */
+  lastSheetFingerprint?: string;
+  /** รหัสลับสำหรับ Webhook จาก Google Apps Script ซิงก์ทันทีเมื่อมีคนส่งฟอร์ม/แก้ชีต (ลบออกก่อนส่งให้ผู้ใช้ทั่วไป) */
+  sheetWebhookSecret?: string;
+  hasSheetWebhook?: boolean;
   /** เก็บไว้เฉพาะฝั่งแอดมิน/ฐานข้อมูล — ถูกลบออกและแทนที่ด้วย hasCompletionCode เมื่อส่งให้ผู้ใช้ทั่วไป */
   completionCode?: string;
   hasCompletionCode?: boolean;
@@ -144,7 +157,7 @@ export function hasExternalSurveyEnabled(cfg: Partial<SurveyConfig> | Record<str
   return Boolean(ext.enabled && typeof ext.formUrl === 'string' && ext.formUrl.trim());
 }
 
-/** ลบรหัสลับ (completionCode) ก่อนส่ง surveyConfig ให้ฝั่งผู้ใช้งานทั่วไป */
+/** ลบรหัสลับ (completionCode, responseSheetUrl, sheetWebhookSecret, lastSheetFingerprint) ก่อนส่ง surveyConfig ให้ฝั่งผู้ใช้งานทั่วไป */
 export function sanitizeSurveyConfigForPublic<T>(cfg: T): T {
   if (!cfg || typeof cfg !== 'object') return cfg;
   const rec = cfg as Record<string, unknown>;
@@ -153,13 +166,17 @@ export function sanitizeSurveyConfigForPublic<T>(cfg: T): T {
   const extRec = ext as Record<string, unknown>;
   const hasCode = Boolean(typeof extRec.completionCode === 'string' && extRec.completionCode.trim());
   const hasSheet = Boolean(typeof extRec.responseSheetUrl === 'string' && extRec.responseSheetUrl.trim());
+  const hasWebhook = Boolean(typeof extRec.sheetWebhookSecret === 'string' && extRec.sheetWebhookSecret.trim());
   const nextExt: Record<string, unknown> = {
     ...extRec,
     hasCompletionCode: hasCode || Boolean(extRec.hasCompletionCode),
     hasResponseSheet: hasSheet || Boolean(extRec.hasResponseSheet),
+    hasSheetWebhook: hasWebhook || Boolean(extRec.hasSheetWebhook),
   };
   delete nextExt.completionCode;
   delete nextExt.responseSheetUrl;
+  delete nextExt.sheetWebhookSecret;
+  delete nextExt.lastSheetFingerprint;
   return { ...rec, externalForm: nextExt } as T;
 }
 
@@ -1799,4 +1816,75 @@ export function parseSheetTimestamp(raw: string): Date | null {
   }
   const direct = new Date(s);
   return Number.isNaN(direct.getTime()) ? null : direct;
+}
+
+/** ดึงหมายเลขแท็บ (gid) จาก URL ของ Google Sheet เช่น ?gid=1895653869 หรือ #gid=1895653869 */
+export function extractSpreadsheetGid(urlOrId: string): number | null {
+  const s = String(urlOrId || '').trim();
+  if (!s) return null;
+  const m = s.match(/[#?&]gid=(\d+)/i);
+  if (!m) return null;
+  const n = Number(m[1]);
+  return Number.isSafeInteger(n) && n >= 0 ? n : null;
+}
+
+/** สร้างสคริปต์ Google Apps Script สำเร็จรูปสำหรับซิงก์คำตอบเข้าเว็บทันทีเมื่อมีคนส่งฟอร์มหรือแก้ไขชีต */
+export function buildSurveySheetAppsScript(opts: {
+  webhookUrl: string;
+  activityCode: string;
+  secret: string;
+}): string {
+  const urlLit = JSON.stringify(opts.webhookUrl.trim());
+  const codeLit = JSON.stringify(opts.activityCode.trim().toUpperCase());
+  const tokenLit = JSON.stringify(opts.secret.trim());
+
+  return [
+    `// สคริปต์ซิงก์คำตอบแบบประเมินอัตโนมัติ (Real-time) สำหรับกิจกรรม ${opts.activityCode.trim().toUpperCase()}`,
+    `// วิธีติดตั้งครั้งเดียว:`,
+    `// 1) เปิด Google Sheet คำตอบ -> เมนู ส่วนขยาย (Extensions) -> Apps Script`,
+    `// 2) วางโค้ดทั้งหมดนี้แล้วกดบันทึก`,
+    `// 3) เลือกฟังก์ชัน installAutoSyncTrigger ด้านบน แล้วกดปุ่ม "เรียกใช้ (Run)" และอนุญาตสิทธิ์`,
+    `const WEBHOOK_URL = ${urlLit};`,
+    `const ACTIVITY_CODE = ${codeLit};`,
+    `const WEBHOOK_TOKEN = ${tokenLit};`,
+    ``,
+    `function syncSurveyToWeb() {`,
+    `  const props = PropertiesService.getScriptProperties();`,
+    `  const now = Date.now();`,
+    `  const last = Number(props.getProperty('LAST_SYNC_MS') || '0');`,
+    `  // กันยิงซ้ำถี่เกินไปเมื่อมีการวางข้อมูลหลายเซลล์พร้อมกัน (เว้นอย่างน้อย 3 วินาที)`,
+    `  if (now - last < 3000) return;`,
+    `  props.setProperty('LAST_SYNC_MS', String(now));`,
+    ``,
+    `  const res = UrlFetchApp.fetch(WEBHOOK_URL, {`,
+    `    method: 'post',`,
+    `    contentType: 'application/json',`,
+    `    payload: JSON.stringify({`,
+    `      code: ACTIVITY_CODE,`,
+    `      token: WEBHOOK_TOKEN,`,
+    `      source: 'google_apps_script',`,
+    `    }),`,
+    `    muteHttpExceptions: true,`,
+    `  });`,
+    `  Logger.log('Sync status ' + res.getResponseCode() + ': ' + res.getContentText());`,
+    `}`,
+    ``,
+    `function onSheetUpdated() {`,
+    `  syncSurveyToWeb();`,
+    `}`,
+    ``,
+    `function installAutoSyncTrigger() {`,
+    `  const ss = SpreadsheetApp.getActiveSpreadsheet();`,
+    `  const triggers = ScriptApp.getProjectTriggers();`,
+    `  for (var i = 0; i < triggers.length; i++) {`,
+    `    if (triggers[i].getHandlerFunction() === 'onSheetUpdated') {`,
+    `      ScriptApp.deleteTrigger(triggers[i]);`,
+    `    }`,
+    `  }`,
+    `  ScriptApp.newTrigger('onSheetUpdated').forSpreadsheet(ss).onFormSubmit().create();`,
+    `  ScriptApp.newTrigger('onSheetUpdated').forSpreadsheet(ss).onChange().create();`,
+    `  syncSurveyToWeb();`,
+    `  Logger.log('ติดตั้ง Trigger ซิงก์อัตโนมัติสำหรับ ' + ACTIVITY_CODE + ' เรียบร้อยแล้ว');`,
+    `}`,
+  ].join('\n');
 }

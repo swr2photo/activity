@@ -8,6 +8,11 @@ import {
 } from '@/lib/activitiesDb';
 import { getPublicSiteConfig } from '@/lib/siteConfigServer';
 import {
+  isActivitySheetAutoSyncEnabled,
+  maybeAutoSyncActivitySheet,
+  type AutoSyncOutcome,
+} from '@/lib/externalSheetAutoSync';
+import {
   activityHasSurveyConfigured,
   ensureTranscriptTables,
   loadActivityTranscriptData,
@@ -148,15 +153,41 @@ export async function GET(req: NextRequest) {
     const activityCode = (req.nextUrl.searchParams.get('activityCode') || '').trim().toUpperCase();
 
     if (activityCode) {
+      const sql = getSql();
+      const preRows = (await sql`
+        select department, survey_config
+        from activities
+        where upper(activity_code) = ${activityCode}
+        limit 1
+      `) as Array<Record<string, unknown>>;
+      if (!preRows.length) {
+        return NextResponse.json({ error: 'ไม่พบข้อมูลกิจกรรม' }, { status: 404 });
+      }
+      if (!canAccessDepartment(admin, String(preRows[0].department || ''))) {
+        return NextResponse.json({ error: 'ไม่มีสิทธิ์เข้าถึงกิจกรรมของสังกัดนี้' }, { status: 403 });
+      }
+
+      let autoSync: AutoSyncOutcome | null = null;
+      if (
+        req.nextUrl.searchParams.get('skipAutoSync') !== '1' &&
+        isActivitySheetAutoSyncEnabled(preRows[0].survey_config as Record<string, unknown> | null)
+      ) {
+        autoSync = await maybeAutoSyncActivitySheet(activityCode, {
+          force: req.nextUrl.searchParams.get('forceSync') === '1',
+          actorEmail: admin.email || admin.uid,
+        });
+      }
+
       const data = await loadActivityTranscriptData(activityCode);
       if (!data) {
         return NextResponse.json({ error: 'ไม่พบข้อมูลกิจกรรม' }, { status: 404 });
       }
-      if (!canAccessDepartment(admin, data.activity.department)) {
-        return NextResponse.json({ error: 'ไม่มีสิทธิ์เข้าถึงกิจกรรมของสังกัดนี้' }, { status: 403 });
-      }
       return NextResponse.json(
-        { ...data, transcriptSystemEnabled: pubCfg.transcriptSystemEnabled },
+        {
+          ...data,
+          transcriptSystemEnabled: pubCfg.transcriptSystemEnabled,
+          ...(autoSync ? { autoSync } : {}),
+        },
         { headers: { 'Cache-Control': 'no-store' } }
       );
     }

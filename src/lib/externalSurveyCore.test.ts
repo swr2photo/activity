@@ -4,9 +4,11 @@ import {
   buildDryRunPreview,
   buildExternalPrefillUrl,
   buildGoogleFormPostBody,
+  buildSurveySheetAppsScript,
   compareExternalFormSchemas,
   convertExternalFieldsToSurvey,
   detectExternalFormProvider,
+  extractSpreadsheetGid,
   hasExternalSurveyEnabled,
   heuristicMatchExternalFields,
   normalizeExternalFormUrls,
@@ -368,4 +370,53 @@ test('parseExternalResponseSheetRows infers Likert, choice, multi-select, text, 
   assert.equal(ts.getUTCFullYear(), 2026);
   assert.equal(ts.getUTCMonth(), 11);
   assert.equal(ts.getUTCDate(), 20);
+});
+
+test('extractSpreadsheetGid extracts tab gid from query or hash and sanitizeSurveyConfigForPublic strips webhook secret', () => {
+  assert.equal(
+    extractSpreadsheetGid(
+      'https://docs.google.com/spreadsheets/d/1SBGV5JfapW3w-vwHjHvQ0n37htme0m5r9ljlQpQpe98/edit?gid=1895653869#gid=1895653869'
+    ),
+    1895653869
+  );
+  assert.equal(
+    extractSpreadsheetGid('https://docs.google.com/spreadsheets/d/abc123/edit#gid=0'),
+    0
+  );
+  assert.equal(
+    extractSpreadsheetGid('https://docs.google.com/spreadsheets/d/abc123/edit'),
+    null
+  );
+
+  const cfg: { enabled: boolean; questions: never[]; externalForm: ExternalFormConfig } = {
+    enabled: false,
+    questions: [],
+    externalForm: {
+      enabled: false,
+      provider: 'google_forms',
+      mode: 'direct_gate',
+      formUrl: '',
+      responseSheetUrl: 'https://docs.google.com/spreadsheets/d/abc123/edit?gid=42',
+      sheetWebhookSecret: 'super-secret-token-xyz',
+      lastSheetFingerprint: 'sha256-deadbeef',
+      autoSyncSheet: true,
+    },
+  };
+  const pub = sanitizeSurveyConfigForPublic(cfg);
+  assert.equal(pub.externalForm.responseSheetUrl, undefined);
+  assert.equal(pub.externalForm.sheetWebhookSecret, undefined);
+  assert.equal(pub.externalForm.lastSheetFingerprint, undefined);
+  assert.equal(pub.externalForm.hasResponseSheet, true);
+  assert.equal(pub.externalForm.hasSheetWebhook, true);
+
+  const script = buildSurveySheetAppsScript({
+    webhookUrl: 'https://event.psuscc.club/api/webhooks/survey-sheet',
+    activityCode: 'act69',
+    secret: 'tok_123',
+  });
+  assert.match(script, /https:\/\/event\.psuscc\.club\/api\/webhooks\/survey-sheet/);
+  assert.match(script, /"ACT69"/);
+  assert.match(script, /"tok_123"/);
+  assert.match(script, /onFormSubmit\(\)/);
+  assert.match(script, /onChange\(\)/);
 });

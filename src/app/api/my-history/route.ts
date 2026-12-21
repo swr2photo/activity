@@ -2,6 +2,10 @@ import { NextRequest, NextResponse } from 'next/server';
 import { ApiAuthError, verifyUserToken } from '@/lib/apiAuth';
 import { getSql, isDbConfigured } from '@/lib/db';
 import { mapActivityRecordRow, mapActivityRow } from '@/lib/activitiesDb';
+import {
+  isActivitySheetAutoSyncEnabled,
+  maybeAutoSyncActivitySheet,
+} from '@/lib/externalSheetAutoSync';
 import { sanitizeSurveyConfigForPublic } from '@/lib/externalSurveyCore';
 import { normalizePairKind } from '@/lib/signupBuddy';
 import { normalizeLinkedActivityCode } from '@/lib/signupActivityLink';
@@ -39,6 +43,8 @@ export async function GET(req: NextRequest) {
       sql`
         select activity_code from survey_responses
         where user_id = ${authUser.uid}
+           or (${psuId} <> '' and student_id = ${psuId})
+           or (${email} <> '' and lower(coalesce(email, '')) = ${email})
       `,
       sql`
         select
@@ -121,12 +127,10 @@ export async function GET(req: NextRequest) {
       ...s,
       linkedActivity: s.attending ? (linkedActivityMap.get(s.id) ?? null) : null,
     }));
-    const surveyActivityCodes = Array.from(
-      new Set(
-        (surveyRows as Array<{ activity_code: string }>)
-          .map((r) => String(r.activity_code || '').trim().toUpperCase())
-          .filter(Boolean)
-      )
+    const surveyCodeSet = new Set(
+      (surveyRows as Array<{ activity_code: string }>)
+        .map((r) => String(r.activity_code || '').trim().toUpperCase())
+        .filter(Boolean)
     );
 
     const codes = Array.from(
@@ -134,18 +138,52 @@ export async function GET(req: NextRequest) {
     );
 
     const activitiesByCode: Record<string, ReturnType<typeof mapActivityRow>> = {};
+    const autoSyncCandidates: string[] = [];
     if (codes.length > 0) {
       const actRows = (await sql`
         select * from activities where upper(activity_code) = any(${codes})
-      `) as Record<string, any>[];
+      `) as Record<string, unknown>[];
       for (const row of actRows) {
         const mapped = mapActivityRow(row);
-        activitiesByCode[mapped.activityCode.toUpperCase()] = {
+        const upperCode = mapped.activityCode.toUpperCase();
+        if (
+          !surveyCodeSet.has(upperCode) &&
+          autoSyncCandidates.length < 3 &&
+          isActivitySheetAutoSyncEnabled(row.survey_config as Record<string, unknown> | null)
+        ) {
+          autoSyncCandidates.push(upperCode);
+        }
+        activitiesByCode[upperCode] = {
           ...mapped,
           surveyConfig: sanitizeSurveyConfigForPublic(mapped.surveyConfig),
         };
       }
     }
+
+    if (autoSyncCandidates.length > 0) {
+      const outcomes = await Promise.all(
+        autoSyncCandidates.map((code) =>
+          maybeAutoSyncActivitySheet(code, { actorEmail: 'student-history-sync' })
+        )
+      );
+      if (outcomes.some((o) => o.changed)) {
+        const freshRows = (await sql`
+          select activity_code from survey_responses
+          where upper(activity_code) = any(${autoSyncCandidates})
+            and (
+              user_id = ${authUser.uid}
+              or (${psuId} <> '' and student_id = ${psuId})
+              or (${email} <> '' and lower(coalesce(email, '')) = ${email})
+            )
+        `) as Array<{ activity_code: string }>;
+        for (const r of freshRows) {
+          const c = String(r.activity_code || '').trim().toUpperCase();
+          if (c) surveyCodeSet.add(c);
+        }
+      }
+    }
+
+    const surveyActivityCodes = Array.from(surveyCodeSet);
 
     return NextResponse.json(
       { records, signupRecords, surveyActivityCodes, activitiesByCode },

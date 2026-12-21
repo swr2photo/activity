@@ -188,7 +188,7 @@ test('evaluateNetworkAccess ตัดสินใจอนุญาต/บล็
   };
   assert.equal(extractClientIpFromHeaders((k) => headers[k.toLowerCase()] ?? null), '202.29.145.9');
 
-  // 7) Cron ทำงานได้เสมอ และพาธสื่อของหน้าแอดมินผ่านเมื่อ allowAdminOutsidePsu=true
+  // 7) Cron และ Webhook ทำงานได้เสมอ และพาธสื่อของหน้าแอดมินผ่านเมื่อ allowAdminOutsidePsu=true
   const rCron = evaluateNetworkAccess({
     settings: strictPsu,
     clientIp: '76.76.21.21',
@@ -197,6 +197,15 @@ test('evaluateNetworkAccess ตัดสินใจอนุญาต/บล็
   });
   assert.equal(rCron.allowed, true);
   assert.equal(rCron.matchedBy, 'always_allowed');
+
+  const rWebhook = evaluateNetworkAccess({
+    settings: strictPsu,
+    clientIp: '35.191.0.10',
+    host: 'event.psuscc.club',
+    pathname: '/api/webhooks/survey-sheet',
+  });
+  assert.equal(rWebhook.allowed, true);
+  assert.equal(rWebhook.matchedBy, 'always_allowed');
 
   const rAdminMedia = evaluateNetworkAccess({
     settings: strictPsu,

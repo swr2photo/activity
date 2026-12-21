@@ -7,6 +7,11 @@ import {
   mapActivityRow,
   mapSurveyResponseRow,
 } from '@/lib/activitiesDb';
+import {
+  isActivitySheetAutoSyncEnabled,
+  maybeAutoSyncActivitySheet,
+  type AutoSyncOutcome,
+} from '@/lib/externalSheetAutoSync';
 
 export const dynamic = 'force-dynamic';
 
@@ -25,29 +30,49 @@ export async function GET(req: NextRequest) {
     if (activityCode) {
       const actRows = (await sql`
         select * from activities where upper(activity_code) = upper(${activityCode}) limit 1
-      `) as Array<Record<string, any>>;
+      `) as Array<Record<string, unknown>>;
 
-      if (actRows.length && !canAccessDepartment(admin, actRows[0].department)) {
+      if (actRows.length && !canAccessDepartment(admin, String(actRows[0].department || ''))) {
         return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
       }
 
-      const [respRows, recRows] = await Promise.all([
+      const skipAutoSync = searchParams.get('skipAutoSync') === '1';
+      const forceSync = searchParams.get('forceSync') === '1';
+      let autoSync: AutoSyncOutcome | null = null;
+      if (
+        !skipAutoSync &&
+        actRows.length &&
+        isActivitySheetAutoSyncEnabled(actRows[0].survey_config as Record<string, unknown> | null)
+      ) {
+        autoSync = await maybeAutoSyncActivitySheet(activityCode, {
+          force: forceSync,
+          actorEmail: admin.email || admin.uid,
+        });
+      }
+
+      const [freshActRows, respRows, recRows] = await Promise.all([
+        autoSync?.attempted
+          ? (sql`
+              select * from activities where upper(activity_code) = upper(${activityCode}) limit 1
+            ` as Promise<Array<Record<string, unknown>>>)
+          : Promise.resolve(actRows),
         sql`
           select * from survey_responses
           where upper(activity_code) = upper(${activityCode})
           order by submitted_at desc
-        ` as Promise<Array<Record<string, any>>>,
+        ` as Promise<Array<Record<string, unknown>>>,
         sql`
           select * from activity_records
           where upper(activity_code) = upper(${activityCode})
           order by registered_at desc
-        ` as Promise<Array<Record<string, any>>>,
+        ` as Promise<Array<Record<string, unknown>>>,
       ]);
 
       return NextResponse.json({
-        activity: actRows.length ? mapActivityRow(actRows[0]) : null,
+        activity: freshActRows.length ? mapActivityRow(freshActRows[0]) : null,
         responses: respRows.map(mapSurveyResponseRow),
         records: recRows.map(mapActivityRecordRow),
+        ...(autoSync ? { autoSync } : {}),
       });
     }
 
@@ -69,7 +94,7 @@ export async function GET(req: NextRequest) {
     const counts: Record<string, number> = {};
     for (const r of rows) counts[r.code] = Number(r.response_count || 0);
     return NextResponse.json({ counts });
-  } catch (err: any) {
+  } catch (err: unknown) {
     if (err instanceof ApiAuthError) {
       return NextResponse.json({ error: err.message }, { status: err.status });
     }
@@ -113,7 +138,7 @@ export async function DELETE(req: NextRequest) {
         `) as Array<{ id: string }>);
 
     return NextResponse.json({ ok: true, deletedCount: deleted.length });
-  } catch (err: any) {
+  } catch (err: unknown) {
     if (err instanceof ApiAuthError) {
       return NextResponse.json({ error: err.message }, { status: err.status });
     }

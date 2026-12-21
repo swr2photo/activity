@@ -586,6 +586,7 @@ export type CreateActivityInput = {
 
 export type UpdateActivityInput = Partial<CreateActivityInput> & {
   closeReason?: string;
+  surveyConfig?: Activity['surveyConfig'];
 };
 
 export const createActivity = async (payload: CreateActivityInput) => {

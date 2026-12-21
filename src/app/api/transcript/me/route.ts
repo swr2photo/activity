@@ -2,6 +2,10 @@ import { NextRequest, NextResponse } from 'next/server';
 import { ApiAuthError, verifyUserToken } from '@/lib/apiAuth';
 import { getSql, isDbConfigured } from '@/lib/db';
 import { getPublicSiteConfig } from '@/lib/siteConfigServer';
+import {
+  isActivitySheetAutoSyncEnabled,
+  maybeAutoSyncActivitySheet,
+} from '@/lib/externalSheetAutoSync';
 import { hasExternalSurveyEnabled } from '@/lib/externalSurveyCore';
 import { getSurveyWindowStatus } from '@/lib/surveyWindow';
 import { venueLabel } from '@/lib/eventDetails';
@@ -169,6 +173,43 @@ export async function GET(req: NextRequest) {
 
     const actByCode = new Map(actRows.map((a) => [String(a.activity_code || '').toUpperCase(), a]));
     const cfgByCode = new Map(cfgRows.map((c) => [String(c.activity_code || '').toUpperCase(), c]));
+
+    // หากนักศึกษาเช็กอินแล้วแต่ยังไม่มีผลแบบประเมิน และกิจกรรมผูก Google Sheet แบบ auto-sync ไว้ → ดึงอัปเดตอัตโนมัติ (สูงสุด 3 กิจกรรมต่อคำขอ มี cooldown 45 วิ)
+    const syncCandidates = codes
+      .filter((code) => {
+        if (surveyByCode.has(code)) return false;
+        const act = actByCode.get(code);
+        return isActivitySheetAutoSyncEnabled(act?.survey_config as Record<string, unknown> | null);
+      })
+      .slice(0, 3);
+
+    if (syncCandidates.length > 0) {
+      const syncResults = await Promise.all(
+        syncCandidates.map((code) =>
+          maybeAutoSyncActivitySheet(code, { actorEmail: 'student-transcript-sync' })
+        )
+      );
+      if (syncResults.some((r) => r.changed)) {
+        const freshSurvRows = (await sql`
+          select activity_code, user_id, student_id, email, user_name, meta, submitted_at
+          from survey_responses
+          where upper(activity_code) = any(${syncCandidates})
+            and (
+              user_id = ${identity.uid}
+              or (${resolvedSid} <> '' and student_id = ${resolvedSid})
+              or (${identity.email} <> '' and lower(coalesce(email, '')) = ${identity.email})
+            )
+          order by submitted_at desc
+        `) as Array<Record<string, unknown>>;
+        for (const s of freshSurvRows) {
+          const code = String(s.activity_code || '').trim().toUpperCase();
+          if (code && !surveyByCode.has(code)) {
+            surveyByCode.set(code, s);
+          }
+        }
+      }
+    }
+
     const entryByCode = new Map<string, ReturnType<typeof mapTranscriptEntryRow>>();
     for (const raw of entryRows) {
       const mapped = mapTranscriptEntryRow(raw);
