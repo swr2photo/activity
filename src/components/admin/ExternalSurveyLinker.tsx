@@ -165,6 +165,7 @@ export default function ExternalSurveyLinker({
   const [testingSheet, setTestingSheet] = useState(false);
   const [sheetTestMsg, setSheetTestMsg] = useState('');
   const [copiedSa, setCopiedSa] = useState(false);
+  const [advancedToolsOpen, setAdvancedToolsOpen] = useState(false);
 
   useEffect(() => {
     if (!expanded || readiness) return;
@@ -991,32 +992,44 @@ export default function ExternalSurveyLinker({
             )}
           </div>
 
-          {/* Drift Check & Dry-Run Tools */}
+          {/* Drift Check & Dry-Run Tools (tucked cleanly under collapsible drawer to keep builder uncluttered) */}
           {fields.length > 0 && (
-            <div className="flex flex-wrap items-center gap-2">
-              {current.formUrl.trim() && (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  disabled={checkingDrift}
-                  onClick={handleCheckDrift}
-                  className="h-8 rounded-lg text-xs gap-1.5"
-                >
-                  {checkingDrift ? <Loader2 className="size-3.5 animate-spin" /> : <RefreshCw className="size-3.5" />}
-                  ตรวจเทียบฟอร์มล่าสุด (Drift Check)
-                </Button>
-              )}
-              <Button
+            <div className="space-y-2">
+              <button
                 type="button"
-                size="sm"
-                variant="outline"
-                onClick={handleRunDryRun}
-                className="h-8 rounded-lg text-xs gap-1.5"
+                onClick={() => setAdvancedToolsOpen((v) => !v)}
+                className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-muted-foreground hover:text-foreground cursor-pointer"
               >
-                <FlaskConical className="size-3.5 text-indigo-500" />
-                ทดสอบ Pre-fill / Dry-run
-              </Button>
+                {advancedToolsOpen ? <ChevronUp className="size-3.5" /> : <ChevronDown className="size-3.5" />}
+                เครื่องมือขั้นสูง (ตรวจเทียบฟอร์มล่าสุด / ทดสอบ Pre-fill)
+              </button>
+              {advancedToolsOpen && (
+                <div className="flex flex-wrap items-center gap-2">
+                  {current.formUrl.trim() && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={checkingDrift}
+                      onClick={handleCheckDrift}
+                      className="h-8 rounded-lg text-xs gap-1.5"
+                    >
+                      {checkingDrift ? <Loader2 className="size-3.5 animate-spin" /> : <RefreshCw className="size-3.5" />}
+                      ตรวจเทียบฟอร์มล่าสุด (Drift Check)
+                    </Button>
+                  )}
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={handleRunDryRun}
+                    className="h-8 rounded-lg text-xs gap-1.5"
+                  >
+                    <FlaskConical className="size-3.5 text-indigo-500" />
+                    ทดสอบ Pre-fill / Dry-run
+                  </Button>
+                </div>
+              )}
             </div>
           )}
 

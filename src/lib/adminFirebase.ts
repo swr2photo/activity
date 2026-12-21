@@ -1485,6 +1485,7 @@ export interface SystemSettings {
   heroCover?: HeroCoverSettings;
   loginProviders?: LoginProvidersSettings;
   psuNetworkAccess?: PsuNetworkAccessSettings;
+  transcriptSystemEnabled?: boolean;
   /** IP ของแอดมินที่เซิร์ฟเวอร์ตรวจจับได้ล่าสุด (อ่านอย่างเดียว ไม่บันทึกกลับ DB) */
   detectedClientIp?: string;
   updatedAt?: Date;
@@ -1508,6 +1509,7 @@ function normalizeSystemSettings(d: Record<string, any> = {}, detectedClientIp?:
     heroCover: normalizeHeroCoverSettings(d.heroCover),
     loginProviders: normalizeLoginProviders(d.loginProviders),
     psuNetworkAccess: normalizePsuNetworkAccess(d.psuNetworkAccess),
+    transcriptSystemEnabled: d.transcriptSystemEnabled !== false,
     detectedClientIp,
     updatedAt: toDateSafe(d.updatedAt) ?? undefined,
   };

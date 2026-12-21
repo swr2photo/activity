@@ -3,6 +3,11 @@ import { ApiAuthError, verifyAdminToken } from '@/lib/apiAuth';
 import { can, canAccessDepartment } from '@/types/admin';
 import { getSql, isDbConfigured } from '@/lib/db';
 import {
+  revalidateSiteSettingsCache,
+  upsertGlobalSiteSettingsDb,
+} from '@/lib/activitiesDb';
+import { getPublicSiteConfig } from '@/lib/siteConfigServer';
+import {
   activityHasSurveyConfigured,
   ensureTranscriptTables,
   loadActivityTranscriptData,
@@ -14,14 +19,119 @@ import {
   normalizeFlagPolicy,
   normalizeUniStatus,
   parseBulkStudentIds,
+  type ReconciledTranscriptRow,
+  type TranscriptAdminDecision,
+  type TranscriptUniStatus,
 } from '@/lib/transcriptCore';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
+const BULK_CHUNK_SIZE = 350;
+
+async function bulkUpsertDecisions(
+  canonicalCode: string,
+  rows: readonly ReconciledTranscriptRow[],
+  decision: TranscriptAdminDecision,
+  reasonOverride: string | undefined,
+  adminEmail: string
+) {
+  const sql = getSql();
+  for (let i = 0; i < rows.length; i += BULK_CHUNK_SIZE) {
+    const chunk = rows.slice(i, i + BULK_CHUNK_SIZE);
+    const keys = chunk.map((r) => r.personKey);
+    const uids = chunk.map((r) => r.userId);
+    const sids = chunk.map((r) => r.studentId);
+    const emails = chunk.map((r) => r.email);
+    const names = chunk.map((r) => r.fullName);
+    const depts = chunk.map((r) => r.department);
+    const reasons = chunk.map((r) => (reasonOverride !== undefined ? reasonOverride : r.adminReason));
+
+    await sql`
+      insert into activity_transcript_entries (
+        activity_code, person_key, user_id, student_id, email, full_name, department,
+        admin_decision, admin_reason, decided_by, decided_at, updated_at
+      )
+      select
+        ${canonicalCode}, t.person_key, t.user_id, t.student_id, t.email, t.full_name, t.department,
+        ${decision}, t.admin_reason, ${adminEmail}, now(), now()
+      from unnest(
+        ${keys}::text[],
+        ${uids}::text[],
+        ${sids}::text[],
+        ${emails}::text[],
+        ${names}::text[],
+        ${depts}::text[],
+        ${reasons}::text[]
+      ) as t(person_key, user_id, student_id, email, full_name, department, admin_reason)
+      on conflict (activity_code, person_key) do update set
+        user_id = coalesce(nullif(excluded.user_id, ''), activity_transcript_entries.user_id),
+        student_id = coalesce(nullif(excluded.student_id, ''), activity_transcript_entries.student_id),
+        email = coalesce(nullif(excluded.email, ''), activity_transcript_entries.email),
+        full_name = coalesce(nullif(excluded.full_name, ''), activity_transcript_entries.full_name),
+        department = coalesce(nullif(excluded.department, ''), activity_transcript_entries.department),
+        admin_decision = excluded.admin_decision,
+        admin_reason = excluded.admin_reason,
+        decided_by = excluded.decided_by,
+        decided_at = now(),
+        updated_at = now()
+    `;
+  }
+}
+
+async function bulkUpsertUniStatus(
+  canonicalCode: string,
+  rows: readonly ReconciledTranscriptRow[],
+  uniStatus: TranscriptUniStatus,
+  adminEmail: string
+) {
+  const sql = getSql();
+  const recordedAtVal = uniStatus === 'recorded' ? new Date().toISOString() : null;
+  for (let i = 0; i < rows.length; i += BULK_CHUNK_SIZE) {
+    const chunk = rows.slice(i, i + BULK_CHUNK_SIZE);
+    const keys = chunk.map((r) => r.personKey);
+    const uids = chunk.map((r) => r.userId);
+    const sids = chunk.map((r) => r.studentId);
+    const emails = chunk.map((r) => r.email);
+    const names = chunk.map((r) => r.fullName);
+    const depts = chunk.map((r) => r.department);
+
+    await sql`
+      insert into activity_transcript_entries (
+        activity_code, person_key, user_id, student_id, email, full_name, department,
+        uni_status, uni_recorded_at, uni_updated_by, updated_at
+      )
+      select
+        ${canonicalCode}, t.person_key, t.user_id, t.student_id, t.email, t.full_name, t.department,
+        ${uniStatus}, ${recordedAtVal}::timestamptz, ${adminEmail}, now()
+      from unnest(
+        ${keys}::text[],
+        ${uids}::text[],
+        ${sids}::text[],
+        ${emails}::text[],
+        ${names}::text[],
+        ${depts}::text[]
+      ) as t(person_key, user_id, student_id, email, full_name, department)
+      on conflict (activity_code, person_key) do update set
+        user_id = coalesce(nullif(excluded.user_id, ''), activity_transcript_entries.user_id),
+        student_id = coalesce(nullif(excluded.student_id, ''), activity_transcript_entries.student_id),
+        email = coalesce(nullif(excluded.email, ''), activity_transcript_entries.email),
+        full_name = coalesce(nullif(excluded.full_name, ''), activity_transcript_entries.full_name),
+        department = coalesce(nullif(excluded.department, ''), activity_transcript_entries.department),
+        uni_status = excluded.uni_status,
+        uni_recorded_at = case
+          when excluded.uni_status = 'recorded' then coalesce(activity_transcript_entries.uni_recorded_at, now())
+          else null
+        end,
+        uni_updated_by = excluded.uni_updated_by,
+        updated_at = now()
+    `;
+  }
+}
+
 /**
  * GET /api/admin/transcript
- * - ไม่มี ?activityCode: คืนรายการกิจกรรมทั้งหมดที่แอดมินเข้าถึงได้ พร้อมสรุปสถานะทรานสคริปต์เบื้องต้น
+ * - ไม่มี ?activityCode: คืนรายการกิจกรรมทั้งหมดที่แอดมินเข้าถึงได้ พร้อมสรุปสถานะทรานสคริปต์และสถานะเปิด-ปิดทั้งระบบ
  * - มี ?activityCode=XXX: คืนผลตรวจสอบความถูกต้องรายคน (เช็กอิน ↔ แบบประเมิน), กฎที่ตั้งค่า, สถานะอนุมัติ และสถานะบันทึกใน ม.อ.
  */
 export async function GET(req: NextRequest) {
@@ -34,7 +144,7 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: 'ระบบฐานข้อมูลยังไม่พร้อมใช้งาน' }, { status: 503 });
     }
 
-    await ensureTranscriptTables();
+    const [, pubCfg] = await Promise.all([ensureTranscriptTables(), getPublicSiteConfig()]);
     const activityCode = (req.nextUrl.searchParams.get('activityCode') || '').trim().toUpperCase();
 
     if (activityCode) {
@@ -45,26 +155,48 @@ export async function GET(req: NextRequest) {
       if (!canAccessDepartment(admin, data.activity.department)) {
         return NextResponse.json({ error: 'ไม่มีสิทธิ์เข้าถึงกิจกรรมของสังกัดนี้' }, { status: 403 });
       }
-      return NextResponse.json(data, { headers: { 'Cache-Control': 'no-store' } });
+      return NextResponse.json(
+        { ...data, transcriptSystemEnabled: pubCfg.transcriptSystemEnabled },
+        { headers: { 'Cache-Control': 'no-store' } }
+      );
     }
 
     const sql = getSql();
-    const [actRows, cfgRows, recCounts, surveyCounts, entryStats] = await Promise.all([
+    const actRows = (await sql`
+      select id, activity_code, activity_name, department, start_date_time, end_date_time, survey_config
+      from activities
+      order by coalesce(start_date_time, created_at) desc
+      limit 250
+    `) as Array<Record<string, unknown>>;
+
+    const accessibleActs = actRows.filter((a) => canAccessDepartment(admin, String(a.department || '')));
+    const codes = accessibleActs
+      .map((a) => String(a.activity_code || '').toUpperCase())
+      .filter(Boolean);
+
+    if (codes.length === 0) {
+      return NextResponse.json(
+        { activities: [], transcriptSystemEnabled: pubCfg.transcriptSystemEnabled },
+        { headers: { 'Cache-Control': 'no-store' } }
+      );
+    }
+
+    // กรองด้วย any(codes) เพื่อใช้ index และไม่ต้องสแกนทั้งตาราง
+    const [cfgRows, recCounts, surveyCounts, entryStats] = await Promise.all([
       sql`
-        select id, activity_code, activity_name, department, start_date_time, end_date_time, survey_config
-        from activities
-        order by coalesce(start_date_time, created_at) desc
-        limit 250
+        select * from activity_transcript_configs
+        where upper(activity_code) = any(${codes})
       ` as Promise<Array<Record<string, unknown>>>,
-      sql`select * from activity_transcript_configs` as Promise<Array<Record<string, unknown>>>,
       sql`
         select upper(activity_code) as code, count(distinct coalesce(nullif(student_id,''), user_id))::int as cnt
         from activity_records
+        where upper(activity_code) = any(${codes})
         group by upper(activity_code)
       ` as Promise<Array<Record<string, unknown>>>,
       sql`
         select upper(activity_code) as code, count(distinct coalesce(nullif(student_id,''), user_id))::int as cnt
         from survey_responses
+        where upper(activity_code) = any(${codes})
         group by upper(activity_code)
       ` as Promise<Array<Record<string, unknown>>>,
       sql`
@@ -75,6 +207,7 @@ export async function GET(req: NextRequest) {
           count(*) filter (where student_check_status = 'confirmed')::int as student_ok_cnt,
           count(*) filter (where student_check_status = 'missing')::int as student_missing_cnt
         from activity_transcript_entries
+        where upper(activity_code) = any(${codes})
         group by upper(activity_code)
       ` as Promise<Array<Record<string, unknown>>>,
     ]);
@@ -84,34 +217,35 @@ export async function GET(req: NextRequest) {
     const survByCode = new Map(surveyCounts.map((r) => [String(r.code || ''), Number(r.cnt || 0)]));
     const entByCode = new Map(entryStats.map((r) => [String(r.code || ''), r]));
 
-    const activities = actRows
-      .filter((a) => canAccessDepartment(admin, String(a.department || '')))
-      .map((a) => {
-        const code = String(a.activity_code || '').toUpperCase();
-        const hasSurvey = activityHasSurveyConfigured(a.survey_config) || (survByCode.get(code) || 0) > 0;
-        const cfg = mapTranscriptConfigRow(cfgByCode.get(code), code, {
-          activityName: String(a.activity_name || ''),
-          hasSurvey,
-        });
-        const ent = entByCode.get(code);
-        return {
-          id: String(a.id),
-          activityCode: code,
-          activityName: String(a.activity_name || code),
-          department: String(a.department || ''),
-          startDateTime: a.start_date_time ? new Date(String(a.start_date_time)).toISOString() : null,
-          endDateTime: a.end_date_time ? new Date(String(a.end_date_time)).toISOString() : null,
-          checkinCount: recByCode.get(code) || 0,
-          surveyCount: survByCode.get(code) || 0,
-          recordedCount: Number(ent?.recorded_cnt || 0),
-          submittedCount: Number(ent?.submitted_cnt || 0),
-          studentConfirmedCount: Number(ent?.student_ok_cnt || 0),
-          studentMissingCount: Number(ent?.student_missing_cnt || 0),
-          config: cfg,
-        };
+    const activities = accessibleActs.map((a) => {
+      const code = String(a.activity_code || '').toUpperCase();
+      const hasSurvey = activityHasSurveyConfigured(a.survey_config) || (survByCode.get(code) || 0) > 0;
+      const cfg = mapTranscriptConfigRow(cfgByCode.get(code), code, {
+        activityName: String(a.activity_name || ''),
+        hasSurvey,
       });
+      const ent = entByCode.get(code);
+      return {
+        id: String(a.id),
+        activityCode: code,
+        activityName: String(a.activity_name || code),
+        department: String(a.department || ''),
+        startDateTime: a.start_date_time ? new Date(String(a.start_date_time)).toISOString() : null,
+        endDateTime: a.end_date_time ? new Date(String(a.end_date_time)).toISOString() : null,
+        checkinCount: recByCode.get(code) || 0,
+        surveyCount: survByCode.get(code) || 0,
+        recordedCount: Number(ent?.recorded_cnt || 0),
+        submittedCount: Number(ent?.submitted_cnt || 0),
+        studentConfirmedCount: Number(ent?.student_ok_cnt || 0),
+        studentMissingCount: Number(ent?.student_missing_cnt || 0),
+        config: cfg,
+      };
+    });
 
-    return NextResponse.json({ activities }, { headers: { 'Cache-Control': 'no-store' } });
+    return NextResponse.json(
+      { activities, transcriptSystemEnabled: pubCfg.transcriptSystemEnabled },
+      { headers: { 'Cache-Control': 'no-store' } }
+    );
   } catch (err) {
     if (err instanceof ApiAuthError) {
       return NextResponse.json({ error: err.message }, { status: err.status });
@@ -126,10 +260,11 @@ export async function GET(req: NextRequest) {
 
 /**
  * PATCH /api/admin/transcript
- * - action = 'save_config': บันทึกเกณฑ์ตรวจสอบ (บังคับเช็กอิน/ประเมิน, นโยบายกลุ่มติดเครื่องหมาย) และข้อมูลส่งทรานสคริปต์ ม.อ.
- * - action = 'set_decisions': เลือกอนุญาต / ไม่อนุญาต / ตามเกณฑ์ รายคนหรือยกชุด
- * - action = 'set_uni_status': แอดมินเลือกสถานะว่าส่งรายชื่อแล้ว / มหาวิทยาลัยบันทึกทรานสคริปต์แล้วหรือยัง
- * - action = 'bulk_mark_recorded_ids': วางรหัสนักศึกษาที่บันทึกสำเร็จจากระบบ ม.อ. เพื่ออัปเดตสถานะบันทึกแล้วยกชุด
+ * - action = 'toggle_system': เปิด-ปิดระบบทรานสคริปต์ทั้งเว็บ (/transcript และเมนูฝั่งนักศึกษา)
+ * - action = 'save_config': บันทึกเกณฑ์ตรวจสอบและข้อมูลส่งทรานสคริปต์ ม.อ. ของกิจกรรม
+ * - action = 'set_decisions': เลือกอนุญาต / ไม่อนุญาต / ตามเกณฑ์ รายคนหรือยกชุด (bulk SQL unnest)
+ * - action = 'set_uni_status': แอดมินเลือกสถานะว่าส่งรายชื่อแล้ว / มหาวิทยาลัยบันทึกทรานสคริปต์แล้วหรือยัง (bulk SQL unnest)
+ * - action = 'bulk_mark_recorded_ids': วางรหัสนักศึกษาที่บันทึกสำเร็จจากระบบ ม.อ. เพื่ออัปเดตสถานะบันทึกแล้วยกชุด (bulk SQL unnest)
  */
 export async function PATCH(req: NextRequest) {
   try {
@@ -143,8 +278,19 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ error: 'ข้อมูลคำขอไม่ถูกต้อง' }, { status: 400 });
     }
 
-    const activityCode = String(body.activityCode || '').trim().toUpperCase();
     const action = String(body.action || '').trim();
+
+    if (action === 'toggle_system') {
+      const enabled = Boolean(body.enabled);
+      await upsertGlobalSiteSettingsDb({ transcriptSystemEnabled: enabled }, admin.email || admin.uid);
+      revalidateSiteSettingsCache();
+      return NextResponse.json(
+        { ok: true, transcriptSystemEnabled: enabled },
+        { headers: { 'Cache-Control': 'no-store' } }
+      );
+    }
+
+    const activityCode = String(body.activityCode || '').trim().toUpperCase();
     if (!activityCode || !action) {
       return NextResponse.json({ error: 'กรุณาระบุ activityCode และ action' }, { status: 400 });
     }
@@ -202,8 +348,8 @@ export async function PATCH(req: NextRequest) {
           ${checkinNoSurveyPolicy}, ${surveyNoCheckinPolicy},
           ${transcriptTitle}, ${transcriptCode}, ${transcriptCategory}, ${academicTerm},
           ${hours}, ${batchStatus},
-          ${submittedAt ? submittedAt : null}::timestamptz,
-          ${recordedAt ? recordedAt : null}::timestamptz,
+          ${submittedAt}::timestamptz,
+          ${recordedAt}::timestamptz,
           ${note}, ${admin.email}, now()
         )
         on conflict (activity_code) do update set
@@ -255,30 +401,7 @@ export async function PATCH(req: NextRequest) {
         return NextResponse.json({ error: 'ไม่พบรายชื่อเป้าหมายที่ต้องการอัปเดต' }, { status: 400 });
       }
 
-      for (const row of targetRows) {
-        const nextReason = reason !== undefined ? reason : row.adminReason;
-        await sql`
-          insert into activity_transcript_entries (
-            activity_code, person_key, user_id, student_id, email, full_name, department,
-            admin_decision, admin_reason, decided_by, decided_at, updated_at
-          ) values (
-            ${canonicalCode}, ${row.personKey}, ${row.userId}, ${row.studentId},
-            ${row.email}, ${row.fullName}, ${row.department},
-            ${decision}, ${nextReason}, ${admin.email}, now(), now()
-          )
-          on conflict (activity_code, person_key) do update set
-            user_id = coalesce(nullif(excluded.user_id, ''), activity_transcript_entries.user_id),
-            student_id = coalesce(nullif(excluded.student_id, ''), activity_transcript_entries.student_id),
-            email = coalesce(nullif(excluded.email, ''), activity_transcript_entries.email),
-            full_name = coalesce(nullif(excluded.full_name, ''), activity_transcript_entries.full_name),
-            department = coalesce(nullif(excluded.department, ''), activity_transcript_entries.department),
-            admin_decision = excluded.admin_decision,
-            admin_reason = excluded.admin_reason,
-            decided_by = excluded.decided_by,
-            decided_at = now(),
-            updated_at = now()
-        `;
-      }
+      await bulkUpsertDecisions(canonicalCode, targetRows, decision, reason, admin.email || admin.uid);
 
       const refreshed = await loadActivityTranscriptData(canonicalCode);
       return NextResponse.json(
@@ -294,10 +417,11 @@ export async function PATCH(req: NextRequest) {
         ? body.personKeys.map((k) => String(k || '').trim()).filter(Boolean)
         : [];
 
+      const keySet = new Set(rawKeys);
       const targetRows =
         scope === 'all_approved'
           ? current.rows.filter((r) => r.effectiveDecision === 'approved')
-          : current.rows.filter((r) => rawKeys.includes(r.personKey));
+          : current.rows.filter((r) => keySet.has(r.personKey));
 
       if (targetRows.length === 0) {
         return NextResponse.json(
@@ -306,34 +430,8 @@ export async function PATCH(req: NextRequest) {
         );
       }
 
-      const recordedAtVal = uniStatus === 'recorded' ? new Date().toISOString() : null;
-      for (const row of targetRows) {
-        await sql`
-          insert into activity_transcript_entries (
-            activity_code, person_key, user_id, student_id, email, full_name, department,
-            uni_status, uni_recorded_at, uni_updated_by, updated_at
-          ) values (
-            ${canonicalCode}, ${row.personKey}, ${row.userId}, ${row.studentId},
-            ${row.email}, ${row.fullName}, ${row.department},
-            ${uniStatus}, ${recordedAtVal}::timestamptz, ${admin.email}, now()
-          )
-          on conflict (activity_code, person_key) do update set
-            user_id = coalesce(nullif(excluded.user_id, ''), activity_transcript_entries.user_id),
-            student_id = coalesce(nullif(excluded.student_id, ''), activity_transcript_entries.student_id),
-            email = coalesce(nullif(excluded.email, ''), activity_transcript_entries.email),
-            full_name = coalesce(nullif(excluded.full_name, ''), activity_transcript_entries.full_name),
-            department = coalesce(nullif(excluded.department, ''), activity_transcript_entries.department),
-            uni_status = excluded.uni_status,
-            uni_recorded_at = case
-              when excluded.uni_status = 'recorded' then coalesce(activity_transcript_entries.uni_recorded_at, now())
-              else null
-            end,
-            uni_updated_by = excluded.uni_updated_by,
-            updated_at = now()
-        `;
-      }
+      await bulkUpsertUniStatus(canonicalCode, targetRows, uniStatus, admin.email || admin.uid);
 
-      // หากสั่งทั้งชุด (all_approved) ให้ sync batch_status ของกิจกรรมให้ตรงกันด้วย
       if (scope === 'all_approved') {
         const nextBatch =
           uniStatus === 'recorded' ? 'recorded' : uniStatus === 'submitted' ? 'submitted' : 'draft';
@@ -385,7 +483,7 @@ export async function PATCH(req: NextRequest) {
       const rowBySid = new Map(
         current.rows.filter((r) => r.studentId).map((r) => [r.studentId, r])
       );
-      const matchedRows = [];
+      const matchedRows: ReconciledTranscriptRow[] = [];
       const unmatchedIds: string[] = [];
       for (const id of ids) {
         const hit = rowBySid.get(id);
@@ -393,26 +491,8 @@ export async function PATCH(req: NextRequest) {
         else unmatchedIds.push(id);
       }
 
-      const recordedAtVal = uniStatus === 'recorded' ? new Date().toISOString() : null;
-      for (const row of matchedRows) {
-        await sql`
-          insert into activity_transcript_entries (
-            activity_code, person_key, user_id, student_id, email, full_name, department,
-            uni_status, uni_recorded_at, uni_updated_by, updated_at
-          ) values (
-            ${canonicalCode}, ${row.personKey}, ${row.userId}, ${row.studentId},
-            ${row.email}, ${row.fullName}, ${row.department},
-            ${uniStatus}, ${recordedAtVal}::timestamptz, ${admin.email}, now()
-          )
-          on conflict (activity_code, person_key) do update set
-            uni_status = excluded.uni_status,
-            uni_recorded_at = case
-              when excluded.uni_status = 'recorded' then coalesce(activity_transcript_entries.uni_recorded_at, now())
-              else null
-            end,
-            uni_updated_by = excluded.uni_updated_by,
-            updated_at = now()
-        `;
+      if (matchedRows.length > 0) {
+        await bulkUpsertUniStatus(canonicalCode, matchedRows, uniStatus, admin.email || admin.uid);
       }
 
       const refreshed = await loadActivityTranscriptData(canonicalCode);

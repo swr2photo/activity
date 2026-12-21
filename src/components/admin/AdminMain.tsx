@@ -60,16 +60,20 @@ const AdminProfileEditor = dynamic(loadProfile, { ssr: false, loading: PanelLoad
  */
 function usePrefetchPanels() {
   useEffect(() => {
-    const nav = navigator as Navigator & { connection?: { saveData?: boolean } };
+    const nav = navigator as Navigator & {
+      connection?: { saveData?: boolean; effectiveType?: string };
+    };
     if (nav.connection?.saveData) return;
-    const queue = [loadActivitiesHub, loadTranscript, loadShortLinks, loadSignupForms, loadCheckin, loadUsers, loadTeamSettings, loadProfile];
+    if (nav.connection?.effectiveType && /2g|3g/i.test(nav.connection.effectiveType)) return;
+    // โหลดล่วงหน้าเฉพาะ 2 หน้าหลักที่ใช้บ่อยที่สุด (ลดการใช้แบนด์วิดท์และ CPU เบื้องหลัง)
+    const queue = [loadActivitiesHub, loadTranscript];
     let cancelled = false;
     const w = window as typeof window & {
       requestIdleCallback?: (cb: IdleRequestCallback, opts?: IdleRequestOptions) => number;
       cancelIdleCallback?: (id: number) => void;
     };
     const schedule = (fn: () => void) =>
-      w.requestIdleCallback ? w.requestIdleCallback(fn, { timeout: 4000 }) : window.setTimeout(fn, 1500);
+      w.requestIdleCallback ? w.requestIdleCallback(fn, { timeout: 5000 }) : window.setTimeout(fn, 2000);
     let handle = 0;
     const next = () => {
       if (cancelled) return;
@@ -83,7 +87,7 @@ function usePrefetchPanels() {
     };
     const startTimer = window.setTimeout(() => {
       handle = schedule(next);
-    }, 2500);
+    }, 3000);
     return () => {
       cancelled = true;
       window.clearTimeout(startTimer);

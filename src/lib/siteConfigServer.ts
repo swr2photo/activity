@@ -7,20 +7,36 @@ import {
   type LoginProvidersSettings,
 } from '@/lib/loginProviders';
 
-const getCachedLoginProviders = unstable_cache(
-  async (): Promise<LoginProvidersSettings> => {
+export interface PublicSiteConfig {
+  loginProviders: LoginProvidersSettings;
+  transcriptSystemEnabled: boolean;
+}
+
+const getCachedPublicSiteConfig = unstable_cache(
+  async (): Promise<PublicSiteConfig> => {
     const dbSettings = await getGlobalSiteSettingsDb();
-    return normalizeLoginProviders(dbSettings?.loginProviders);
+    return {
+      loginProviders: normalizeLoginProviders(dbSettings?.loginProviders),
+      transcriptSystemEnabled: dbSettings?.transcriptSystemEnabled !== false,
+    };
   },
-  ['site-login-providers-neon-v1'],
+  ['site-public-config-neon-v2'],
   { revalidate: 60, tags: ['site-config'] }
 );
 
-export async function getInitialLoginProviders(): Promise<LoginProvidersSettings> {
+export async function getPublicSiteConfig(): Promise<PublicSiteConfig> {
   try {
-    return await getCachedLoginProviders();
+    return await getCachedPublicSiteConfig();
   } catch (err) {
     console.error('[siteConfigServer] load failed:', err);
-    return { ...DEFAULT_LOGIN_PROVIDERS };
+    return {
+      loginProviders: { ...DEFAULT_LOGIN_PROVIDERS },
+      transcriptSystemEnabled: true,
+    };
   }
+}
+
+export async function getInitialLoginProviders(): Promise<LoginProvidersSettings> {
+  const cfg = await getPublicSiteConfig();
+  return cfg.loginProviders;
 }

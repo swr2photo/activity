@@ -36,6 +36,7 @@ export interface DbGlobalSiteSettings {
   heroCover: HeroCoverSettings;
   loginProviders: LoginProvidersSettings;
   psuNetworkAccess: PsuNetworkAccessSettings;
+  transcriptSystemEnabled: boolean;
   updatedAt?: string;
 }
 
@@ -53,6 +54,7 @@ export const DEFAULT_GLOBAL_SITE_SETTINGS: DbGlobalSiteSettings = {
   heroCover: { ...DEFAULT_HERO_COVER_SETTINGS },
   loginProviders: { ...DEFAULT_LOGIN_PROVIDERS },
   psuNetworkAccess: { ...DEFAULT_PSU_NETWORK_ACCESS },
+  transcriptSystemEnabled: true,
 };
 
 export function toIsoOrNull(value: unknown): string | null {
@@ -392,6 +394,7 @@ export function normalizeGlobalSiteSettings(raw: unknown, updatedAt?: string): D
     heroCover: normalizeHeroCoverSettings(d.heroCover),
     loginProviders: normalizeLoginProviders(d.loginProviders),
     psuNetworkAccess: normalizePsuNetworkAccess(d.psuNetworkAccess),
+    transcriptSystemEnabled: d.transcriptSystemEnabled !== false,
     updatedAt,
   };
 }

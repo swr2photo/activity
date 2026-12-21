@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { ApiAuthError, verifyUserToken } from '@/lib/apiAuth';
 import { getSql, isDbConfigured } from '@/lib/db';
+import { getPublicSiteConfig } from '@/lib/siteConfigServer';
 import { hasExternalSurveyEnabled } from '@/lib/externalSurveyCore';
 import { getSurveyWindowStatus } from '@/lib/surveyWindow';
 import { venueLabel } from '@/lib/eventDetails';
@@ -51,6 +52,26 @@ export async function GET(req: NextRequest) {
   try {
     if (!isDbConfigured()) {
       return NextResponse.json({ error: 'ระบบฐานข้อมูลยังไม่พร้อมใช้งาน' }, { status: 503 });
+    }
+    const pubCfg = await getPublicSiteConfig();
+    if (!pubCfg.transcriptSystemEnabled) {
+      return NextResponse.json(
+        {
+          disabled: true,
+          studentId: '',
+          email: '',
+          summary: {
+            totalActivities: 0,
+            totalHoursApproved: 0,
+            totalHoursRecorded: 0,
+            flaggedCount: 0,
+            recordedCount: 0,
+            studentConfirmedCount: 0,
+          },
+          items: [],
+        },
+        { headers: { 'Cache-Control': 'no-store' } }
+      );
     }
     const authUser = await verifyUserToken(req);
     await ensureTranscriptTables();
@@ -310,6 +331,13 @@ export async function POST(req: NextRequest) {
     if (!isDbConfigured()) {
       return NextResponse.json({ error: 'ระบบฐานข้อมูลยังไม่พร้อมใช้งาน' }, { status: 503 });
     }
+    const pubCfg = await getPublicSiteConfig();
+    if (!pubCfg.transcriptSystemEnabled) {
+      return NextResponse.json(
+        { error: 'ระบบตรวจสอบทรานสคริปต์ปิดให้บริการชั่วคราว' },
+        { status: 403 }
+      );
+    }
     const authUser = await verifyUserToken(req);
     await ensureTranscriptTables();
     const identity = await resolveStudentIdentity(authUser.uid, authUser.email);
@@ -388,7 +416,14 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    let updated = 0;
+    const entriesToUpsert: Array<{
+      code: string;
+      personKey: string;
+      studentId: string;
+      email: string;
+      fullName: string;
+      department: string;
+    }> = [];
     for (const [code, info] of allowedMap.entries()) {
       const personKey = buildTranscriptPersonKey({
         studentId: info.studentId,
@@ -396,36 +431,46 @@ export async function POST(req: NextRequest) {
         userId: identity.uid,
       });
       if (!personKey) continue;
-
-      await sql`
-        insert into activity_transcript_entries (
-          activity_code, person_key, user_id, student_id, email, full_name, department,
-          student_check_status, student_checked_at, student_check_note, updated_at
-        ) values (
-          ${code}, ${personKey}, ${identity.uid}, ${info.studentId},
-          ${info.email}, ${info.fullName}, ${info.department},
-          ${nextStatus}, ${nextStatus === 'unchecked' ? null : new Date().toISOString()}::timestamptz,
-          ${note}, now()
-        )
-        on conflict (activity_code, person_key) do update set
-          user_id = coalesce(nullif(excluded.user_id, ''), activity_transcript_entries.user_id),
-          student_id = coalesce(nullif(excluded.student_id, ''), activity_transcript_entries.student_id),
-          student_check_status = excluded.student_check_status,
-          student_checked_at = excluded.student_checked_at,
-          student_check_note = excluded.student_check_note,
-          updated_at = now()
-      `;
-      updated++;
+      entriesToUpsert.push({ code, personKey, ...info });
     }
 
-    if (updated === 0) {
+    if (entriesToUpsert.length === 0) {
       return NextResponse.json(
         { error: 'ไม่พบประวัติการเข้าร่วมกิจกรรมของคุณสำหรับรหัสที่ระบุ' },
         { status: 404 }
       );
     }
 
-    return NextResponse.json({ ok: true, updated }, { headers: { 'Cache-Control': 'no-store' } });
+    const checkedAtVal = nextStatus === 'unchecked' ? null : new Date().toISOString();
+    await sql`
+      insert into activity_transcript_entries (
+        activity_code, person_key, user_id, student_id, email, full_name, department,
+        student_check_status, student_checked_at, student_check_note, updated_at
+      )
+      select
+        t.code, t.person_key, ${identity.uid}, t.student_id, t.email, t.full_name, t.department,
+        ${nextStatus}, ${checkedAtVal}::timestamptz, ${note}, now()
+      from unnest(
+        ${entriesToUpsert.map((e) => e.code)}::text[],
+        ${entriesToUpsert.map((e) => e.personKey)}::text[],
+        ${entriesToUpsert.map((e) => e.studentId)}::text[],
+        ${entriesToUpsert.map((e) => e.email)}::text[],
+        ${entriesToUpsert.map((e) => e.fullName)}::text[],
+        ${entriesToUpsert.map((e) => e.department)}::text[]
+      ) as t(code, person_key, student_id, email, full_name, department)
+      on conflict (activity_code, person_key) do update set
+        user_id = coalesce(nullif(excluded.user_id, ''), activity_transcript_entries.user_id),
+        student_id = coalesce(nullif(excluded.student_id, ''), activity_transcript_entries.student_id),
+        student_check_status = excluded.student_check_status,
+        student_checked_at = excluded.student_checked_at,
+        student_check_note = excluded.student_check_note,
+        updated_at = now()
+    `;
+
+    return NextResponse.json(
+      { ok: true, updated: entriesToUpsert.length },
+      { headers: { 'Cache-Control': 'no-store' } }
+    );
   } catch (err) {
     if (err instanceof ApiAuthError) {
       return NextResponse.json({ error: err.message }, { status: err.status });

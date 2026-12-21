@@ -71,6 +71,7 @@ interface StudentTranscriptItem {
 }
 
 interface StudentTranscriptPayload {
+  disabled?: boolean;
   studentId: string;
   email: string;
   summary: {
@@ -99,7 +100,7 @@ function formatThaiDate(iso: string | null | undefined): string {
 
 export default function StudentTranscriptPage() {
   const { user, loading: authLoading, login, loginWithGoogle } = useAuth();
-  const { providers: loginProviders } = useLoginProviders();
+  const { providers: loginProviders, transcriptSystemEnabled } = useLoginProviders();
 
   const [data, setData] = useState<StudentTranscriptPayload | null>(null);
   const [loading, setLoading] = useState(false);
@@ -139,7 +140,7 @@ export default function StudentTranscriptPage() {
   }, []);
 
   useEffect(() => {
-    if (!user) return;
+    if (!user || !transcriptSystemEnabled) return;
     let cancelled = false;
     const run = async () => {
       const cur = auth?.currentUser;
@@ -171,7 +172,7 @@ export default function StudentTranscriptPage() {
     return () => {
       cancelled = true;
     };
-  }, [user]);
+  }, [user, transcriptSystemEnabled]);
 
   const handleUpdateCheckStatus = async (
     activityCode: string,
@@ -325,8 +326,32 @@ export default function StudentTranscriptPage() {
           </div>
         </div>
 
-        {/* Auth Gate */}
-        {authLoading ? (
+        {/* Global Disabled Gate / Auth Gate */}
+        {!transcriptSystemEnabled || data?.disabled ? (
+          <div className="rounded-3xl border border-border bg-card p-8 text-center space-y-3 shadow-sm">
+            <div className="mx-auto flex size-14 items-center justify-center rounded-2xl bg-muted text-muted-foreground">
+              <GraduationCap className="size-7" />
+            </div>
+            <h2 className="text-lg font-bold text-foreground">ระบบตรวจสอบทรานสคริปต์ปิดให้บริการชั่วคราว</h2>
+            <p className="text-sm text-muted-foreground max-w-md mx-auto">
+              ผู้ดูแลระบบปิดการเข้าถึงระบบทรานสคริปต์ชั่วคราว คุณยังสามารถดูประวัติการเข้าร่วมกิจกรรมและตรวจสอบชั่วโมงได้ที่ระบบของมหาวิทยาลัยโดยตรง
+            </p>
+            <div className="flex flex-wrap justify-center gap-2 pt-2">
+              <Button asChild variant="outline" size="sm" className="rounded-xl">
+                <Link href="/my-history">ดูประวัติกิจกรรม</Link>
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                className="rounded-xl gap-1.5"
+                onClick={() => window.open(PSU_TRANSCRIPT_NOTIFICATIONS_URL, '_blank', 'noopener,noreferrer')}
+              >
+                <ExternalLink className="size-3.5" />
+                เปิด transcript.psu.ac.th
+              </Button>
+            </div>
+          </div>
+        ) : authLoading ? (
           <div className="space-y-3">
             <Skeleton className="h-28 rounded-2xl" />
             <Skeleton className="h-44 rounded-2xl" />

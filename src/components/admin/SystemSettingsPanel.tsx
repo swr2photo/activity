@@ -2,7 +2,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { Save, Settings, KeyRound } from 'lucide-react';
+import { GraduationCap, Save, Settings, KeyRound } from 'lucide-react';
 
 import type { AdminProfile } from '../../types/admin';
 import {
@@ -32,7 +32,7 @@ import {
   normalizeSiteMaintenance,
   type SiteMaintenanceSettings,
 } from '@/lib/siteMaintenance';
-import { setCachedLoginProviders } from '@/lib/useLoginProviders';
+import { setCachedLoginProviders, setCachedTranscriptSystemEnabled } from '@/lib/useLoginProviders';
 import { PageHeader } from './shared/PageHeader';
 import MediaMigrationCard from './MediaMigrationCard';
 import HeroCoverSettingsSection from './HeroCoverSettingsSection';
@@ -66,6 +66,7 @@ const defaults: SystemSettings = {
   heroCover: { ...DEFAULT_HERO_COVER_SETTINGS },
   loginProviders: { ...DEFAULT_LOGIN_PROVIDERS },
   psuNetworkAccess: { ...DEFAULT_PSU_NETWORK_ACCESS },
+  transcriptSystemEnabled: true,
 };
 
 const MicrosoftMiniIcon = () => (
@@ -207,10 +208,12 @@ export default function SystemSettingsPanel({ currentAdmin }: Props) {
         heroCover: normalizedHero,
         loginProviders: normalizedProviders,
         psuNetworkAccess: normalizedPsu,
+        transcriptSystemEnabled: settings.transcriptSystemEnabled !== false,
       };
 
       await updateSystemSettings(patch);
       setCachedLoginProviders(normalizedProviders);
+      setCachedTranscriptSystemEnabled(settings.transcriptSystemEnabled !== false);
 
       // ล้างแคชหน้าแรก/หน้ากิจกรรมทันทีเพื่อให้ปกและสถานะปิดปรับปรุงแสดงผลโดยไม่ต้องรอครบ 60 วินาที
       await triggerPublicRevalidate();
@@ -276,6 +279,32 @@ export default function SystemSettingsPanel({ currentAdmin }: Props) {
             onChange={(heroCover) => setSettings((s) => ({ ...s, heroCover }))}
             onNotice={setMsg}
           />
+
+          <Separator />
+
+          {/* Transcript System Global Toggle */}
+          <div className="space-y-3">
+            <div className="flex items-center gap-2">
+              <GraduationCap className="h-5 w-5 text-primary" />
+              <h3 className="font-semibold">ระบบทรานสคริปต์กิจกรรม (/transcript)</h3>
+            </div>
+            <label className="flex items-center justify-between gap-4 rounded-xl border border-border bg-muted/25 px-4 py-3 cursor-pointer">
+              <div>
+                <p className="text-sm font-semibold text-foreground">
+                  เปิดใช้งานหน้าตรวจสอบทรานสคริปต์สำหรับนักศึกษา
+                </p>
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  เมื่อปิด เมนู “ทรานสคริปต์” จะซ่อนจากหน้าเว็บและนักศึกษาจะไม่สามารถเข้าดูหน้า /transcript ได้ (แอดมินยังเตรียมรายชื่อในระบบหลังบ้านได้ตามปกติ)
+                </p>
+              </div>
+              <Switch
+                checked={settings.transcriptSystemEnabled !== false}
+                onCheckedChange={(checked) =>
+                  setSettings((s) => ({ ...s, transcriptSystemEnabled: checked }))
+                }
+              />
+            </label>
+          </div>
 
           <Separator />
 

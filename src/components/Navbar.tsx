@@ -182,7 +182,7 @@ const Navbar: React.FC = () => {
   const feedProps = user
     ? { feed: myNotifs.items, feedUnread: myNotifs.unread, onClose: () => void myNotifs.markRead() }
     : {};
-  const { providers: loginProviders } = useLoginProviders();
+  const { providers: loginProviders, transcriptSystemEnabled } = useLoginProviders();
   const lastLoginAccount = useLastLoginAccount('user');
   const eligibleLastLogin = isLastAccountEligible(lastLoginAccount, {
     providers: loginProviders,
@@ -281,14 +281,18 @@ const Navbar: React.FC = () => {
       motion: 'wiggle',
       match: (p: string) => p.startsWith('/signup') || p.startsWith('/card/'),
     },
-    {
-      label: 'ทรานสคริปต์',
-      path: '/transcript',
-      icon: GraduationCap,
-      activeIcon: GraduationCap,
-      motion: 'rise',
-      match: (p: string) => p.startsWith('/transcript'),
-    },
+    ...(transcriptSystemEnabled
+      ? [
+          {
+            label: 'ทรานสคริปต์',
+            path: '/transcript',
+            icon: GraduationCap,
+            activeIcon: GraduationCap,
+            motion: 'rise' as IconMotion,
+            match: (p: string) => p.startsWith('/transcript'),
+          },
+        ]
+      : []),
   ];
 
   // ตัวไฮไลต์เลื่อนตามเมนูที่เลือก (วัดตำแหน่งจริงของลิงก์)
@@ -453,12 +457,14 @@ const Navbar: React.FC = () => {
             <span className="font-medium">ประวัติการลงทะเบียน</span>
           </Link>
         </DropdownMenuItem>
-        <DropdownMenuItem asChild className="cursor-pointer py-3">
-          <Link href="/transcript" className="flex items-center gap-2">
-            <GraduationCap className="h-4 w-4 text-primary" />
-            <span className="font-medium">ทรานสคริปต์กิจกรรม</span>
-          </Link>
-        </DropdownMenuItem>
+        {transcriptSystemEnabled && (
+          <DropdownMenuItem asChild className="cursor-pointer py-3">
+            <Link href="/transcript" className="flex items-center gap-2">
+              <GraduationCap className="h-4 w-4 text-primary" />
+              <span className="font-medium">ทรานสคริปต์กิจกรรม</span>
+            </Link>
+          </DropdownMenuItem>
+        )}
         {currentAdmin && (
           <DropdownMenuItem asChild className="cursor-pointer py-3">
             <Link href="/admin" className="flex items-center gap-2">

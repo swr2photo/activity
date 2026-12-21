@@ -156,7 +156,7 @@ function HistoryPageSkeleton() {
 
 const MyHistoryPage: React.FC = () => {
   const { user, userData, loading: authLoading, login: userLogin, loginWithGoogle } = useAuth();
-  const { providers: loginProviders } = useLoginProviders();
+  const { providers: loginProviders, transcriptSystemEnabled } = useLoginProviders();
   const alertDialog = useAlertDialog();
 
   const [records, setRecords] = useState<RegistrationRecord[]>([]);
@@ -512,17 +512,19 @@ const MyHistoryPage: React.FC = () => {
               </div>
             </div>
             <div className="flex items-center gap-1.5 shrink-0">
-              <Button
-                asChild
-                variant="outline"
-                size="sm"
-                className="h-[34px] rounded-[10px] gap-1.5 border-[var(--page-border)] bg-[var(--page-card)] text-xs font-bold"
-              >
-                <Link href="/transcript">
-                  <GraduationCap className="size-3.5 text-primary" />
-                  <span className="hidden sm:inline">ทรานสคริปต์</span>
-                </Link>
-              </Button>
+              {transcriptSystemEnabled && (
+                <Button
+                  asChild
+                  variant="outline"
+                  size="sm"
+                  className="h-[34px] rounded-[10px] gap-1.5 border-[var(--page-border)] bg-[var(--page-card)] text-xs font-bold"
+                >
+                  <Link href="/transcript">
+                    <GraduationCap className="size-3.5 text-primary" />
+                    <span className="hidden sm:inline">ทรานสคริปต์</span>
+                  </Link>
+                </Button>
+              )}
               <Button asChild variant="outline" size="icon" className="shrink-0 border-[var(--page-border)] bg-[var(--page-card)]" aria-label="กลับหน้าแรก">
                 <Link href="/">
                   <HistoryIcon.Back />

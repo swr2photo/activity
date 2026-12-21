@@ -1,7 +1,7 @@
 // src/components/admin/SurveyResultsPanel.tsx
 'use client';
 
-import React, { useEffect, useMemo, useState, useCallback } from 'react';
+import React, { useEffect, useMemo, useState, useCallback, useDeferredValue } from 'react';
 import {
   ClipboardCheck,
   RefreshCw,
@@ -33,6 +33,7 @@ import {
   AlertTriangle,
   ExternalLink,
   CheckCircle2,
+  MoreHorizontal,
 } from 'lucide-react';
 import {
   collection,
@@ -68,6 +69,13 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Progress } from '@/components/ui/progress';
 import { CustomSelect } from '@/components/ui/custom-select';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { cn } from '@/lib/utils';
 import { useConfirm } from '@/components/providers/ConfirmDialogProvider';
 import {
@@ -258,7 +266,11 @@ const SurveyResultsPanel: React.FC<Props> = ({ currentAdmin }) => {
     () => allActivities.find((a) => a.id === selectedId) || null,
     [allActivities, selectedId]
   );
-  const questions: SurveyQuestion[] = selectedActivity?.surveyConfig?.questions ?? [];
+  const questions: SurveyQuestion[] = useMemo(
+    () => selectedActivity?.surveyConfig?.questions ?? [],
+    [selectedActivity?.surveyConfig?.questions]
+  );
+  const deferredSearchText = useDeferredValue(searchText);
 
   // ซิงก์ค่าในช่องลิงก์ชีตตามกิจกรรมที่เลือก
   useEffect(() => {
@@ -840,8 +852,8 @@ const SurveyResultsPanel: React.FC<Props> = ({ currentAdmin }) => {
 
   /* ---------- ค้นหารายคน ---------- */
   const filteredResponses = useMemo(() => {
-    if (!searchText.trim()) return responses;
-    const s = searchText.toLowerCase();
+    if (!deferredSearchText.trim()) return responses;
+    const s = deferredSearchText.toLowerCase();
     return responses.filter((r) => {
       const p = profiles[r.userId];
       return (
@@ -855,7 +867,7 @@ const SurveyResultsPanel: React.FC<Props> = ({ currentAdmin }) => {
         )
       );
     });
-  }, [responses, profiles, searchText]);
+  }, [responses, profiles, deferredSearchText]);
 
   const totalPages = Math.max(1, Math.ceil(filteredResponses.length / PAGE_SIZE));
   const safePage = Math.min(page, totalPages);
@@ -1238,7 +1250,7 @@ const SurveyResultsPanel: React.FC<Props> = ({ currentAdmin }) => {
           </div>
         </div>
 
-        {/* Row 2: Action Toolbar (wraps cleanly, never crushes selector or overflows screen) */}
+        {/* Row 2: Clean Grouped Action Toolbar (4 focused controls instead of 9 scattered buttons) */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-3">
           <div className="flex flex-wrap items-center gap-2 min-w-0">
             <Button
@@ -1268,78 +1280,109 @@ const SurveyResultsPanel: React.FC<Props> = ({ currentAdmin }) => {
                 {hasResponseSheet ? 'ซิงก์/แก้ชีตคำตอบ' : 'แนบชีตคำตอบ (ฟอร์มปิด)'}
               </Button>
             )}
-            {canMutateSurvey && unsyncedExternalCount > 0 && (
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={retryExternalSync}
-                disabled={retryExternalBusy || loading}
-                className="h-9 rounded-xl gap-1.5 text-xs border-amber-500/40 text-amber-700 hover:bg-amber-500/10 dark:text-amber-300"
-              >
-                {retryExternalBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
-                ส่งต่อ Google Form ซ้ำ ({unsyncedExternalCount})
-              </Button>
-            )}
-            {canMutateSurvey && pendingUsers.length > 0 && (
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={handleSendNudge}
-                disabled={nudgeBusy || loading}
-                className="h-9 rounded-xl gap-1.5 text-xs border-sky-500/40 text-sky-700 hover:bg-sky-500/10 dark:text-sky-300"
-              >
-                {nudgeBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <BellRing className="h-3.5 w-3.5" />}
-                ทวงแบบประเมิน ({pendingUsers.length})
-              </Button>
-            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2 min-w-0">
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={handlePrintPdfReport}
-              disabled={responses.length === 0 || bulkBusy || !selectedActivity}
-              className="h-9 rounded-xl gap-1.5 text-xs"
-            >
-              <Printer className="h-3.5 w-3.5" />
-              รายงาน PDF
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={handleDownloadWordReport}
-              disabled={responses.length === 0 || bulkBusy || !selectedActivity}
-              className="h-9 rounded-xl gap-1.5 text-xs"
-            >
-              <FileText className="h-3.5 w-3.5" />
-              Word (.doc)
-            </Button>
-            <Button
-              size="sm"
-              onClick={exportCSV}
-              disabled={filteredResponses.length === 0 || bulkBusy}
-              className="h-9 rounded-xl gap-1.5 text-xs bg-emerald-600 hover:bg-emerald-700 text-white"
-            >
-              <Download className="h-3.5 w-3.5" />
-              <span>ส่งออก CSV</span>
-              {selectedIds.length > 0 && (
-                <span className="rounded-full bg-white/25 px-1.5 py-0.5 text-[10px]">
-                  {selectedIds.length}
-                </span>
-              )}
-            </Button>
-            {canMutateSurvey && (
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={resetAllResponses}
-                disabled={responses.length === 0 || loading || bulkBusy || !selectedActivity}
-                className="h-9 rounded-xl gap-1.5 text-xs border-rose-200 dark:border-rose-900 text-rose-700 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40"
-              >
-                <RotateCcw className={cn('h-3.5 w-3.5', bulkBusy && 'animate-spin')} />
-                ลบทั้งหมด
-              </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  size="sm"
+                  disabled={responses.length === 0 || bulkBusy || !selectedActivity}
+                  className="h-9 rounded-xl gap-1.5 text-xs bg-emerald-600 hover:bg-emerald-700 text-white font-semibold"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span>ส่งออก & รายงาน</span>
+                  {selectedIds.length > 0 && (
+                    <span className="rounded-full bg-white/25 px-1.5 py-0.5 text-[10px]">
+                      {selectedIds.length}
+                    </span>
+                  )}
+                  <ChevronDown className="h-3.5 w-3.5 opacity-80" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-56 rounded-xl">
+                <DropdownMenuItem
+                  onClick={handlePrintPdfReport}
+                  disabled={responses.length === 0}
+                  className="cursor-pointer gap-2 py-2.5 text-xs"
+                >
+                  <Printer className="h-4 w-4 text-muted-foreground" />
+                  <span>รายงานทางการ PDF (ขาว-ดำ)</span>
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onClick={handleDownloadWordReport}
+                  disabled={responses.length === 0}
+                  className="cursor-pointer gap-2 py-2.5 text-xs"
+                >
+                  <FileText className="h-4 w-4 text-muted-foreground" />
+                  <span>รายงานทางการ Word (.doc)</span>
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  onClick={exportCSV}
+                  disabled={filteredResponses.length === 0}
+                  className="cursor-pointer gap-2 py-2.5 text-xs"
+                >
+                  <Download className="h-4 w-4 text-emerald-600" />
+                  <span>
+                    ส่งออกตาราง CSV{selectedIds.length > 0 ? ` (${selectedIds.length} รายการ)` : ''}
+                  </span>
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+
+            {canMutateSurvey && selectedActivity && (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={loading || bulkBusy || retryExternalBusy || nudgeBusy}
+                    className="h-9 rounded-xl gap-1.5 text-xs"
+                  >
+                    {retryExternalBusy || nudgeBusy ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <MoreHorizontal className="h-4 w-4" />
+                    )}
+                    <span>จัดการเพิ่มเติม</span>
+                    {(unsyncedExternalCount > 0 || pendingUsers.length > 0) && (
+                      <span className="rounded-full bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-300">
+                        {unsyncedExternalCount + pendingUsers.length}
+                      </span>
+                    )}
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-64 rounded-xl">
+                  {unsyncedExternalCount > 0 && (
+                    <DropdownMenuItem
+                      onClick={() => void retryExternalSync()}
+                      className="cursor-pointer gap-2 py-2.5 text-xs"
+                    >
+                      <Send className="h-4 w-4 text-amber-600" />
+                      <span>ส่งต่อ Google Form ซ้ำ ({unsyncedExternalCount})</span>
+                    </DropdownMenuItem>
+                  )}
+                  {pendingUsers.length > 0 && (
+                    <DropdownMenuItem
+                      onClick={() => void handleSendNudge()}
+                      className="cursor-pointer gap-2 py-2.5 text-xs"
+                    >
+                      <BellRing className="h-4 w-4 text-sky-600" />
+                      <span>ทวงแบบประเมินผู้ยังไม่ทำ ({pendingUsers.length} คน)</span>
+                    </DropdownMenuItem>
+                  )}
+                  {(unsyncedExternalCount > 0 || pendingUsers.length > 0) && <DropdownMenuSeparator />}
+                  <DropdownMenuItem
+                    onClick={() => void resetAllResponses()}
+                    disabled={responses.length === 0}
+                    className="cursor-pointer gap-2 py-2.5 text-xs text-rose-600 focus:text-rose-600"
+                  >
+                    <RotateCcw className="h-4 w-4" />
+                    <span>ลบคำตอบทั้งหมด ({responses.length})</span>
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
             )}
           </div>
         </div>

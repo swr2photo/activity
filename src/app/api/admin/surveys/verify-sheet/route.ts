@@ -500,68 +500,89 @@ export async function POST(req: NextRequest) {
     if (body?.importResponses === true && targetRows.length > 0) {
       const nowIso = new Date().toISOString();
       const prevExt = updatedSurveyConfig?.externalForm || cfg?.externalForm;
-      for (const row of targetRows) {
-        const metaPayload = {
-          department: row.department,
-          email: row.email,
-          externalMode: prevExt?.mode || 'direct_gate',
-          externalProvider: prevExt?.provider || 'google_forms',
-          externalUrl: prevExt?.formUrl || '',
-          sheetVerified: true,
-          importedFromSheet: true,
-          sheetRowNumber: row.rowNumber,
-          sheetSpreadsheetId: full.spreadsheetId,
-          sheetMatchedBy: row.matchedBy,
-          importedByAdmin: admin.email,
-          importedAt: nowIso,
-          externalSync: {
-            status: 'confirmed',
-            provider: prevExt?.provider || 'google_forms',
-            syncedAt: nowIso,
-          },
-        };
-        try {
-          const res = (await sql`
-            insert into survey_responses (
-              id, activity_id, activity_code, activity_name,
-              user_id, email, student_id, user_name,
-              answers, other_answers, meta, submitted_at
-            ) values (
-              ${randomUUID()},
-              ${String(act.id)},
-              ${String(act.activity_code)},
-              ${String(act.activity_name || activityCode)},
-              ${row.userId},
-              ${row.email},
-              ${row.studentId},
-              ${row.userName},
-              ${JSON.stringify(row.answers)}::jsonb,
-              '{}'::jsonb,
-              ${JSON.stringify(metaPayload)}::jsonb,
-              ${row.submittedAt ? row.submittedAt.toISOString() : nowIso}::timestamptz
-            )
-            on conflict (activity_code, user_id) do update set
-              email = coalesce(nullif(excluded.email, ''), survey_responses.email),
-              student_id = coalesce(nullif(excluded.student_id, ''), survey_responses.student_id),
-              user_name = coalesce(nullif(excluded.user_name, ''), survey_responses.user_name),
-              answers = excluded.answers,
-              meta = coalesce(survey_responses.meta, '{}'::jsonb) || excluded.meta,
-              submitted_at = coalesce(excluded.submitted_at, survey_responses.submitted_at)
-            where survey_responses.answers = '{}'::jsonb
-               or coalesce(survey_responses.meta->>'importedFromSheet', '') = 'true'
-            returning (xmax = 0) as inserted
-          `) as Array<{ inserted?: boolean }>;
+      const CHUNK = 200;
 
-          if (res.length === 0) {
-            skippedExistingNative++;
-          } else if (res[0].inserted) {
-            imported++;
-          } else {
-            updated++;
-          }
-        } catch {
-          skippedExistingNative++;
+      for (let i = 0; i < targetRows.length; i += CHUNK) {
+        const chunk = targetRows.slice(i, i + CHUNK);
+        const ids = chunk.map(() => randomUUID());
+        const uids = chunk.map((r) => r.userId);
+        const emails = chunk.map((r) => r.email);
+        const sids = chunk.map((r) => r.studentId);
+        const names = chunk.map((r) => r.userName);
+        const answersArr = chunk.map((r) => JSON.stringify(r.answers));
+        const metasArr = chunk.map((row) =>
+          JSON.stringify({
+            department: row.department,
+            email: row.email,
+            externalMode: prevExt?.mode || 'direct_gate',
+            externalProvider: prevExt?.provider || 'google_forms',
+            externalUrl: prevExt?.formUrl || '',
+            sheetVerified: true,
+            importedFromSheet: true,
+            sheetRowNumber: row.rowNumber,
+            sheetSpreadsheetId: full.spreadsheetId,
+            sheetMatchedBy: row.matchedBy,
+            importedByAdmin: admin.email,
+            importedAt: nowIso,
+            externalSync: {
+              status: 'confirmed',
+              provider: prevExt?.provider || 'google_forms',
+              syncedAt: nowIso,
+            },
+          })
+        );
+        const submittedArr = chunk.map((r) => (r.submittedAt ? r.submittedAt.toISOString() : nowIso));
+
+        const res = (await sql`
+          insert into survey_responses (
+            id, activity_id, activity_code, activity_name,
+            user_id, email, student_id, user_name,
+            answers, other_answers, meta, submitted_at
+          )
+          select
+            t.id,
+            ${String(act.id)},
+            ${String(act.activity_code)},
+            ${String(act.activity_name || activityCode)},
+            t.user_id,
+            t.email,
+            t.student_id,
+            t.user_name,
+            t.answers::jsonb,
+            '{}'::jsonb,
+            t.meta::jsonb,
+            t.submitted_at::timestamptz
+          from unnest(
+            ${ids}::text[],
+            ${uids}::text[],
+            ${emails}::text[],
+            ${sids}::text[],
+            ${names}::text[],
+            ${answersArr}::text[],
+            ${metasArr}::text[],
+            ${submittedArr}::text[]
+          ) as t(id, user_id, email, student_id, user_name, answers, meta, submitted_at)
+          on conflict (activity_code, user_id) do update set
+            email = coalesce(nullif(excluded.email, ''), survey_responses.email),
+            student_id = coalesce(nullif(excluded.student_id, ''), survey_responses.student_id),
+            user_name = coalesce(nullif(excluded.user_name, ''), survey_responses.user_name),
+            answers = excluded.answers,
+            meta = coalesce(survey_responses.meta, '{}'::jsonb) || excluded.meta,
+            submitted_at = coalesce(excluded.submitted_at, survey_responses.submitted_at)
+          where survey_responses.answers = '{}'::jsonb
+             or coalesce(survey_responses.meta->>'importedFromSheet', '') = 'true'
+          returning (xmax = 0) as inserted
+        `) as Array<{ inserted?: boolean }>;
+
+        let chunkInserted = 0;
+        let chunkUpdated = 0;
+        for (const r of res) {
+          if (r.inserted) chunkInserted++;
+          else chunkUpdated++;
         }
+        imported += chunkInserted;
+        updated += chunkUpdated;
+        skippedExistingNative += Math.max(0, chunk.length - res.length);
       }
     }
 
