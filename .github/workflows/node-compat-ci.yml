@@ -1,0 +1,94 @@
+name: Node.js Compatibility & Benchmark CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: node-compat-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  stable-node-26:
+    name: Stable (Node 26)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 26
+        uses: actions/setup-node@v4
+        with:
+          node-version: '26'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: TypeScript typecheck
+        run: npx tsc --noEmit
+
+      - name: Run unit tests
+        run: npm test
+
+      - name: Run runtime benchmark (Node 26)
+        run: node scripts/bench-node-versions.mjs --single --markdown >> "$GITHUB_STEP_SUMMARY"
+
+  compat-node-27-alpha:
+    name: Experimental Compat (Node 27.0.0-alpha.0.5.0 · Non-blocking)
+    runs-on: ubuntu-latest
+    # Non-blocking: ทดสอบความเข้ากันได้และวัดผลคู่ขนานโดยไม่บล็อกการ merge หรือ deploy
+    continue-on-error: true
+    env:
+      NODE_ALPHA_VERSION: '27.0.0-alpha.0.5.0'
+      NODE_ALPHA_SHA256: '96b52475cacb077d556c1a9669d7b5a5bd7ca61589520df18716d47a8db9c812'
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Node.js v27.0.0-alpha.0.5.0 (verified SHA-256)
+        run: |
+          set -euo pipefail
+          ARCHIVE="node-v${NODE_ALPHA_VERSION}-linux-x64.tar.xz"
+          URL="https://nodejs.org/dist/v${NODE_ALPHA_VERSION}/${ARCHIVE}"
+          curl -fsSL "$URL" -o "/tmp/${ARCHIVE}"
+          echo "${NODE_ALPHA_SHA256}  /tmp/${ARCHIVE}" | sha256sum -c -
+          mkdir -p "$HOME/.local/node-alpha"
+          tar -xJf "/tmp/${ARCHIVE}" -C "$HOME/.local/node-alpha" --strip-components=1
+          rm -f "/tmp/${ARCHIVE}"
+          echo "$HOME/.local/node-alpha/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/node-alpha/bin/node" -v
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: TypeScript typecheck (Node 27 alpha)
+        id: tsc
+        continue-on-error: true
+        run: npx tsc --noEmit
+
+      - name: Run unit tests (Node 27 alpha)
+        id: test
+        continue-on-error: true
+        run: npm test
+
+      - name: Run runtime benchmark (Node 27 alpha)
+        id: bench
+        continue-on-error: true
+        run: node scripts/bench-node-versions.mjs --single --markdown >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publish non-blocking compatibility status
+        run: |
+          {
+            echo "### Node.js ${NODE_ALPHA_VERSION} Compatibility (Non-blocking)"
+            echo "- \`tsc --noEmit\`: **${{ steps.tsc.outcome }}**"
+            echo "- \`npm test\`: **${{ steps.test.outcome }}**"
+            echo "- \`benchmark\`: **${{ steps.bench.outcome }}**"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "${{ steps.tsc.outcome }}" != "success" ] || [ "${{ steps.test.outcome }}" != "success" ]; then
+            echo "::warning title=Node 27 Alpha Compat::Some checks failed on Node ${NODE_ALPHA_VERSION} (non-blocking)."
+            exit 1
+          fi
