@@ -13,8 +13,10 @@ import {
   FieldValue,
   getAdminAuth,
   getAdminDb,
+  getFirebaseProjectId,
   isFirebaseAdminConfigured,
 } from '@/lib/firebaseAdmin';
+import { fetchFirestoreDocViaRest } from '@/lib/firebaseJwtVerify';
 import { publishRealtime, RealtimeChannel } from '@/lib/realtime';
 import type { AdminDepartment } from '@/types/admin';
 import {
@@ -193,38 +195,18 @@ export async function syncAdminNotificationsFromFirestoreOnce(): Promise<void> {
 
 /**
  * อ่านข้อมูลแอดมินแบบเร็วที่สุด (Postgres < 1 ms)
- * หากไม่พบใน Postgres จะลองดึงจาก Firestore adminUsers/{uid} ให้อัตโนมัติแล้วเก็บเข้า Postgres ทันที (Zero-lockout)
+ * หากไม่พบใน Postgres จะลองดึงจาก Firestore adminUsers/{uid} (Admin SDK ก่อน แล้ว fallback ไป REST ด้วย ID token ของผู้ใช้)
+ * แล้วเก็บลง Postgres ทันที — กันล็อกเอาต์และกัน 500 แม้ Admin SDK มีปัญหาชั่วคราว
  */
-export async function getAdminUserFast(uid: string): Promise<AdminUserRecord | null> {
+export async function getAdminUserFast(
+  uid: string,
+  opts: { idToken?: string } = {}
+): Promise<AdminUserRecord | null> {
   const cleanUid = uid.trim();
   if (!cleanUid) return null;
 
-  if (isDbConfigured()) {
-    try {
-      const sql = await ensureAdminTables();
-      const row = await getAdminUserRow(sql, cleanUid);
-      if (row) return row;
-
-      // Fallback ไปตรวจ Firestore เฉพาะเมื่อยังไม่พบใน Postgres (เช่น เพิ่งสร้างหรือยังไม่ได้ sync)
-      if (isFirebaseAdminConfigured()) {
-        const snap = await getAdminDb().collection('adminUsers').doc(cleanUid).get();
-        if (snap.exists) {
-          const synced = await upsertAdminUserRow(sql, mapFirestoreAdminDoc(cleanUid, snap.data() || {}));
-          // ชวน sync แอดมินคนอื่นในเบื้องหลังด้วยหากยังไม่เคย sync
-          runInBackground(() => syncAdminUsersFromFirestoreOnce());
-          return synced;
-        }
-      }
-      return null;
-    } catch (err) {
-      console.warn('[adminStoreServer] Postgres admin lookup failed, falling back to Firestore:', err instanceof Error ? err.message : err);
-    }
-  }
-
-  if (isFirebaseAdminConfigured()) {
-    const snap = await getAdminDb().collection('adminUsers').doc(cleanUid).get();
-    if (!snap.exists) return null;
-    const mapped = mapFirestoreAdminDoc(cleanUid, snap.data() || {});
+  const toRecordFromFirestore = (d: Record<string, unknown>): AdminUserRecord => {
+    const mapped = mapFirestoreAdminDoc(cleanUid, d);
     const role = normalizeAdminRole(mapped.role);
     return {
       uid: cleanUid,
@@ -244,9 +226,60 @@ export async function getAdminUserFast(uid: string): Promise<AdminUserRecord | n
       createdAt: toIsoTimestamp(mapped.createdAt) ?? new Date().toISOString(),
       updatedAt: toIsoTimestamp(mapped.updatedAt) ?? new Date().toISOString(),
     };
+  };
+
+  let sql: SqlTag | null = null;
+  if (isDbConfigured()) {
+    try {
+      sql = await ensureAdminTables();
+      const row = await getAdminUserRow(sql, cleanUid);
+      if (row) return row;
+    } catch (err) {
+      console.warn('[adminStoreServer] Postgres admin lookup failed:', err instanceof Error ? err.message : err);
+      sql = null;
+    }
   }
 
-  return null;
+  let firestoreData: Record<string, unknown> | null = null;
+
+  if (isFirebaseAdminConfigured()) {
+    try {
+      const snap = await getAdminDb().collection('adminUsers').doc(cleanUid).get();
+      if (snap.exists) {
+        firestoreData = (snap.data() || {}) as Record<string, unknown>;
+      }
+    } catch (err) {
+      console.warn('[adminStoreServer] Admin SDK adminUsers lookup failed:', err instanceof Error ? err.message : err);
+    }
+  }
+
+  if (!firestoreData && opts.idToken) {
+    try {
+      const restDoc = await fetchFirestoreDocViaRest(
+        getFirebaseProjectId(),
+        'adminUsers',
+        cleanUid,
+        opts.idToken
+      );
+      if (restDoc) firestoreData = restDoc;
+    } catch (err) {
+      console.warn('[adminStoreServer] Firestore REST adminUsers lookup failed:', err instanceof Error ? err.message : err);
+    }
+  }
+
+  if (!firestoreData) return null;
+
+  if (sql) {
+    try {
+      const synced = await upsertAdminUserRow(sql, mapFirestoreAdminDoc(cleanUid, firestoreData));
+      runInBackground(() => syncAdminUsersFromFirestoreOnce());
+      return synced;
+    } catch (err) {
+      console.warn('[adminStoreServer] Postgres admin upsert failed:', err instanceof Error ? err.message : err);
+    }
+  }
+
+  return toRecordFromFirestore(firestoreData);
 }
 
 export async function listAdminUsersServer(

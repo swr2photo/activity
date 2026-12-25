@@ -5,12 +5,10 @@ import {
   isFirebaseAdminConfigured,
 } from './firebaseAdmin';
 import {
-  fetchFirestoreDocViaRest,
   verifyFirebaseIdTokenPublic,
   type VerifiedFirebaseToken,
 } from './firebaseJwtVerify';
 import { getAdminUserFast } from './adminStoreServer';
-import { isDbConfigured } from './db';
 import { effectivePermissions, type AdminPermission, type AdminRole } from '@/types/admin';
 
 export class ApiAuthError extends Error {
@@ -127,22 +125,11 @@ async function fetchAdminRecord(
   uid: string,
   opts: { rawToken: string; decodedToken: VerifiedFirebaseToken; email?: string }
 ): Promise<Record<string, unknown> | null> {
-  // 1) อ่านจาก Postgres ก่อน (< 1 ms บนฐาน) พร้อม auto-fallback Firestore เมื่อยังไม่พบ UID
-  if (isDbConfigured() || isFirebaseAdminConfigured()) {
-    const rec = await getAdminUserFast(uid);
-    if (rec) return rec as unknown as Record<string, unknown>;
-    if (isFirebaseAdminConfigured()) return null;
-  }
+  // 1) อ่านจาก Postgres ก่อน (< 1 ms บนฐาน) พร้อม auto-fallback Firestore (Admin SDK + REST ด้วย ID token)
+  const rec = await getAdminUserFast(uid, { idToken: opts.rawToken });
+  if (rec) return rec as unknown as Record<string, unknown>;
 
-  // 2) Fallback เมื่อไม่มีทั้ง DB และ Admin SDK → ใช้ Firestore REST API ด้วย ID token ของผู้ใช้
-  let restDoc: Record<string, unknown> | null = null;
-  try {
-    restDoc = await fetchFirestoreDocViaRest(getFirebaseProjectId(), 'adminUsers', uid, opts.rawToken);
-  } catch (err) {
-    console.warn('[apiAuth] Firestore REST admin lookup failed:', err instanceof Error ? err.message : err);
-  }
-  if (restDoc) return restDoc;
-
+  // 2) Fallback สุดท้าย: Custom Claims ที่ลงลายเซ็น RS256 โดย Firebase Auth (กรณี Admin SDK + REST ไม่พร้อมพร้อมกัน)
   if (
     opts.decodedToken.isActive === true &&
     typeof opts.decodedToken.role === 'string' &&
@@ -211,9 +198,13 @@ export async function verifyAdminToken(
   if (adminData?.isActive !== true) {
     adminCache.delete(uid);
     if (hasAdminSdk && decodedToken.isActive === true) {
-      getAdminAuth()
-        .setCustomUserClaims(uid, { role: null, department: null, isActive: false })
-        .catch(() => {});
+      try {
+        void getAdminAuth()
+          .setCustomUserClaims(uid, { role: null, department: null, isActive: false })
+          .catch(() => {});
+      } catch {
+        /* ignore Admin SDK init failure */
+      }
     }
     throw new ApiAuthError('Authentication failed: Admin account is not active', 403);
   }
@@ -227,9 +218,13 @@ export async function verifyAdminToken(
       decodedToken.department !== department ||
       decodedToken.isActive !== true)
   ) {
-    getAdminAuth()
-      .setCustomUserClaims(uid, { role, department, isActive: true })
-      .catch(() => {});
+    try {
+      void getAdminAuth()
+        .setCustomUserClaims(uid, { role, department, isActive: true })
+        .catch(() => {});
+    } catch {
+      /* ignore Admin SDK init failure */
+    }
   }
   // รวมสิทธิ์ย่อยที่ถูกครอบด้วยสิทธิ์หลัก (เช่น manage_activities → checkin_scan) — super_admin ได้ทุกสิทธิ์
   const permissions: AdminPermission[] = Array.from(effectivePermissions(role, adminData.permissions));

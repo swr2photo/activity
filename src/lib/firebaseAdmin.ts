@@ -12,20 +12,43 @@ import { getStorage } from 'firebase-admin/storage';
 
 type SA = { project_id?: string; client_email: string; private_key: string };
 
-function parseServiceAccount(raw?: string): SA {
+export function parseServiceAccount(raw?: string): SA {
   if (!raw) throw new Error('FIREBASE_SERVICE_ACCOUNT_KEY_JSON is missing');
-  
-  // รองรับทั้งแบบ JSON String และ Base64
-  const s = raw.trim();
-  const json = s.startsWith('{') ? s : Buffer.from(s, 'base64').toString('utf8');
-  const parsed = JSON.parse(json);
 
-  if (!parsed.client_email || !parsed.private_key) {
+  // รองรับทั้ง JSON ตรง, Base64 และกรณีไฟล์ .env ใส่ \" หรือห่อด้วยเครื่องหมายคำพูดซ้อนมา
+  let s = raw.trim();
+  if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
+    try {
+      const unwrapped = JSON.parse(s);
+      if (typeof unwrapped === 'string') {
+        s = unwrapped.trim();
+      } else {
+        s = s.slice(1, -1).trim();
+      }
+    } catch {
+      s = s.slice(1, -1).trim();
+    }
+  }
+  if (s.startsWith('{\\"')) {
+    try {
+      const unwrapped = JSON.parse(`"${s}"`);
+      if (typeof unwrapped === 'string') s = unwrapped.trim();
+    } catch {
+      s = s.replace(/\\"/g, '"');
+    }
+  }
+  const json = s.startsWith('{') ? s : Buffer.from(s, 'base64').toString('utf8');
+  let parsed = JSON.parse(json);
+  if (typeof parsed === 'string') {
+    parsed = JSON.parse(parsed);
+  }
+
+  if (!parsed || typeof parsed !== 'object' || !parsed.client_email || !parsed.private_key) {
     throw new Error('Invalid service account JSON');
   }
 
   // แก้ไข \n ใน private key
-  const private_key = parsed.private_key.replace(/\\n/g, '\n');
+  const private_key = String(parsed.private_key).replace(/\\n/g, '\n');
 
   return { project_id: parsed.project_id, client_email: parsed.client_email, private_key };
 }

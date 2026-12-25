@@ -7,13 +7,8 @@ import {
 } from '@/lib/adminStoreServer';
 import {
   getAdminAuth,
-  getFirebaseProjectId,
   isFirebaseAdminConfigured,
 } from '@/lib/firebaseAdmin';
-import { fetchFirestoreDocViaRest } from '@/lib/firebaseJwtVerify';
-import { isDbConfigured } from '@/lib/db';
-import { normalizeAdminPermissions, normalizeAdminRole } from '@/lib/adminStoreCore';
-import { normalizeDepartment } from '@/types/admin';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -25,40 +20,7 @@ export async function GET(req: NextRequest) {
   try {
     const user = await verifyUserToken(req);
 
-    let admin = await getAdminUserFast(user.uid);
-    if (!admin && !isDbConfigured() && !isFirebaseAdminConfigured()) {
-      const restDoc = await fetchFirestoreDocViaRest(
-        getFirebaseProjectId(),
-        'adminUsers',
-        user.uid,
-        user.rawToken
-      ).catch(() => null);
-      if (restDoc) {
-        const role = normalizeAdminRole(restDoc.role);
-        admin = {
-          uid: user.uid,
-          email: String(restDoc.email || user.email || ''),
-          displayName: String(restDoc.displayName || user.decodedToken.name || ''),
-          firstName: String(restDoc.firstName || ''),
-          lastName: String(restDoc.lastName || ''),
-          role,
-          department: normalizeDepartment(restDoc.department as string | undefined),
-          permissions: normalizeAdminPermissions(restDoc.permissions, role),
-          isActive: restDoc.isActive !== false,
-          createdBy: typeof restDoc.createdBy === 'string' ? restDoc.createdBy : undefined,
-          profileImage: typeof restDoc.profileImage === 'string' ? restDoc.profileImage : undefined,
-          profileImagePosX:
-            typeof restDoc.profileImagePosX === 'number' ? restDoc.profileImagePosX : undefined,
-          profileImagePosY:
-            typeof restDoc.profileImagePosY === 'number' ? restDoc.profileImagePosY : undefined,
-          lastLoginAt: typeof restDoc.lastLoginAt === 'string' ? restDoc.lastLoginAt : null,
-          createdAt:
-            typeof restDoc.createdAt === 'string' ? restDoc.createdAt : new Date().toISOString(),
-          updatedAt:
-            typeof restDoc.updatedAt === 'string' ? restDoc.updatedAt : new Date().toISOString(),
-        };
-      }
-    }
+    const admin = await getAdminUserFast(user.uid, { idToken: user.rawToken });
 
     if (!admin) {
       return NextResponse.json({ ok: false, code: 'NOT_ADMIN', error: 'NOT_ADMIN' }, { status: 403 });
@@ -66,9 +28,13 @@ export async function GET(req: NextRequest) {
     if (!admin.isActive) {
       invalidateAdminCache(user.uid);
       if (isFirebaseAdminConfigured() && user.decodedToken.isActive === true) {
-        getAdminAuth()
-          .setCustomUserClaims(user.uid, { role: null, department: null, isActive: false })
-          .catch(() => {});
+        try {
+          void getAdminAuth()
+            .setCustomUserClaims(user.uid, { role: null, department: null, isActive: false })
+            .catch(() => {});
+        } catch {
+          /* ignore Admin SDK init failure */
+        }
       }
       return NextResponse.json(
         { ok: false, code: 'ADMIN_DISABLED', error: 'ADMIN_DISABLED' },
@@ -82,13 +48,17 @@ export async function GET(req: NextRequest) {
         user.decodedToken.department !== admin.department ||
         user.decodedToken.isActive !== true)
     ) {
-      getAdminAuth()
-        .setCustomUserClaims(user.uid, {
-          role: admin.role,
-          department: admin.department,
-          isActive: true,
-        })
-        .catch(() => {});
+      try {
+        void getAdminAuth()
+          .setCustomUserClaims(user.uid, {
+            role: admin.role,
+            department: admin.department,
+            isActive: true,
+          })
+          .catch(() => {});
+      } catch {
+        /* ignore Admin SDK init failure */
+      }
     }
 
     return NextResponse.json({ ok: true, admin });
