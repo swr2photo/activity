@@ -1,7 +1,13 @@
 // src/lib/firebaseAdmin.ts
 import { applicationDefault, cert, getApp, getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
-import { FieldValue, Timestamp, getFirestore } from 'firebase-admin/firestore';
+import {
+  FieldValue,
+  Timestamp,
+  getFirestore,
+  initializeFirestore,
+  type Firestore,
+} from 'firebase-admin/firestore';
 import { getStorage } from 'firebase-admin/storage';
 
 type SA = { project_id?: string; client_email: string; private_key: string };
@@ -114,9 +120,25 @@ export function isFirebaseAdminConfigured(): boolean {
   return false;
 }
 
+const globalForFirebaseAdmin = globalThis as typeof globalThis & {
+  __activityAdminDb?: Firestore;
+};
+
 // Export functions to ensure initialization happens at runtime
-export function getAdminDb() {
-  return getFirestore(ensureApp());
+export function getAdminDb(): Firestore {
+  if (globalForFirebaseAdmin.__activityAdminDb) {
+    return globalForFirebaseAdmin.__activityAdminDb;
+  }
+  const app = ensureApp();
+  let db: Firestore;
+  try {
+    // ใช้ REST แทน gRPC เพื่อลดเวลา handshake/cold connect จากเซิร์ฟเวอร์ในไทยไปยัง Google Firestore
+    db = initializeFirestore(app, { preferRest: true });
+  } catch {
+    db = getFirestore(app);
+  }
+  globalForFirebaseAdmin.__activityAdminDb = db;
+  return db;
 }
 /** alias ของ getAdminDb (Firestore ฝั่งเซิร์ฟเวอร์) */
 export const getAdminFirestore = getAdminDb;

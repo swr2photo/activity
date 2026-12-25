@@ -1,7 +1,9 @@
 // src/app/api/invites/claim/route.ts
 import { NextRequest, NextResponse } from 'next/server';
 import { getAdminAuth, getAdminDb, FieldValue, Timestamp } from '@/lib/firebaseAdmin';
-import { verifyUserToken } from '@/lib/apiAuth';
+import { invalidateAdminCache, verifyUserToken } from '@/lib/apiAuth';
+import { createAdminUserServer, getAdminUserFast } from '@/lib/adminStoreServer';
+import { isDbConfigured } from '@/lib/db';
 import { ROLE_PERMISSIONS, type AdminRole } from '@/types/admin';
 
 export const runtime = 'nodejs';
@@ -21,17 +23,17 @@ export async function POST(req: NextRequest) {
 
     const db = getAdminDb();
     const adminRef = db.collection('adminUsers').doc(user.uid);
-    const existing = await adminRef.get();
-    if (existing.exists) {
-      const data = existing.data() || {};
-      if (data.isActive === false) {
+    const existingFast = await getAdminUserFast(user.uid);
+    if (existingFast) {
+      if (!existingFast.isActive) {
+        invalidateAdminCache(user.uid);
         await getAdminAuth()
           .setCustomUserClaims(user.uid, { role: null, department: null, isActive: false })
           .catch(() => {});
         return NextResponse.json({ ok: false, error: 'ADMIN_DISABLED' }, { status: 403 });
       }
-      const existingRole = data.role || 'viewer';
-      const existingDept = data.department || 'science_faculty';
+      const existingRole = existingFast.role || 'viewer';
+      const existingDept = existingFast.department || 'science_faculty';
       let claimsSynced = false;
       if (
         user.decodedToken.role !== existingRole ||
@@ -110,6 +112,27 @@ export async function POST(req: NextRequest) {
       updatedAt: FieldValue.serverTimestamp(),
     });
     await batch.commit();
+
+    // บันทึกลง Postgres ทันทีเพื่อให้ /api/admin/me และสิทธิ์แอดมินพร้อมใช้งานใน < 1 ms
+    if (isDbConfigured()) {
+      await createAdminUserServer({
+        uid: user.uid,
+        email,
+        displayName,
+        firstName: parts[0] || '',
+        lastName: parts.slice(1).join(' ') || '',
+        role,
+        department,
+        permissions,
+        isActive: true,
+        createdBy: inviteData.invitedByUid || 'system',
+        profileImage: authUser.photoURL || null,
+        lastLoginAt: new Date().toISOString(),
+      }).catch((err) => {
+        console.warn('[invites/claim] Postgres admin sync failed:', err);
+      });
+    }
+    invalidateAdminCache(user.uid);
 
     // ตั้ง Custom Claims ทันทีเพื่อลด Firestore rules get() reads
     try {

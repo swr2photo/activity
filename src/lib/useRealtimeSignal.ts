@@ -1,17 +1,17 @@
 'use client';
 
 /**
- * ฟังสัญญาณเรียลไทม์จาก realtimeSignals/{channel} (ดู src/lib/realtime.ts)
- * เมื่อข้อมูลฝั่งเซิร์ฟเวอร์เปลี่ยน → เรียก onSignal ทันที (ภายใน ~1 วินาที) แทนการ poll ทุก 15–30 วินาที
+ * ฟังสัญญาณเรียลไทม์จากเซิร์ฟเวอร์ (SSE /api/realtime บนฐาน, fallback เป็น Firestore onSnapshot บน Vercel)
+ * เมื่อข้อมูลฝั่งเซิร์ฟเวอร์เปลี่ยน → เรียก onSignal ทันที แทนการ poll ถี่ ๆ
  *
  * - รวมสัญญาณที่มาถี่ ๆ ให้ดึงข้อมูลไม่เกิน 1 ครั้งต่อ minGapMs + หน่วงสุ่มเล็กน้อย กันทุกเครื่องยิง API พร้อมกัน
  * - แท็บที่ซ่อนอยู่จะไม่ดึงข้อมูล แต่จำไว้แล้วดึงทันทีเมื่อกลับมาเปิด
- * - ยังมี poll สำรองช้า ๆ (fallbackMs) เผื่อเชื่อมต่อ Firestore ไม่ได้ (เช่น เครือข่ายบล็อก WebSocket)
- * - Firebase SDK โหลดแบบ dynamic import — ไม่เพิ่ม JS ตอนโหลดหน้าแรก
+ * - ยังมี poll สำรองช้า ๆ (fallbackMs) เผื่อการเชื่อมต่อหลุดชั่วคราว
  */
 import { useEffect, useRef, useState } from 'react';
+import { subscribeRealtimeChannels, type RealtimeStatus } from '@/lib/realtimeClient';
 
-export type RealtimeStatus = 'connecting' | 'live' | 'offline';
+export type { RealtimeStatus };
 
 type Options = {
   /** ปิดการฟังชั่วคราว (เช่น ยังไม่รู้ชื่อช่อง) */
@@ -50,8 +50,6 @@ export function useRealtimeSignal(
     let lastRun = 0;
     let timer: number | null = null;
     let dirty = false;
-    const unsubs: Array<() => void> = [];
-    const seen = new Set<string>();
 
     const fire = () => {
       timer = null;
@@ -70,37 +68,16 @@ export function useRealtimeSignal(
       timer = window.setTimeout(fire, wait);
     };
 
-    (async () => {
-      try {
-        const [{ doc, onSnapshot }, { db }] = await Promise.all([
-          import('firebase/firestore'),
-          import('@/lib/firebase'),
-        ]);
-        if (cancelled) return;
-        for (const ch of list) {
-          unsubs.push(
-            onSnapshot(
-              doc(db, 'realtimeSignals', ch),
-              (snap) => {
-                const v = Number(snap.get('v') ?? 0) || 0;
-                version = Math.max(version, v);
-                if (snap.metadata.fromCache) return;
-                setStatus('live');
-                // snapshot แรกจากเซิร์ฟเวอร์ = สถานะปัจจุบัน (ข้อมูลเพิ่งโหลดมาแล้ว) ไม่ต้องดึงซ้ำ
-                if (!seen.has(ch)) {
-                  seen.add(ch);
-                  return;
-                }
-                schedule();
-              },
-              () => setStatus('offline')
-            )
-          );
-        }
-      } catch {
-        setStatus('offline');
+    const unsub = subscribeRealtimeChannels(
+      list,
+      (v) => {
+        version = Math.max(version, v);
+        schedule();
+      },
+      (nextStatus) => {
+        if (!cancelled) setStatus(nextStatus);
       }
-    })();
+    );
 
     const onVisible = () => {
       if (document.visibilityState === 'visible' && dirty) schedule();
@@ -111,7 +88,7 @@ export function useRealtimeSignal(
       cancelled = true;
       if (timer !== null) window.clearTimeout(timer);
       document.removeEventListener('visibilitychange', onVisible);
-      unsubs.forEach((u) => u());
+      unsub();
       setStatus('connecting');
     };
   }, [key, enabled, minGapMs]);

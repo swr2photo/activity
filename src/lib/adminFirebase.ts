@@ -8,14 +8,10 @@ import {
   orderBy,
   doc,
   updateDoc,
-  deleteDoc,
   addDoc,
   serverTimestamp,
-  setDoc,
   getDoc,
-  onSnapshot,
   limit as qLimit,
-  deleteField,
   documentId,
   startAfter,
   getCountFromServer,
@@ -26,6 +22,8 @@ import {
 // ✅ ใช้ Absolute Import เพื่อป้องกัน Path Error
 import { adminDb as db, adminAuth as auth } from '@/lib/firebaseAdminClient';
 import { adminFetchJson } from '@/lib/adminApiClient';
+import { subscribeRealtimeChannels } from '@/lib/realtimeClient';
+import { RealtimeChannel } from '@/lib/realtimeChannels';
 import { saveLastLoginAccount } from '@/lib/lastLoginAccount';
 import {
   onAuthStateChanged,
@@ -92,34 +90,39 @@ const clampPercent = (v?: number) =>
 export const requireSuperAdmin = (admin?: { role?: AdminRole }) => admin?.role === 'super_admin';
 
 /* =========================
- * Admins (adminUsers)
+ * Admins (Postgres API /api/admin/admins)
  * ========================= */
+function mapApiAdminProfile(data: Record<string, unknown>): AdminProfile {
+  const rawRole = String(data.role || 'viewer');
+  const role = (rawRole === 'admin' ? 'department_admin' : rawRole) as AdminRole;
+  return {
+    uid: String(data.uid || ''),
+    email: String(data.email ?? ''),
+    displayName: String(data.displayName ?? ''),
+    firstName: String(data.firstName ?? ''),
+    lastName: String(data.lastName ?? ''),
+    role,
+    department: normalizeDepartment(typeof data.department === 'string' ? data.department : undefined),
+    permissions: Array.isArray(data.permissions)
+      ? (data.permissions as AdminPermission[])
+      : (ROLE_PERMISSIONS[role] ?? []),
+    isActive: data.isActive !== false,
+    createdAt: toDateSafe(data.createdAt) ?? new Date(),
+    updatedAt: toDateSafe(data.updatedAt) ?? new Date(),
+    createdBy: typeof data.createdBy === 'string' ? data.createdBy : undefined,
+    lastLoginAt: toDateSafe(data.lastLoginAt),
+    profileImage: typeof data.profileImage === 'string' ? data.profileImage : undefined,
+    profileImagePosX: typeof data.profileImagePosX === 'number' ? clampPercent(data.profileImagePosX) : undefined,
+    profileImagePosY: typeof data.profileImagePosY === 'number' ? clampPercent(data.profileImagePosY) : undefined,
+  };
+}
+
 // ดึงแอดมินทั้งหมด (แผน super_admin ใช้)
 export const getAllAdmins = async (): Promise<AdminProfile[]> => {
-  const snap = await getDocs(collection(db, 'adminUsers'));
-  return snap.docs.map((d) => {
-    const data = d.data() as any;
-    return {
-      uid: d.id,
-      email: data.email ?? '',
-      displayName: data.displayName ?? '',
-      firstName: data.firstName ?? '',
-      lastName: data.lastName ?? '',
-      role: data.role as AdminRole,
-      department: data.department as AdminDepartment,
-      permissions: Array.isArray(data.permissions)
-        ? (data.permissions as AdminPermission[])
-        : (ROLE_PERMISSIONS[data.role as AdminRole] ?? []),
-      isActive: data.isActive ?? true,
-      createdAt: toDateSafe(data.createdAt) ?? new Date(),
-      updatedAt: toDateSafe(data.updatedAt) ?? new Date(),
-      createdBy: data.createdBy,
-      lastLoginAt: toDateSafe(data.lastLoginAt),
-      profileImage: data.profileImage,
-      profileImagePosX: typeof data.profileImagePosX === 'number' ? clampPercent(data.profileImagePosX) : undefined,
-      profileImagePosY: typeof data.profileImagePosY === 'number' ? clampPercent(data.profileImagePosY) : undefined,
-    } as AdminProfile;
-  });
+  const res = await adminFetchJson<{ admins: Record<string, unknown>[] }>(
+    '/api/admin/admins?department=all'
+  );
+  return (res.admins || []).map(mapApiAdminProfile);
 };
 
 // ดึงแอดมินตามสังกัด
@@ -127,74 +130,75 @@ export const getAdminsByDepartment = async (
   department: AdminDepartment
 ): Promise<AdminProfile[]> => {
   if (department === 'all') return getAllAdmins();
-  const qy = query(collection(db, 'adminUsers'), where('department', '==', department));
-  const snap = await getDocs(qy);
-  return snap.docs.map((d) => {
-    const data = d.data() as any;
-    return {
-      uid: d.id,
-      email: data.email ?? '',
-      displayName: data.displayName ?? '',
-      firstName: data.firstName ?? '',
-      lastName: data.lastName ?? '',
-      role: data.role as AdminRole,
-      department: data.department as AdminDepartment,
-      permissions: Array.isArray(data.permissions)
-        ? (data.permissions as AdminPermission[])
-        : (ROLE_PERMISSIONS[data.role as AdminRole] ?? []),
-      isActive: data.isActive ?? true,
-      createdAt: toDateSafe(data.createdAt) ?? new Date(),
-      updatedAt: toDateSafe(data.updatedAt) ?? new Date(),
-      createdBy: data.createdBy,
-      lastLoginAt: toDateSafe(data.lastLoginAt),
-      profileImage: data.profileImage,
-      profileImagePosX: typeof data.profileImagePosX === 'number' ? clampPercent(data.profileImagePosX) : undefined,
-      profileImagePosY: typeof data.profileImagePosY === 'number' ? clampPercent(data.profileImagePosY) : undefined,
-    } as AdminProfile;
-  });
+  const res = await adminFetchJson<{ admins: Record<string, unknown>[] }>(
+    `/api/admin/admins?department=${encodeURIComponent(department)}`
+  );
+  return (res.admins || []).map(mapApiAdminProfile);
+};
+
+// ตรวจสอบแอดมินรายบุคคลจาก uid
+export const getAdminByUid = async (
+  uid: string
+): Promise<{ exists: boolean; admin: AdminProfile | null }> => {
+  const res = await adminFetchJson<{ exists: boolean; admin: Record<string, unknown> | null }>(
+    `/api/admin/admins/${encodeURIComponent(uid)}`
+  );
+  return {
+    exists: Boolean(res.exists),
+    admin: res.admin ? mapApiAdminProfile(res.admin) : null,
+  };
 };
 
 // สร้างแอดมิน (ต้องทราบ uid ของผู้ใช้ใน Auth)
 export const createAdminUser = async (
   profile: Omit<AdminProfile, 'createdAt' | 'updatedAt'> & { uid: string }
 ) => {
-  const ref = doc(db, 'adminUsers', profile.uid);
   const payload = stripUndefined({
     ...profile,
     permissions: Array.isArray(profile.permissions) ? profile.permissions : [],
-    profileImagePosX: clampPercent((profile as any).profileImagePosX),
-    profileImagePosY: clampPercent((profile as any).profileImagePosY),
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
+    profileImagePosX: clampPercent(profile.profileImagePosX),
+    profileImagePosY: clampPercent(profile.profileImagePosY),
   });
-  await setDoc(ref, payload, { merge: false });
+  await adminFetchJson('/api/admin/admins', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
 };
 
 // แก้ไขแอดมิน
 export const updateAdminUser = async (uid: string, data: Partial<AdminProfile>) => {
-  const ref = doc(db, 'adminUsers', uid);
-  const payload: Record<string, any> = {
+  const payload: Record<string, unknown> = stripUndefined({
     ...data,
-    profileImagePosX: clampPercent((data as any).profileImagePosX),
-    profileImagePosY: clampPercent((data as any).profileImagePosY),
-    updatedAt: serverTimestamp(),
-  };
+    profileImagePosX: clampPercent(data.profileImagePosX),
+    profileImagePosY: clampPercent(data.profileImagePosY),
+  });
 
   if ('permissions' in data) {
     payload.permissions = Array.isArray(data.permissions) ? data.permissions : [];
   }
 
-  // ถ้าจะลบรูป: ให้ลบฟิลด์ใน Firestore
+  // ส่ง null ชัดเจนเพื่อลบรูปโปรไฟล์ (ป้องกัน JSON.stringify ตัดคีย์ undefined ทิ้ง)
   if ('profileImage' in data && (data.profileImage === '' || data.profileImage === undefined)) {
-    payload.profileImage = deleteField();
+    payload.profileImage = null;
+  }
+  if ('profileImagePosX' in data && data.profileImagePosX === undefined) {
+    payload.profileImagePosX = null;
+  }
+  if ('profileImagePosY' in data && data.profileImagePosY === undefined) {
+    payload.profileImagePosY = null;
   }
 
-  await updateDoc(ref, stripUndefined(payload));
+  await adminFetchJson(`/api/admin/admins/${encodeURIComponent(uid)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
 };
 
 // ลบแอดมิน
 export const deleteAdminUser = async (uid: string) => {
-  await deleteDoc(doc(db, 'adminUsers', uid));
+  await adminFetchJson(`/api/admin/admins/${encodeURIComponent(uid)}`, {
+    method: 'DELETE',
+  });
 };
 
 /* =========================
@@ -452,27 +456,11 @@ export const subscribeActivities = (
   };
   activitySubscribers.add(listener);
 
-  // ฟังสัญญาณเรียลไทม์จาก realtimeSignals/activities (เมื่อแอดมินคนอื่นสร้าง/แก้/ลบ → อัปเดตทันที)
+  // ฟังสัญญาณเรียลไทม์ผ่าน SSE (/api/realtime, fallback เป็น Firestore บน Vercel)
   if (typeof window !== 'undefined') {
-    try {
-      let seenInitial = false;
-      unsubSignal = onSnapshot(
-        doc(db, 'realtimeSignals', 'activities'),
-        (snap) => {
-          if (snap.metadata.fromCache) return;
-          if (!seenInitial) {
-            seenInitial = true;
-            return;
-          }
-          scheduleFreshLoad();
-        },
-        () => {
-          /* fallback timer ด้านล่างจะทำงานแทนเมื่อเชื่อมต่อ Firestore ไม่ได้ */
-        }
-      );
-    } catch {
-      /* fallback timer ด้านล่างจะทำงานแทน */
-    }
+    unsubSignal = subscribeRealtimeChannels([RealtimeChannel.activities], () => {
+      scheduleFreshLoad();
+    });
   }
 
   const onVisible = () => {
@@ -1067,21 +1055,23 @@ export const activateUser = async (uid: string): Promise<void> => {
 };
 
 /* =========================
- * Logging (admin events)
+ * Logging (admin events — Postgres API /api/admin/logs + SSE)
  * ========================= */
 export const logAdminEvent = async (
   action: string,
-  meta: Record<string, any> = {},
-  actor?: { uid?: string; email?: string }
+  meta: Record<string, unknown> = {},
+  _actor?: { uid?: string; email?: string }
 ) => {
+  void _actor;
   try {
-    await addDoc(collection(db, 'logs'), {
-      action,               // e.g. 'LOGIN', 'LOGOUT', 'ADMIN_PROMOTE'
-      meta,                 // payload เพิ่มเติม
-      actorUid: actor?.uid ?? null,
-      actorEmail: actor?.email ?? null,
-      ua: typeof navigator !== 'undefined' ? navigator.userAgent : '',
-      at: serverTimestamp(),
+    if (!auth?.currentUser) return;
+    await adminFetchJson('/api/admin/logs', {
+      method: 'POST',
+      body: JSON.stringify({
+        action,
+        meta,
+        ua: typeof navigator !== 'undefined' ? navigator.userAgent : '',
+      }),
     });
   } catch (e) {
     console.warn('logAdminEvent failed:', e);
@@ -1092,47 +1082,91 @@ export const logAdminEvent = async (
 export interface AdminLogEntry {
   id: string;
   action: string;
-  meta?: Record<string, any>;
+  meta?: Record<string, unknown>;
   actorUid?: string | null;
   actorEmail?: string | null;
   ua?: string;
   at?: Date;
 }
 
+function mapApiLogRow(v: Record<string, unknown>): AdminLogEntry {
+  return {
+    id: String(v.id || ''),
+    action: String(v.action || ''),
+    meta: v.meta && typeof v.meta === 'object' ? (v.meta as Record<string, unknown>) : {},
+    actorUid: typeof v.actorUid === 'string' ? v.actorUid : null,
+    actorEmail: typeof v.actorEmail === 'string' ? v.actorEmail : null,
+    ua: String(v.ua || ''),
+    at: toDateSafe(v.at),
+  };
+}
+
 export async function getAdminLogs(max: number = 100): Promise<AdminLogEntry[]> {
-  const qy = query(collection(db, 'logs'), orderBy('at', 'desc'), qLimit(max));
-  const snap = await getDocs(qy);
-  return snap.docs.map((d) => {
-    const v = d.data() as any;
-    return {
-      id: d.id,
-      action: v.action || '',
-      meta: v.meta || {},
-      actorUid: v.actorUid ?? null,
-      actorEmail: v.actorEmail ?? null,
-      ua: v.ua || '',
-      at: toDateSafe(v.at),
-    } as AdminLogEntry;
-  });
+  const res = await adminFetchJson<{ logs: Record<string, unknown>[] }>(
+    `/api/admin/logs?limit=${encodeURIComponent(String(max))}`
+  );
+  return (res.logs || []).map(mapApiLogRow);
 }
 
 export function subscribeAdminLogs(cb: (rows: AdminLogEntry[]) => void, max: number = 100) {
-  const qy = query(collection(db, 'logs'), orderBy('at', 'desc'), qLimit(max));
-  return onSnapshot(qy, (snap) => {
-    const rows = snap.docs.map((d) => {
-      const v = d.data() as any;
-      return {
-        id: d.id,
-        action: v.action || '',
-        meta: v.meta || {},
-        actorUid: v.actorUid ?? null,
-        actorEmail: v.actorEmail ?? null,
-        ua: v.ua || '',
-        at: toDateSafe(v.at),
-      } as AdminLogEntry;
-    });
-    cb(rows);
-  });
+  let cancelled = false;
+  let timer: number | null = null;
+  let dirty = false;
+
+  const load = async () => {
+    try {
+      const rows = await getAdminLogs(max);
+      if (!cancelled) cb(rows);
+    } catch (err) {
+      console.warn('[subscribeAdminLogs] load failed:', err);
+    }
+  };
+
+  const scheduleLoad = () => {
+    if (cancelled || timer !== null) return;
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+      dirty = true;
+      return;
+    }
+    dirty = false;
+    timer = window.setTimeout(() => {
+      timer = null;
+      if (!cancelled) void load();
+    }, 350);
+  };
+
+  void load();
+
+  const unsubSignal =
+    typeof window !== 'undefined'
+      ? subscribeRealtimeChannels([RealtimeChannel.adminLogs], () => scheduleLoad())
+      : () => {};
+
+  const onVisible = () => {
+    if (typeof document !== 'undefined' && document.visibilityState === 'visible' && dirty) {
+      scheduleLoad();
+    }
+  };
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', onVisible);
+  }
+
+  const poll =
+    typeof window !== 'undefined'
+      ? window.setInterval(() => {
+          if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+            void load();
+          }
+        }, 120_000)
+      : null;
+
+  return () => {
+    cancelled = true;
+    unsubSignal();
+    if (timer !== null && typeof window !== 'undefined') window.clearTimeout(timer);
+    if (poll !== null && typeof window !== 'undefined') window.clearInterval(poll);
+    if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisible);
+  };
 }
 
 /* =========================
@@ -1315,10 +1349,48 @@ async function waitForAuthUser(): Promise<User | null> {
   });
 }
 
+async function fetchAdminMeFromApi(
+  user: User,
+  forceRefresh = false
+): Promise<{ status: 'ok'; admin: AdminProfile } | { status: 'not_admin' } | { status: 'disabled' } | { status: 'error' }> {
+  try {
+    const token = await user.getIdToken(forceRefresh);
+    const res = await fetch('/api/admin/me', {
+      headers: { Authorization: `Bearer ${token}` },
+      cache: 'no-store',
+    });
+    if (res.status === 401 && !forceRefresh) {
+      return fetchAdminMeFromApi(user, true);
+    }
+    const body = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      code?: string;
+      admin?: Record<string, unknown>;
+    };
+    if (res.ok && body.ok && body.admin) {
+      return { status: 'ok', admin: mapApiAdminProfile(body.admin) };
+    }
+    if (res.status === 403) {
+      if (body.code === 'ADMIN_DISABLED') return { status: 'disabled' };
+      return { status: 'not_admin' };
+    }
+    return { status: 'error' };
+  } catch {
+    return { status: 'error' };
+  }
+}
+
 export async function getCurrentAdmin(): Promise<AdminProfile | null> {
   try {
     const user = await waitForAuthUser();
     if (!user) return null;
+
+    const apiRes = await fetchAdminMeFromApi(user);
+    if (apiRes.status === 'ok') return apiRes.admin;
+    if (apiRes.status === 'disabled') throw new Error('ADMIN_DISABLED');
+    if (apiRes.status === 'not_admin') return null;
+
+    // Fallback ไป Firestore เฉพาะเมื่อเรียก API ไม่สำเร็จ (network/5xx)
     const { data } = await readAdminDoc(user.uid);
     if (!data) return null;
     if (data.isActive === false) throw new Error('ADMIN_DISABLED');
@@ -1371,87 +1443,64 @@ export async function signInAdmin(
   const cred = await signInWithPopup(auth, provider);
   const user = cred.user;
 
-  await user.getIdToken(true);
+  const idToken = await user.getIdToken(true);
+  let profile: AdminProfile | null = null;
 
-  const { data: existingData, ref: existingRef } = await readAdminDoc(user.uid);
-  let finalData = existingData;
-  let finalRef = existingRef;
+  // 1) ตรวจสิทธิ์ผ่าน /api/admin/me (Postgres < 1 ms บนฐาน — ไม่ต้องรอ Firestore client handshake)
+  const firstCheck = await fetchAdminMeFromApi(user);
+  if (firstCheck.status === 'ok') {
+    profile = firstCheck.admin;
+  } else if (firstCheck.status === 'disabled') {
+    await fbSignOut(auth);
+    throw new Error('ADMIN_DISABLED');
+  } else if (firstCheck.status === 'not_admin') {
+    // ลองรับคำเชิญแอดมินผ่าน Server API
+    const claimRes = await fetch('/api/invites/claim', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${idToken}` },
+    }).catch(() => null);
 
-  if (!existingData) {
-    // ตรวจสอบและรับสิทธิ์จากคำเชิญผ่าน Server API (Admin SDK) อย่างปลอดภัย
-    try {
-      const idToken = await user.getIdToken();
-      const res = await fetch('/api/invites/claim', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${idToken}`,
-        },
-      });
-      if (res.ok) {
-        // รีเฟรช token เพื่อรับ Custom Claims ใหม่ทันที
-        await user.getIdToken(true);
-        const { data: newlyCreatedData, ref: newlyCreatedRef } = await readAdminDoc(user.uid);
-        finalData = newlyCreatedData;
-        finalRef = newlyCreatedRef;
-      } else {
-        const body = await res.json().catch(() => ({}));
-        if (body?.error === 'ADMIN_DISABLED') {
-          await fbSignOut(auth);
-          throw new Error('ADMIN_DISABLED');
-        }
+    if (claimRes?.ok) {
+      await user.getIdToken(true);
+      const afterClaim = await fetchAdminMeFromApi(user);
+      if (afterClaim.status === 'ok') {
+        profile = afterClaim.admin;
+      } else if (afterClaim.status === 'disabled') {
+        await fbSignOut(auth);
+        throw new Error('ADMIN_DISABLED');
       }
-    } catch (e: any) {
-      if (e?.message === 'ADMIN_DISABLED') throw e;
+    } else if (claimRes) {
+      const body = await claimRes.json().catch(() => ({}));
+      if (body?.error === 'ADMIN_DISABLED') {
+        await fbSignOut(auth);
+        throw new Error('ADMIN_DISABLED');
+      }
     }
+  } else {
+    // Fallback กรณี /api/admin/me เกิด 5xx/network error → ใช้ Firestore ตรงแบบเดิม
+    const { data } = await readAdminDoc(user.uid);
+    if (data?.isActive === false) {
+      await fbSignOut(auth);
+      throw new Error('ADMIN_DISABLED');
+    }
+    if (data) profile = toAdminProfileFrom(user, data);
   }
 
-  if (!finalData) {
+  if (!profile) {
     await fbSignOut(auth);
     throw new Error('NOT_ADMIN');
   }
-  if (finalData.isActive === false) {
+  if (!profile.isActive) {
     await fbSignOut(auth);
     throw new Error('ADMIN_DISABLED');
   }
 
-  // ซิงค์ Custom Claims อัตโนมัติผ่าน Server API สำหรับแอดมินเดิม (รองรับ Spark Plan ที่ไม่มี Cloud Functions)
-  if (existingData) {
-    try {
-      const tokenRes = await user.getIdTokenResult();
-      const claims = tokenRes.claims || {};
-      if (
-        claims.isActive !== true ||
-        claims.role !== finalData.role ||
-        claims.department !== finalData.department
-      ) {
-        const res = await fetch('/api/invites/claim', {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${tokenRes.token}`,
-          },
-        });
-        if (res.ok) {
-          await user.getIdToken(true);
-        }
-      }
-    } catch {
-      /* best-effort claims sync */
-    }
-  }
+  // อัปเดต lastLoginAt ในเบื้องหลัง (ไม่บล็อกการเข้าหน้าหลัก)
+  void adminFetchJson('/api/admin/me', {
+    method: 'PATCH',
+    body: JSON.stringify({ touchLastLogin: true }),
+  }).catch(() => {});
 
-  try {
-    if (finalRef) {
-      await updateDoc(finalRef, stripUndefined({
-        lastLoginAt: serverTimestamp(),
-        email: user.email ?? (finalData as any).email ?? '',
-        updatedAt: serverTimestamp(),
-      }));
-    }
-  } catch (err) {
-    console.warn('signInAdmin write error:', err);
-  }
-
-  const profile = toAdminProfileFrom(user, finalData);
   saveLastLoginAccount(
     {
       provider: method,

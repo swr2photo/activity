@@ -435,6 +435,7 @@ function isAdminBypassPath(pathname: string): boolean {
     pathname.startsWith('/api/auth/') ||
     pathname.startsWith('/api/invites/') ||
     pathname === '/api/site-config' ||
+    pathname === '/api/realtime' ||
     pathname === '/api/dynamic-qr/current' ||
     pathname === '/api/places/search' ||
     pathname === '/api/ai-image' ||

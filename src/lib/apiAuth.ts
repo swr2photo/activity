@@ -1,7 +1,6 @@
 import { NextRequest } from 'next/server';
 import {
   getAdminAuth,
-  getAdminDb,
   getFirebaseProjectId,
   isFirebaseAdminConfigured,
 } from './firebaseAdmin';
@@ -10,6 +9,8 @@ import {
   verifyFirebaseIdTokenPublic,
   type VerifiedFirebaseToken,
 } from './firebaseJwtVerify';
+import { getAdminUserFast } from './adminStoreServer';
+import { isDbConfigured } from './db';
 import { effectivePermissions, type AdminPermission, type AdminRole } from '@/types/admin';
 
 export class ApiAuthError extends Error {
@@ -22,14 +23,37 @@ export class ApiAuthError extends Error {
 }
 
 type CachedAdmin = {
-  expiresAt: number;
-  data: Record<string, any>;
+  freshUntil: number;
+  staleUntil: number;
+  data: Record<string, unknown>;
 };
 
-// แคชข้อมูล admin ชั่วคราว 30 วินาทีในหน่วยความจำ ลดการยิง Firestore ซ้ำเมื่อ poll API
-const adminCache = new Map<string, CachedAdmin>();
-const ADMIN_CACHE_TTL_MS = 30_000;
-const adminInflight = new Map<string, Promise<CachedAdmin["data"] | null>>();
+// Stale-While-Revalidate cache:
+// - 0..60s: คืนทันที (0 ms)
+// - 60..300s: คืนค่าเดิมทันทีและรีเฟรชในเบื้องหลัง (ไม่บล็อกคำขอ)
+// - เมื่อแก้/ลบ/ปิดสิทธิ์แอดมิน API จะเรียก invalidateAdminCache(uid) เพื่อล้างทันที
+const globalForAdminCache = globalThis as typeof globalThis & {
+  __activityAdminAuthCache?: Map<string, CachedAdmin>;
+  __activityAdminAuthInflight?: Map<string, Promise<Record<string, unknown> | null>>;
+};
+
+const adminCache = (globalForAdminCache.__activityAdminAuthCache ??= new Map<string, CachedAdmin>());
+const adminInflight = (globalForAdminCache.__activityAdminAuthInflight ??= new Map<
+  string,
+  Promise<Record<string, unknown> | null>
+>());
+
+const ADMIN_FRESH_MS = 60_000;
+const ADMIN_STALE_MS = 300_000;
+
+/** ล้างแคชสิทธิ์แอดมินทันที (เรียกหลังสร้าง/แก้ไข/ปิดใช้งาน/ลบแอดมิน) */
+export function invalidateAdminCache(uid?: string) {
+  if (uid) {
+    adminCache.delete(uid);
+  } else {
+    adminCache.clear();
+  }
+}
 
 /**
  * ตรวจสอบว่าผู้ใช้เข้าสู่ระบบ (Firebase Auth) โดยไม่ต้องเป็น Admin
@@ -99,6 +123,67 @@ function trustedEmail(t: { email?: string; email_verified?: boolean; firebase?: 
   return undefined;
 }
 
+async function fetchAdminRecord(
+  uid: string,
+  opts: { rawToken: string; decodedToken: VerifiedFirebaseToken; email?: string }
+): Promise<Record<string, unknown> | null> {
+  // 1) อ่านจาก Postgres ก่อน (< 1 ms บนฐาน) พร้อม auto-fallback Firestore เมื่อยังไม่พบ UID
+  if (isDbConfigured() || isFirebaseAdminConfigured()) {
+    const rec = await getAdminUserFast(uid);
+    if (rec) return rec as unknown as Record<string, unknown>;
+    if (isFirebaseAdminConfigured()) return null;
+  }
+
+  // 2) Fallback เมื่อไม่มีทั้ง DB และ Admin SDK → ใช้ Firestore REST API ด้วย ID token ของผู้ใช้
+  let restDoc: Record<string, unknown> | null = null;
+  try {
+    restDoc = await fetchFirestoreDocViaRest(getFirebaseProjectId(), 'adminUsers', uid, opts.rawToken);
+  } catch (err) {
+    console.warn('[apiAuth] Firestore REST admin lookup failed:', err instanceof Error ? err.message : err);
+  }
+  if (restDoc) return restDoc;
+
+  if (
+    opts.decodedToken.isActive === true &&
+    typeof opts.decodedToken.role === 'string' &&
+    opts.decodedToken.role
+  ) {
+    return {
+      role: opts.decodedToken.role,
+      department: opts.decodedToken.department || 'science_faculty',
+      isActive: true,
+      email: opts.email,
+    };
+  }
+  return null;
+}
+
+function refreshAdminRecord(
+  uid: string,
+  opts: { rawToken: string; decodedToken: VerifiedFirebaseToken; email?: string }
+): Promise<Record<string, unknown> | null> {
+  let pending = adminInflight.get(uid);
+  if (!pending) {
+    pending = fetchAdminRecord(uid, opts)
+      .then((data) => {
+        const ts = Date.now();
+        if (data && data.isActive === true) {
+          adminCache.set(uid, {
+            data,
+            freshUntil: ts + ADMIN_FRESH_MS,
+            staleUntil: ts + ADMIN_STALE_MS,
+          });
+        } else {
+          adminCache.delete(uid);
+        }
+        return data;
+      })
+      .finally(() => adminInflight.delete(uid));
+    adminInflight.set(uid, pending);
+  }
+  return pending;
+}
+
 export async function verifyAdminToken(
   req: NextRequest,
   opts?: { requiredPermission?: AdminPermission; allowedRoles?: AdminRole[] }
@@ -107,51 +192,20 @@ export async function verifyAdminToken(
   const hasAdminSdk = isFirebaseAdminConfigured();
 
   const now = Date.now();
-  let adminData: Record<string, any> | undefined;
+  let adminData: Record<string, unknown> | undefined;
   const cached = adminCache.get(uid);
-  if (cached && cached.expiresAt > now) {
+  if (cached && cached.freshUntil > now) {
     adminData = cached.data;
-  } else if (hasAdminSdk) {
-    // หน้าแอดมินยิงหลายคำขอพร้อมกัน → ใช้การอ่าน Firestore ครั้งเดียวร่วมกัน (เดิมอ่านซ้ำทุกคำขอ)
-    let pending = adminInflight.get(uid);
-    if (!pending) {
-      pending = getAdminDb()
-        .collection('adminUsers')
-        .doc(uid)
-        .get()
-        .then((doc) => (doc.exists ? doc.data() || {} : null))
-        .finally(() => adminInflight.delete(uid));
-      adminInflight.set(uid, pending);
-    }
-    const data = await pending;
+  } else if (cached && cached.staleUntil > now) {
+    // SWR: คืนค่าเดิมทันทีและรีเฟรชในเบื้องหลัง (ถ้าสิทธิ์ถูกปิดจะถูกลบจากแคชทันที)
+    adminData = cached.data;
+    void refreshAdminRecord(uid, { rawToken, decodedToken, email }).catch(() => {});
+  } else {
+    const data = await refreshAdminRecord(uid, { rawToken, decodedToken, email });
     if (!data) {
       throw new ApiAuthError('Authentication failed: User is not an admin', 403);
     }
     adminData = data;
-    adminCache.set(uid, { data: adminData, expiresAt: now + ADMIN_CACHE_TTL_MS });
-  } else {
-    // ใช้ Firestore REST API ทางการด้วย verified Firebase ID Token ของผู้ใช้ (บังคับใช้ Firestore Rules จริง)
-    let restDoc: Record<string, unknown> | null = null;
-    try {
-      restDoc = await fetchFirestoreDocViaRest(getFirebaseProjectId(), 'adminUsers', uid, rawToken);
-    } catch (err) {
-      console.warn('[apiAuth] Firestore REST admin lookup failed:', err instanceof Error ? err.message : err);
-    }
-
-    if (restDoc) {
-      adminData = restDoc;
-    } else if (decodedToken.isActive === true && typeof decodedToken.role === 'string' && decodedToken.role) {
-      // Fallback: Custom Claims ที่ลงลายเซ็น RS256 โดย Firebase Auth
-      adminData = {
-        role: decodedToken.role,
-        department: decodedToken.department || 'science_faculty',
-        isActive: true,
-        email,
-      };
-    } else {
-      throw new ApiAuthError('Authentication failed: User is not an admin', 403);
-    }
-    adminCache.set(uid, { data: adminData, expiresAt: now + ADMIN_CACHE_TTL_MS });
   }
 
   if (adminData?.isActive !== true) {

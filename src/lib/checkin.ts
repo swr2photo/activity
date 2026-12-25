@@ -17,7 +17,7 @@ import { guessNicknameQuestionId, ROLE_LABEL } from '@/lib/eventCardDesign';
 import { formatAnswerForDisplay, type SurveyAnswerValue, type SurveyQuestion } from '@/lib/surveyModel';
 import { getEventCsNumbers } from '@/lib/eventMatch';
 import { publishRealtime, RealtimeChannel } from '@/lib/realtime';
-import { getAdminDb, FieldValue, isFirebaseAdminConfigured } from '@/lib/firebaseAdmin';
+import { recordAdminLogServer } from '@/lib/adminStoreServer';
 
 export type CheckinScope = { formId?: string | null; eventKey?: string | null };
 
@@ -154,16 +154,14 @@ function notifyBuddyPartners(appId: number) {
 }
 
 function audit(action: string, actor: Actor, meta: Record<string, unknown>) {
-  if (!isFirebaseAdminConfigured()) return;
   after(async () => {
     try {
-      await getAdminDb().collection('logs').add({
+      await recordAdminLogServer({
         action,
         meta,
         actorUid: actor.uid,
         actorEmail: actor.email ?? null,
         ua: 'server:checkin',
-        at: FieldValue.serverTimestamp(),
       });
     } catch (err) {
       console.warn('[checkin] audit log failed', (err as Error)?.message || err);

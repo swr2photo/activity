@@ -170,6 +170,7 @@ export function isAlwaysAllowedDuringMaintenance(pathname: string): boolean {
     pathname.startsWith('/api/cron/') ||
     pathname.startsWith('/api/webhooks/') ||
     pathname === '/api/site-config' ||
+    pathname === '/api/realtime' ||
     pathname === '/api/dynamic-qr/current' ||
     pathname === '/api/places/search' ||
     pathname === '/api/ai-image' ||

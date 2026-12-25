@@ -1,33 +1,29 @@
 /**
- * สัญญาณเรียลไทม์สำหรับข้อมูลที่อยู่ใน Neon (Postgres ไม่มี push ไปยังเบราว์เซอร์)
+ * สัญญาณเรียลไทม์สำหรับข้อมูลที่อยู่ใน Postgres
  *
- * หลังเขียนข้อมูลลง Neon สำเร็จ เซิร์ฟเวอร์จะ "เคาะ" เอกสาร realtimeSignals/{channel} ใน Firestore
- * (มีแค่ตัวนับ v + เวลา ไม่มีข้อมูลส่วนตัว) → หน้าที่เปิดอยู่ได้รับ push ทันทีผ่าน onSnapshot
- * แล้วดึงข้อมูลใหม่จาก API เอง (ดู src/lib/useRealtimeSignal.ts)
- *
- * - ทำงานหลังส่ง response แล้ว (after) จึงไม่ทำให้ API ช้าลง และไม่ทำให้คำขอล้มถ้า Firestore มีปัญหา
- * - รวมสัญญาณที่ถี่เกิน (เช่น มีคนสมัครพร้อมกันหลายร้อยคน) ให้เหลือไม่เกิน ~2 ครั้ง/วินาที/ช่อง/instance
- *   เพื่อไม่ชนข้อจำกัดการเขียนเอกสารเดียวของ Firestore
+ * - บนเซิร์ฟเวอร์แบบ long-lived (ฐาน / Node ปกติ): ส่งสัญญาณผ่าน in-process SSE bus (/api/realtime) ทันทีใน < 1 ms
+ *   โดยไม่ต้องยิง Firestore เลย
+ * - บน Vercel Serverless (VERCEL=1): เขียนเคาะ realtimeSignals/{channel} ใน Firestore ผ่าน after()
+ *   เพื่อให้ทุก instance กระจายสัญญาณไปยังเบราว์เซอร์ได้
  */
 import 'server-only';
 import { after } from 'next/server';
-import { FieldValue, getAdminDb } from '@/lib/firebaseAdmin';
+import { FieldValue, getAdminDb, isFirebaseAdminConfigured } from '@/lib/firebaseAdmin';
+import {
+  emitLocalRealtime,
+  getLocalRealtimeVersion,
+  isLocalRealtimeEnabled,
+  subscribeLocalRealtime,
+} from '@/lib/realtimeBus';
+import { REALTIME_COLLECTION, RealtimeChannel } from '@/lib/realtimeChannels';
 
-export const REALTIME_COLLECTION = 'realtimeSignals';
-
-/** ชื่อช่อง — ต้องตรงกับฝั่ง client */
-export const RealtimeChannel = {
-  /** รายการฟอร์มสมัคร (สร้าง/ลบ/เปิด-ปิด/จำนวนผู้สมัคร) — แบนเนอร์หน้าแรก + รายการฟอร์มของแอดมิน */
-  signupForms: 'signup-forms',
-  /** ฟอร์มเดียว: ใบสมัคร, ตั้งค่า, ผลจับคู่, บัตร/เช็กอิน */
-  signupForm: (formId: string) => `signup-form-${formId}`,
-  /** รายชื่อนักศึกษา (เพิ่ม/แก้/ลบ และการเข้าระบบครั้งแรก) */
-  roster: 'roster',
-  /** กิจกรรม (แอดมินสร้าง/แก้/ลบ) — หน้ากิจกรรมและหน้าลงทะเบียนโหลดใหม่ทันที */
-  activities: 'activities',
-  /** ผู้ลงทะเบียนของกิจกรรมเดียว — จอ QR หน้างานอัปเดตรายชื่อทันที */
-  activityRecords: (code: string) => `activity-records-${code.toUpperCase().replace(/[^A-Z0-9_-]/g, '_')}`,
-} as const;
+export {
+  REALTIME_COLLECTION,
+  RealtimeChannel,
+  getLocalRealtimeVersion,
+  isLocalRealtimeEnabled,
+  subscribeLocalRealtime,
+};
 
 const MIN_GAP_MS = 500;
 
@@ -36,7 +32,8 @@ const states = new Map<string, ChannelState>();
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-function signal(channel: string): Promise<void> {
+function signalFirestore(channel: string): Promise<void> {
+  if (!isFirebaseAdminConfigured()) return Promise.resolve();
   let s = states.get(channel);
   if (!s) {
     s = { last: 0, trailing: false, inflight: null };
@@ -73,8 +70,17 @@ function signal(channel: string): Promise<void> {
 export function publishRealtime(...channels: Array<string | null | undefined | false>) {
   const list = Array.from(new Set(channels.filter((c): c is string => typeof c === 'string' && c.length > 0)));
   if (!list.length) return;
+
+  // กระจายผ่าน SSE ภายในโปรเซสทันที (< 1 ms)
+  for (const ch of list) {
+    emitLocalRealtime(ch);
+  }
+
+  // บนฐาน/Node ปกติไม่จำเป็นต้องเขียน Firestore เลย (ประหยัด latency + quota)
+  if (isLocalRealtimeEnabled()) return;
+
   const run = async () => {
-    await Promise.all(list.map(signal));
+    await Promise.all(list.map(signalFirestore));
   };
   try {
     after(run);

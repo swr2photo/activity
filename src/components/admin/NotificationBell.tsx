@@ -1,7 +1,8 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { collection, query, orderBy, limit, onSnapshot } from 'firebase/firestore';
-import { adminDb as db } from '@/lib/firebaseAdminClient';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AdminProfile } from '@/types/admin';
+import { adminFetchJson } from '@/lib/adminApiClient';
+import { useRealtimeSignal } from '@/lib/useRealtimeSignal';
+import { RealtimeChannel } from '@/lib/realtimeChannels';
 import { notify } from '@/lib/notify';
 import NotificationCenter, { type FeedItem } from '@/components/notifications/NotificationCenter';
 
@@ -10,85 +11,104 @@ export type AdminNotif = {
   type: string;
   title: string;
   message: string;
-  createdAt: any;
+  createdAt: unknown;
   departmentKey?: string;
   department?: string;
 };
 
-// Helper for department checks
-const deptEquals = (d1: string, d2: string) => {
-  if (!d1 || !d2) return false;
-  return d1.toLowerCase().replace(/\s/g, '') === d2.toLowerCase().replace(/\s/g, '');
+const toMillis = (v: unknown): number => {
+  if (!v) return 0;
+  if (v instanceof Date) return v.getTime();
+  const obj = v as { toMillis?: () => number; seconds?: number };
+  if (typeof obj.toMillis === 'function') return obj.toMillis();
+  if (typeof obj.seconds === 'number') return obj.seconds * 1000;
+  if (typeof v === 'string' || typeof v === 'number') {
+    const t = Date.parse(String(v));
+    return Number.isFinite(t) ? t : 0;
+  }
+  return 0;
 };
 
-const toMillis = (v: any): number =>
-  v instanceof Date ? v.getTime() : v?.toMillis?.() ?? (typeof v?.seconds === 'number' ? v.seconds * 1000 : 0);
+function readLastSeen(key: string): number {
+  if (typeof window === 'undefined') return 0;
+  try {
+    const raw = window.localStorage.getItem(key);
+    return raw ? Number(raw) || 0 : 0;
+  } catch {
+    return 0;
+  }
+}
 
 /**
  * ศูนย์แจ้งเตือนของแอดมิน
- * - ฟัง adminNotifications (ล่าสุด 20 รายการ) แบบเรียลไทม์
+ * - โหลดจาก /api/admin/notifications (Postgres) + ฟังสัญญาณเรียลไทม์ผ่าน SSE (/api/realtime)
  * - รายการใหม่ที่เข้ามาระหว่างใช้งาน → ขึ้นที่แถบสถานะด้วย (ไม่เด้ง popup)
  */
 const NotificationBell: React.FC<{ currentAdmin: AdminProfile }> = ({ currentAdmin }) => {
   const [items, setItems] = useState<AdminNotif[]>([]);
   const LS_KEY = useMemo(() => `admin_last_seen_notif_${currentAdmin.uid}`, [currentAdmin.uid]);
-  const [lastSeen, setLastSeen] = useState<number>(0);
+  const [lastSeen, setLastSeen] = useState<number>(() => readLastSeen(LS_KEY));
   const seenIds = useRef<Set<string> | null>(null);
-
-  const allowedDeptKey = useMemo(
-    () => (currentAdmin.role === 'super_admin' ? 'all' : currentAdmin.department || 'all'),
-    [currentAdmin.role, currentAdmin.department]
-  );
-
-  useEffect(() => {
-    try {
-      const raw = window.localStorage.getItem(LS_KEY);
-      setLastSeen(raw ? Number(raw) : 0);
-    } catch {}
-  }, [LS_KEY]);
 
   const markSeenNow = () => {
     const now = Date.now();
     try {
       window.localStorage.setItem(LS_KEY, String(now));
-    } catch {}
+    } catch {
+      /* ignore storage errors */
+    }
     setLastSeen(now);
   };
 
-  useEffect(() => {
-    seenIds.current = null;
-    const q = query(collection(db, 'adminNotifications'), orderBy('createdAt', 'desc'), limit(20));
-    const un = onSnapshot(
-      q,
-      (snap) => {
-        const arr = snap.docs
-          .map((d) => ({ id: d.id, ...d.data() } as AdminNotif))
-          .filter((n) => {
-            if (allowedDeptKey === 'all') return true;
-            const dep = n.departmentKey || n.department;
-            return dep === 'all' || deptEquals(dep as any, allowedDeptKey as any);
-          });
+  const applyNotifications = useCallback((arr: AdminNotif[]) => {
+    // ครั้งแรก = โหลดของเดิม (ไม่แจ้ง) / ครั้งต่อไป = ของใหม่จริง → ขึ้นแถบสถานะ
+    if (seenIds.current) {
+      arr
+        .filter((n) => !seenIds.current!.has(n.id))
+        .slice(0, 3)
+        .reverse()
+        .forEach((n) =>
+          notify({ title: n.title, description: n.message, variant: 'info', source: 'admin' })
+        );
+    }
+    seenIds.current = new Set(arr.map((n) => n.id));
+    setItems(arr);
+  }, []);
 
-        // ครั้งแรก = โหลดของเดิม (ไม่แจ้ง) / ครั้งต่อไป = ของใหม่จริง → ขึ้นแถบสถานะ
-        if (seenIds.current) {
-          arr
-            .filter((n) => !seenIds.current!.has(n.id))
-            .slice(0, 3)
-            .reverse()
-            .forEach((n) =>
-              notify({ title: n.title, description: n.message, variant: 'info', source: 'admin' })
-            );
+  const loadNotifications = useCallback(async () => {
+    try {
+      const res = await adminFetchJson<{ notifications: AdminNotif[] }>('/api/admin/notifications');
+      applyNotifications(Array.isArray(res.notifications) ? res.notifications : []);
+    } catch (err) {
+      console.warn('NotificationBell: โหลดการแจ้งเตือนไม่สำเร็จ', err);
+    }
+  }, [applyNotifications]);
+
+  useEffect(() => {
+    let cancelled = false;
+    seenIds.current = null;
+    void (async () => {
+      try {
+        const res = await adminFetchJson<{ notifications: AdminNotif[] }>('/api/admin/notifications');
+        if (!cancelled) {
+          applyNotifications(Array.isArray(res.notifications) ? res.notifications : []);
         }
-        seenIds.current = new Set(arr.map((n) => n.id));
-        setItems(arr);
-      },
-      (err) => {
-        // ไม่มีสิทธิ์อ่าน/คอลเลกชันยังไม่มี — ปิดเงียบ ๆ ไม่ต้อง crash console
-        console.warn('NotificationBell: ไม่สามารถฟัง adminNotifications', err?.code || err);
+      } catch (err) {
+        if (!cancelled) console.warn('NotificationBell: โหลดการแจ้งเตือนไม่สำเร็จ', err);
       }
-    );
-    return () => un();
-  }, [allowedDeptKey]);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [currentAdmin.uid, currentAdmin.role, currentAdmin.department, applyNotifications]);
+
+  useRealtimeSignal(
+    [RealtimeChannel.adminNotifications],
+    () => {
+      void loadNotifications();
+    },
+    { minGapMs: 1000, fallbackMs: 300_000, offlinePollMs: 60_000 }
+  );
 
   const feed: FeedItem[] = useMemo(
     () =>

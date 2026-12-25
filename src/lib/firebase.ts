@@ -4,6 +4,8 @@ import {
   getFirestore,
   initializeFirestore,
   memoryLocalCache,
+  persistentLocalCache,
+  persistentMultipleTabManager,
   connectFirestoreEmulator,
   type Firestore,
 } from 'firebase/firestore';
@@ -24,9 +26,25 @@ export const app =
   initializeApp(firebaseConfig);
 
 function initSafeFirestore(): Firestore {
+  // ฝั่งเบราว์เซอร์: ใช้ IndexedDB cache ข้ามแท็บ + auto-detect long-polling เพื่อลดดีเลย์ตอนเปิดซ้ำและเครือข่ายที่หน่วง WebSocket
+  if (typeof window !== 'undefined') {
+    try {
+      return initializeFirestore(app, {
+        localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }),
+        experimentalAutoDetectLongPolling: true,
+        ignoreUndefinedProperties: true,
+      });
+    } catch {
+      // fallback ไป memory cache ด้านล่าง (เช่น Private mode / IndexedDB ถูกบล็อก / HMR init แล้ว)
+    }
+  }
   try {
     // ignoreUndefinedProperties: ช่องที่เป็น undefined ถูกข้ามแทนที่จะทำให้การบันทึกทั้งก้อนล้ม (เช่น ตอนเข้าสู่ระบบครั้งแรก)
-    return initializeFirestore(app, { localCache: memoryLocalCache(), ignoreUndefinedProperties: true });
+    return initializeFirestore(app, {
+      localCache: memoryLocalCache(),
+      ...(typeof window !== 'undefined' ? { experimentalAutoDetectLongPolling: true } : {}),
+      ignoreUndefinedProperties: true,
+    });
   } catch {
     return getFirestore(app);
   }

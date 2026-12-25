@@ -5,6 +5,8 @@ import {
   getFirestore,
   initializeFirestore,
   memoryLocalCache,
+  persistentLocalCache,
+  persistentMultipleTabManager,
   type Firestore,
 } from 'firebase/firestore';
 
@@ -23,8 +25,23 @@ export const adminApp =
   initializeApp(firebaseConfig, ADMIN_APP_NAME);
 
 function initSafeAdminFirestore(): Firestore {
+  if (typeof window !== 'undefined') {
+    try {
+      return initializeFirestore(adminApp, {
+        localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }),
+        experimentalAutoDetectLongPolling: true,
+        ignoreUndefinedProperties: true,
+      });
+    } catch {
+      // fallback ไป memory cache ด้านล่าง (เช่น Private mode / IndexedDB ถูกบล็อก / HMR init แล้ว)
+    }
+  }
   try {
-    return initializeFirestore(adminApp, { localCache: memoryLocalCache() });
+    return initializeFirestore(adminApp, {
+      localCache: memoryLocalCache(),
+      ...(typeof window !== 'undefined' ? { experimentalAutoDetectLongPolling: true } : {}),
+      ignoreUndefinedProperties: true,
+    });
   } catch {
     return getFirestore(adminApp);
   }

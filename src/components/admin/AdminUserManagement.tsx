@@ -2,7 +2,6 @@
 'use client';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { doc, getDoc } from 'firebase/firestore';
 import {
   Search, RefreshCw, Download, User as PersonIcon,
   CheckCircle, Ban, Eye, EyeOff, ShieldAlert, Users, UserCheck,
@@ -25,6 +24,7 @@ import {
   activateUser,
   type UnivUser,
   createAdminUser,
+  getAdminByUid,
   logAdminEvent,
   getUsersChunk,
   countAllUsers,
@@ -63,7 +63,6 @@ const applyUserFilters = (list: UnivUser[], tab: number, search: string): UnivUs
   );
 };
 
-import { adminDb as db } from '../../lib/firebaseAdminClient';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -431,9 +430,12 @@ const AdminUserManagement: React.FC<Props> = ({ currentAdmin }) => {
     );
     setPromoteOpen(true);
 
-    const ref = doc(db, 'adminUsers', u.uid);
-    const snap = await getDoc(ref);
-    setAlreadyAdmin(snap.exists());
+    try {
+      const check = await getAdminByUid(u.uid);
+      setAlreadyAdmin(check.exists);
+    } catch {
+      setAlreadyAdmin(false);
+    }
   };
 
   const doPromote = async () => {

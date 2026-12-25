@@ -8,8 +8,9 @@
  * รองรับใบสมัครที่แอดมินนำเข้าล่วงหน้า (`manual:*`) โดยตามหา `firebase_uid` จาก `student_roster` หรือค้นจาก `email` ให้อัตโนมัติ
  */
 import 'server-only';
-import { getSql } from '@/lib/db';
+import { getSql, isDbConfigured } from '@/lib/db';
 import { getAdminAuth, getAdminDb, isFirebaseAdminConfigured } from '@/lib/firebaseAdmin';
+import { getAdminProfileImagesFromDb, syncAdminUsersFromFirestoreOnce } from '@/lib/adminStoreServer';
 import { optimizeAvatarUrl } from '@/utils/avatar';
 
 export type AvatarLookupTarget = {
@@ -192,7 +193,7 @@ export async function resolveUserPhotoMap(targets: readonly AvatarLookupTarget[]
     }
   }
 
-  // 4) ดึงรูปจาก Firestore (universityUsers + adminUsers) และ Firebase Auth แบบ batch สำหรับ UID ทั้งหมด
+  // 4) ดึงรูปจาก Firestore (universityUsers), Postgres (admin_users) และ Firebase Auth แบบ batch สำหรับ UID ทั้งหมด
   const uniqueUids = Array.from(
     new Set(uncachedUidKeys.map((k) => uidByKey.get(k)).filter((x): x is string => Boolean(x)))
   ).slice(0, 100);
@@ -201,11 +202,20 @@ export async function resolveUserPhotoMap(targets: readonly AvatarLookupTarget[]
     try {
       const db = getAdminDb();
       const userRefs = uniqueUids.map((uid) => db.collection('universityUsers').doc(uid));
-      const adminRefs = uniqueUids.map((uid) => db.collection('adminUsers').doc(uid));
+      const usePgAdmins = isDbConfigured();
 
-      const [userDocs, adminDocs, authRes] = await Promise.all([
+      const [userDocs, pgAdminPhotos, firestoreAdminDocs, authRes] = await Promise.all([
         db.getAll(...userRefs).catch(() => []),
-        db.getAll(...adminRefs).catch(() => []),
+        usePgAdmins
+          ? syncAdminUsersFromFirestoreOnce()
+              .then(() => getAdminProfileImagesFromDb(uniqueUids))
+              .catch(() => new Map<string, string>())
+          : Promise.resolve(new Map<string, string>()),
+        usePgAdmins
+          ? Promise.resolve([])
+          : db
+              .getAll(...uniqueUids.map((uid) => db.collection('adminUsers').doc(uid)))
+              .catch(() => []),
         getAdminAuth()
           .getUsers(uniqueUids.map((uid) => ({ uid })))
           .catch(() => ({ users: [] })),
@@ -220,7 +230,11 @@ export async function resolveUserPhotoMap(targets: readonly AvatarLookupTarget[]
       }
 
       const adminDocPhoto = new Map<string, string>();
-      for (const snap of adminDocs) {
+      for (const [uid, rawImg] of pgAdminPhotos.entries()) {
+        const p = sanitizeAccountPhotoUrl(rawImg);
+        if (p) adminDocPhoto.set(uid, p);
+      }
+      for (const snap of firestoreAdminDocs) {
         if (!snap?.exists) continue;
         const d = snap.data() as Record<string, unknown> | undefined;
         const p = sanitizeAccountPhotoUrl(d?.profileImage) ?? sanitizeAccountPhotoUrl(d?.photoURL);

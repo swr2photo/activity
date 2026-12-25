@@ -8,8 +8,9 @@ import AdminLogin from '../../components/AdminLogin';
 import AdminShellSkeleton from '../../components/admin/AdminShellSkeleton';
 
 import { onAuthStateChanged, User, signOut } from 'firebase/auth';
-import { adminAuth as auth, adminDb as db } from '../../lib/firebaseAdminClient';
-import { doc, onSnapshot, Timestamp } from 'firebase/firestore';
+import { adminAuth as auth } from '../../lib/firebaseAdminClient';
+import { subscribeRealtimeChannels } from '@/lib/realtimeClient';
+import { RealtimeChannel } from '@/lib/realtimeChannels';
 import type { AdminProfile, AdminRole } from '../../types/admin';
 import { ROLE_PERMISSIONS, normalizeDepartment } from '../../types/admin';
 
@@ -44,6 +45,18 @@ type InitialSection = typeof VALID_SECTIONS[number];
 const clamp = (n?: number) =>
   typeof n === 'number' ? Math.max(0, Math.min(100, n)) : undefined;
 
+const toDateOr = (v: unknown, fallback: Date): Date => {
+  if (!v) return fallback;
+  if (v instanceof Date) return v;
+  const obj = v as { toDate?: () => Date };
+  if (typeof obj.toDate === 'function') return obj.toDate();
+  if (typeof v === 'string' || typeof v === 'number') {
+    const d = new Date(v);
+    if (!Number.isNaN(d.getTime())) return d;
+  }
+  return fallback;
+};
+
 const normalizeAdmin = (a: AdminProfile): AdminProfile => ({
   ...a,
   permissions: Array.isArray(a.permissions) ? a.permissions : [],
@@ -76,7 +89,7 @@ function App() {
     minutes: 30,
     enabled: !!currentAdmin,
     onExpire: async () => {
-      try { await signOut(auth); } catch {}
+      try { await signOut(auth); } catch { /* ignore */ }
       endSession();
       setCurrentAdmin(null);
       enqueueSnackbar('เซสชันหมดเวลา • ออกจากระบบอัตโนมัติ', { variant: 'warning' });
@@ -85,10 +98,143 @@ function App() {
 
   useEffect(() => {
     let unsubLive: (() => void) | null = null;
+    let activeSeq = 0;
+
+    const applyAdminDoc = (user: User, d: Record<string, unknown>) => {
+      if (d.isActive === false) {
+        setCurrentAdmin(null);
+        setAuthChecked(true);
+        setLoading(false);
+        void signOut(auth).catch(() => {});
+        return;
+      }
+
+      const rawRole = String(d.role || 'viewer');
+      const mappedRole = (rawRole === 'admin' ? 'department_admin' : rawRole) as AdminRole;
+
+      setCurrentAdmin((prev) => {
+        const nextEmail = (typeof d.email === 'string' ? d.email : undefined) ?? prev?.email ?? user.email ?? '';
+        const nextDisplayName = (typeof d.displayName === 'string' ? d.displayName : undefined) ?? prev?.displayName ?? user.displayName ?? '';
+        const nextFirstName = (typeof d.firstName === 'string' ? d.firstName : undefined) ?? prev?.firstName ?? '';
+        const nextLastName = (typeof d.lastName === 'string' ? d.lastName : undefined) ?? prev?.lastName ?? '';
+        const nextDept = normalizeDepartment((typeof d.department === 'string' ? d.department : undefined) ?? prev?.department);
+        const nextPerms = Array.isArray(d.permissions)
+          ? (d.permissions as AdminProfile['permissions'])
+          : (prev?.permissions?.length ? prev.permissions : (ROLE_PERMISSIONS[mappedRole] ?? []));
+        const nextImage = (typeof d.profileImage === 'string' ? d.profileImage : undefined) ?? prev?.profileImage;
+        const nextX = clamp(typeof d.profileImagePosX === 'number' ? d.profileImagePosX : undefined) ?? prev?.profileImagePosX ?? 50;
+        const nextY = clamp(typeof d.profileImagePosY === 'number' ? d.profileImagePosY : undefined) ?? prev?.profileImagePosY ?? 50;
+
+        if (
+          prev &&
+          prev.uid === user.uid &&
+          prev.email === nextEmail &&
+          prev.displayName === nextDisplayName &&
+          prev.firstName === nextFirstName &&
+          prev.lastName === nextLastName &&
+          prev.department === nextDept &&
+          prev.role === mappedRole &&
+          prev.profileImage === nextImage &&
+          prev.profileImagePosX === nextX &&
+          prev.profileImagePosY === nextY &&
+          JSON.stringify(prev.permissions) === JSON.stringify(nextPerms)
+        ) {
+          return prev;
+        }
+
+        const now = new Date();
+        return normalizeAdmin({
+          uid: user.uid,
+          email: nextEmail,
+          displayName: nextDisplayName,
+          firstName: nextFirstName,
+          lastName: nextLastName,
+          department: nextDept,
+          role: mappedRole,
+          isActive: true,
+          lastLoginAt: toDateOr(d.lastLoginAt ?? d.lastLogin, now),
+          createdAt: toDateOr(d.createdAt, now),
+          permissions: nextPerms,
+          updatedAt: toDateOr(d.updatedAt, now),
+          profileImage: nextImage,
+          profileImagePosX: nextX,
+          profileImagePosY: nextY,
+        });
+      });
+
+      setAuthChecked(true);
+      setLoading(false);
+    };
+
+    const loadAdminFromApi = async (user: User, seq: number, forceRefresh = false) => {
+      try {
+        const token = await user.getIdToken(forceRefresh);
+        if (seq !== activeSeq) return;
+        const res = await fetch('/api/admin/me', {
+          headers: { Authorization: `Bearer ${token}` },
+          cache: 'no-store',
+        });
+        if (seq !== activeSeq) return;
+
+        if (res.status === 401 && !forceRefresh) {
+          await loadAdminFromApi(user, seq, true);
+          return;
+        }
+
+        const body = (await res.json().catch(() => ({}))) as {
+          ok?: boolean;
+          code?: string;
+          admin?: Record<string, unknown>;
+        };
+        if (seq !== activeSeq) return;
+
+        if (res.ok && body.ok && body.admin) {
+          applyAdminDoc(user, body.admin);
+          return;
+        }
+
+        if (res.status === 403) {
+          setCurrentAdmin(null);
+          setAuthChecked(true);
+          setLoading(false);
+          if (body.code === 'ADMIN_DISABLED') {
+            void signOut(auth).catch(() => {});
+          }
+          return;
+        }
+
+        throw new Error(`HTTP ${res.status}`);
+      } catch {
+        if (seq !== activeSeq) return;
+        // Emergency fallback ไป Firestore เฉพาะเมื่อ /api/admin/me มีปัญหา 5xx/เครือข่าย
+        try {
+          const [{ doc, getDoc }, { adminDb }] = await Promise.all([
+            import('firebase/firestore'),
+            import('../../lib/firebaseAdminClient'),
+          ]);
+          if (seq !== activeSeq) return;
+          const snap = await getDoc(doc(adminDb, 'adminUsers', user.uid));
+          if (seq !== activeSeq) return;
+          if (!snap.exists()) {
+            setCurrentAdmin(null);
+            setAuthChecked(true);
+            setLoading(false);
+            return;
+          }
+          applyAdminDoc(user, snap.data() as Record<string, unknown>);
+        } catch {
+          if (seq !== activeSeq) return;
+          setCurrentAdmin(null);
+          setAuthChecked(true);
+          setLoading(false);
+        }
+      }
+    };
 
     const unsubscribe = onAuthStateChanged(auth, (user: User | null) => {
       unsubLive?.();
       unsubLive = null;
+      const seq = ++activeSeq;
 
       if (!user) {
         setCurrentAdmin(null);
@@ -97,90 +243,20 @@ function App() {
         return;
       }
 
-      // ใช้ onSnapshot ตัวเดียวทั้งโหลดครั้งแรกและอัปเดตสด (ลด getDoc ซ้ำ)
-      const ref = doc(db, 'adminUsers', user.uid);
-      unsubLive = onSnapshot(
-        ref,
-        (snap) => {
-          if (!snap.exists()) {
-            setCurrentAdmin(null);
-            setAuthChecked(true);
-            setLoading(false);
-            return;
-          }
-          const d = snap.data() as any;
-          if (d.isActive === false) {
-            setCurrentAdmin(null);
-            setAuthChecked(true);
-            setLoading(false);
-            void signOut(auth).catch(() => {});
-            return;
-          }
+      // โหลดโปรไฟล์แอดมินทันทีผ่าน /api/admin/me (Postgres < 1 ms บนฐาน)
+      void loadAdminFromApi(user, seq);
 
-          const rawRole = d.role as string;
-          const mappedRole = (rawRole === 'admin' ? 'department_admin' : rawRole) as AdminRole;
-
-          setCurrentAdmin((prev) => {
-            const nextEmail = d.email ?? prev?.email ?? user.email ?? '';
-            const nextDisplayName = d.displayName ?? prev?.displayName ?? user.displayName ?? '';
-            const nextFirstName = d.firstName ?? prev?.firstName ?? '';
-            const nextLastName = d.lastName ?? prev?.lastName ?? '';
-            const nextDept = normalizeDepartment(d.department ?? prev?.department);
-            const nextPerms = Array.isArray(d.permissions)
-              ? d.permissions
-              : (prev?.permissions?.length ? prev.permissions : (ROLE_PERMISSIONS[mappedRole] ?? []));
-            const nextImage = d.profileImage ?? prev?.profileImage;
-            const nextX = clamp(d.profileImagePosX) ?? prev?.profileImagePosX ?? 50;
-            const nextY = clamp(d.profileImagePosY) ?? prev?.profileImagePosY ?? 50;
-
-            if (
-              prev &&
-              prev.uid === user.uid &&
-              prev.email === nextEmail &&
-              prev.displayName === nextDisplayName &&
-              prev.firstName === nextFirstName &&
-              prev.lastName === nextLastName &&
-              prev.department === nextDept &&
-              prev.role === mappedRole &&
-              prev.profileImage === nextImage &&
-              prev.profileImagePosX === nextX &&
-              prev.profileImagePosY === nextY &&
-              JSON.stringify(prev.permissions) === JSON.stringify(nextPerms)
-            ) {
-              return prev;
-            }
-
-            return normalizeAdmin({
-              uid: user.uid,
-              email: nextEmail,
-              displayName: nextDisplayName,
-              firstName: nextFirstName,
-              lastName: nextLastName,
-              department: nextDept,
-              role: mappedRole,
-              isActive: true,
-              lastLoginAt: d.lastLogin instanceof Timestamp ? d.lastLogin.toDate() : (d.lastLogin as Date) ?? new Date(),
-              createdAt: d.createdAt instanceof Timestamp ? d.createdAt.toDate() : (d.createdAt as Date) ?? new Date(),
-              permissions: nextPerms,
-              updatedAt: d.updatedAt instanceof Timestamp ? d.updatedAt.toDate() : new Date(),
-              profileImage: nextImage,
-              profileImagePosX: nextX,
-              profileImagePosY: nextY,
-            });
-          });
-
-          setAuthChecked(true);
-          setLoading(false);
-        },
+      // ฟังสัญญาณ SSE หากสิทธิ์/โปรไฟล์แอดมินคนนี้เปลี่ยนหรือถูกปิดใช้งาน → อัปเดตทันที
+      unsubLive = subscribeRealtimeChannels(
+        [RealtimeChannel.adminUser(user.uid), RealtimeChannel.adminUsers],
         () => {
-          setCurrentAdmin(null);
-          setAuthChecked(true);
-          setLoading(false);
+          if (seq === activeSeq) void loadAdminFromApi(user, seq);
         }
       );
     });
 
     return () => {
+      activeSeq += 1;
       unsubLive?.();
       unsubscribe();
     };
@@ -198,7 +274,7 @@ function App() {
   }, []);
 
   const handleLogout = useCallback(async () => {
-    try { await signOut(auth); } catch {}
+    try { await signOut(auth); } catch { /* ignore */ }
     end();
     endSession();
     setCurrentAdmin(null);
