@@ -15,7 +15,7 @@ const securityHeaders = [
   { key: "Strict-Transport-Security", value: "max-age=31536000; includeSubDomains" },
   {
     key: "Permissions-Policy",
-    value: "camera=(self), geolocation=(self), microphone=(), payment=(), usb=(), interest-cohort=()",
+    value: "camera=(self), geolocation=(self), microphone=(), payment=(), usb=()",
   },
 ];
 

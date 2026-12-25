@@ -14,8 +14,7 @@
  */
 import XLSX from 'xlsx';
 import { basename } from 'node:path';
-import { neon } from '@neondatabase/serverless';
-import { loadEnv } from './_env.mjs';
+import { createScriptSql } from './_env.mjs';
 
 const args = process.argv.slice(2);
 const file = args.find((a) => !a.startsWith('--'));
@@ -111,36 +110,40 @@ if (dryRun) {
   process.exit(0);
 }
 
-const sql = neon(loadEnv());
+const sql = createScriptSql();
 const list = [...unique.values()];
 const source = basename(file);
 // upsert ทั้งชุดในคำสั่งเดียวด้วย unnest — อัปเดตชื่อ แต่ไม่แตะข้อมูลการผูกบัญชี
-const result = await sql.query(
-  `insert into student_roster (student_id, title, first_name, last_name, cohort, course_code, course_name, group_no, source)
-   select id, title, first_name, last_name, cohort, $6, $7, null, $8
-   from unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::smallint[])
-     as t(id, title, first_name, last_name, cohort)
-   on conflict (student_id) do update set
-     title = excluded.title,
-     first_name = excluded.first_name,
-     last_name = excluded.last_name,
-     cohort = excluded.cohort,
-     course_code = excluded.course_code,
-     course_name = excluded.course_name,
-     group_no = null,
-     source = excluded.source,
-     updated_at = now()
-   returning (xmax = 0) as inserted`,
-  [
-    list.map((r) => r.id),
-    list.map((r) => r.title),
-    list.map((r) => r.first),
-    list.map((r) => r.last),
-    list.map((r) => r.cohort),
-    courseCode,
-    courseName,
-    source,
-  ]
-);
-const inserted = result.filter((r) => r.inserted).length;
-console.log(`\n✓ นำเข้าแล้ว: เพิ่มใหม่ ${inserted} คน, อัปเดต ${result.length - inserted} คน`);
+try {
+  const result = await sql.query(
+    `insert into student_roster (student_id, title, first_name, last_name, cohort, course_code, course_name, group_no, source)
+     select id, title, first_name, last_name, cohort, $6, $7, null, $8
+     from unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::smallint[])
+       as t(id, title, first_name, last_name, cohort)
+     on conflict (student_id) do update set
+       title = excluded.title,
+       first_name = excluded.first_name,
+       last_name = excluded.last_name,
+       cohort = excluded.cohort,
+       course_code = excluded.course_code,
+       course_name = excluded.course_name,
+       group_no = null,
+       source = excluded.source,
+       updated_at = now()
+     returning (xmax = 0) as inserted`,
+    [
+      list.map((r) => r.id),
+      list.map((r) => r.title),
+      list.map((r) => r.first),
+      list.map((r) => r.last),
+      list.map((r) => r.cohort),
+      courseCode,
+      courseName,
+      source,
+    ]
+  );
+  const inserted = result.filter((r) => r.inserted).length;
+  console.log(`\n✓ นำเข้าแล้ว: เพิ่มใหม่ ${inserted} คน, อัปเดต ${result.length - inserted} คน`);
+} finally {
+  await sql.end();
+}

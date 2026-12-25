@@ -7,14 +7,13 @@
  *   2. รัน `node scripts/db-setup.mjs` เพื่อสร้างตาราง
  *   3. รัน `npm run migrate:activities-db` (หรือเติม `--dry-run` เพื่อตรวจนับก่อนย้ายจริง)
  */
-import { neon } from '@neondatabase/serverless';
 import { cert, getApps, initializeApp } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
-import { loadEnv } from './_env.mjs';
+import { createScriptSql, loadEnv } from './_env.mjs';
 
 const dryRun = process.argv.includes('--dry-run');
 const databaseUrl = loadEnv();
-const sql = neon(databaseUrl);
+const sql = createScriptSql(databaseUrl);
 
 function initFirebaseAdmin() {
   if (getApps().length > 0) return getFirestore();
@@ -445,7 +444,7 @@ async function migrateSiteSettings(db) {
 }
 
 async function main() {
-  console.log(dryRun ? '🔎 โหมด DRY RUN (ไม่เขียนข้อมูลลงฐานข้อมูล)' : '🚀 เริ่มย้ายข้อมูลระบบกิจกรรม Firestore → Neon PostgreSQL');
+  console.log(dryRun ? '🔎 โหมด DRY RUN (ไม่เขียนข้อมูลลงฐานข้อมูล)' : '🚀 เริ่มย้ายข้อมูลระบบกิจกรรม Firestore → PostgreSQL');
   const db = initFirebaseAdmin();
   const idMap = await migrateActivities(db);
   await migrateRecords(db, idMap);
@@ -469,7 +468,9 @@ async function main() {
   }
 }
 
-main().catch((err) => {
-  console.error('❌ Migration ล้มเหลว:', err);
-  process.exit(1);
-});
+main()
+  .catch((err) => {
+    console.error('❌ Migration ล้มเหลว:', err);
+    process.exitCode = 1;
+  })
+  .finally(() => sql.end());

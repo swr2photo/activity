@@ -336,8 +336,9 @@ export async function dispatchSurveyReminders({ limit = 60, origin }: { limit?: 
 let lastDispatch = 0;
 /** เรียกจากคำขอทั่วไป (ไม่เกิน 1 ครั้ง/2 นาที/instance) — ส่งแจ้งเตือนแบบประเมินที่ถึงเวลาโดยไม่ต้องรอ cron รายวัน */
 export function shouldDispatchNow(): boolean {
-  // ส่งจาก production เท่านั้น — dev/preview ต่อฐานข้อมูลจริง ห้ามส่งอีเมลถึงผู้ใช้จริงจากเครื่องทดสอบ
-  if (process.env.VERCEL_ENV !== 'production') return false;
+  // ส่งจาก production เท่านั้น — dev/preview ห้ามส่งอีเมลถึงผู้ใช้จริงจากเครื่องทดสอบ
+  if (process.env.NODE_ENV !== 'production') return false;
+  if (process.env.VERCEL_ENV && process.env.VERCEL_ENV !== 'production') return false;
   const now = Date.now();
   if (now - lastDispatch < 120_000) return false;
   lastDispatch = now;

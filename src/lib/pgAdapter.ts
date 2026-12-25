@@ -1,8 +1,6 @@
 /**
- * ตัวเชื่อมต่อ PostgreSQL ธรรมดาผ่าน TCP (แพ็กเกจ `pg`) ที่ทำหน้าตาและพฤติกรรมให้เหมือน `neon(url)`
- * ของ `@neondatabase/serverless` เพื่อใช้กับ Postgres ในฐาน (หรือ Postgres ทั่วไป) โดยไม่ต้องแก้โค้ดที่เรียก `getSql()`
- *
- * รองรับครบเท่าที่โปรเจคใช้:
+ * ตัวเชื่อมต่อ PostgreSQL ผ่าน TCP (`pg` Pool) แบบ tagged-template
+ * รองรับ:
  * - tagged template: `await sql\`select * from t where id = ${id}\`` (และ `sql.unsafe(...)`)
  * - parameterized query: `await sql.query('select ... where id = $1', [id])`
  * - non-interactive transaction: `await sql.transaction([sql\`...\`, sql.query(...)])` และแบบ callback
@@ -10,22 +8,11 @@
  * - ลองใหม่เมื่อการเชื่อมต่อหลุดชั่วคราวตามกติกาใน `dbRetry.ts` (คำสั่งเขียนลองใหม่เฉพาะตอนต่อไม่ติดตั้งแต่ต้น)
  */
 import { Pool, type PoolClient, type PoolConfig, type QueryResult } from 'pg';
-import type { NeonQueryFunction } from '@neondatabase/serverless';
 import { errorCodes, isReadOnlySql, shouldRetry } from './dbRetry.ts';
 
 const PG_MID_FLIGHT_CODES = new Set(['57P01', '57P02', '57P03', '08000', '08003', '08006', '08P01']);
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-
-/** ตรวจว่า connection string ชี้ไปที่ Neon (`*.neon.tech`) หรือไม่ */
-export function isNeonUrl(url: string): boolean {
-  try {
-    const host = new URL(url).hostname.toLowerCase();
-    return host === 'neon.tech' || host.endsWith('.neon.tech');
-  } catch {
-    return false;
-  }
-}
 
 /** แปลงค่า sslmode จาก URL ให้ตรงกับ config ของ pg.Pool */
 export function pgSslFromUrl(url: string): PoolConfig['ssl'] {
@@ -110,11 +97,15 @@ function formatResult(res: QueryResult, opts?: { arrayMode?: boolean; fullResult
   return res.rows;
 }
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export type PgSqlRow = Record<string, any>;
+
 /**
- * Lazy promise แบบเดียวกับ NeonQueryPromise:
+ * Lazy promise ที่เข้ากันได้กับ Promise มาตรฐาน:
  * ยังไม่ยิง SQL จนกว่าจะถูก await / .then() — จึงส่งหลายคำสั่งเข้า `sql.transaction([...])` ได้โดยไม่รันซ้ำ
  */
-class PgQueryPromise<T = Record<string, unknown>[]> implements PromiseLike<T> {
+class PgQueryPromise<T = PgSqlRow[]> implements Promise<T> {
+  readonly [Symbol.toStringTag] = 'Promise';
   readonly queryData: PgQuerySpec;
   readonly #run: () => Promise<T>;
   #started: Promise<T> | null = null;
@@ -175,10 +166,32 @@ function beginStatement(opts?: { isolationLevel?: string; readOnly?: boolean; de
   return parts.join(' ');
 }
 
-export type PgSqlClient = NeonQueryFunction<false, false> & {
+export interface PgSqlTx {
+  (strings: TemplateStringsArray, ...params: unknown[]): PgQueryPromise<PgSqlRow[]>;
+  query: (
+    text: string,
+    params?: unknown[],
+    opts?: { arrayMode?: boolean; fullResults?: boolean }
+  ) => PgQueryPromise<PgSqlRow[]>;
+  unsafe: (rawSQL: string) => UnsafeFragment;
+}
+
+export interface PgSqlClient extends PgSqlTx {
+  transaction: (
+    queriesOrFn:
+      | Array<{ queryData: PgQuerySpec }>
+      | ((tx: PgSqlTx) => Array<{ queryData: PgQuerySpec }>),
+    opts?: {
+      arrayMode?: boolean;
+      fullResults?: boolean;
+      isolationLevel?: string;
+      readOnly?: boolean;
+      deferrable?: boolean;
+    }
+  ) => Promise<PgSqlRow[][]>;
   /** ปิด pool (สำหรับ test หรือ graceful shutdown) */
   end: () => Promise<void>;
-};
+}
 
 export function createPgSql(url: string, options: PgAdapterOptions = {}): PgSqlClient {
   const retries = options.retries ?? 2;

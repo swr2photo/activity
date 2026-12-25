@@ -212,15 +212,14 @@ export default function RosterPanel() {
               <Database className="h-5 w-5" />
             </span>
             <div>
-              <p className="font-bold">ยังไม่ได้เชื่อมฐานข้อมูล Neon</p>
-              <p className="text-muted-foreground">รายชื่อนักศึกษาเก็บใน Neon (Postgres) — ต้องตั้งค่าครั้งแรกก่อน</p>
+              <p className="font-bold">ยังไม่ได้เชื่อมฐานข้อมูล PostgreSQL</p>
+              <p className="text-muted-foreground">รายชื่อนักศึกษาเก็บใน PostgreSQL — ต้องตั้งค่าครั้งแรกก่อน</p>
             </div>
           </div>
           <ol className="list-decimal space-y-1 pl-5 text-muted-foreground">
-            <li>Vercel → โปรเจกต์ activity → Storage → Create Database → Neon แล้วเชื่อมกับโปรเจกต์ (จะได้ DATABASE_URL)</li>
-            <li>ในเครื่อง: <code className="rounded bg-muted px-1">vercel env pull .env.local</code></li>
-            <li><code className="rounded bg-muted px-1">node scripts/db-setup.mjs</code> แล้ว <code className="rounded bg-muted px-1">node scripts/import-roster.mjs &quot;ไฟล์.xlsx&quot;</code></li>
-            <li>Redeploy เพื่อให้เว็บจริงอ่าน DATABASE_URL ได้</li>
+            <li>เปิดฐานข้อมูลของเว็บในฐาน หรือตั้งค่า <code className="rounded bg-muted px-1">DATABASE_URL</code> ในหน้า env ของโปรเจกต์</li>
+            <li>รัน <code className="rounded bg-muted px-1">node scripts/db-setup.mjs</code> แล้ว <code className="rounded bg-muted px-1">node scripts/import-roster.mjs &quot;ไฟล์.xlsx&quot;</code></li>
+            <li>รีสตาร์ตหรือ deploy เพื่อให้เว็บอ่าน <code className="rounded bg-muted px-1">DATABASE_URL</code> ได้</li>
           </ol>
         </CardContent>
       </Card>

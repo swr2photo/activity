@@ -1,16 +1,8 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { buildParameterizedQuery, createPgSql, isNeonUrl, pgSslFromUrl } from './pgAdapter.ts';
+import { buildParameterizedQuery, createPgSql, pgSslFromUrl } from './pgAdapter.ts';
 
 describe('pgAdapter pure helpers', () => {
-  test('isNeonUrl identifies *.neon.tech only', () => {
-    assert.equal(isNeonUrl('postgres://u:p@ep-cool-sun-pooler.ap-southeast-1.aws.neon.tech/neondb?sslmode=require'), true);
-    assert.equal(isNeonUrl('postgresql://u:p@neon.tech/db'), true);
-    assert.equal(isNeonUrl('postgres://web_abc:pw@db:5432/web_abc?sslmode=disable'), false);
-    assert.equal(isNeonUrl('postgres://u:p@127.0.0.1:5432/app'), false);
-    assert.equal(isNeonUrl('postgres://u:p@not-neon.tech/app'), false);
-    assert.equal(isNeonUrl('not a url'), false);
-  });
 
   test('pgSslFromUrl maps sslmode accurately', () => {
     assert.equal(pgSslFromUrl('postgres://u:p@db:5432/app?sslmode=disable'), false);

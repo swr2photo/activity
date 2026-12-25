@@ -238,7 +238,7 @@ export default function SignupFormsPanel() {
 
       {!configured && (
         <Card className="rounded-2xl">
-          <CardContent className="p-5 text-sm text-muted-foreground">ยังไม่ได้เชื่อมฐานข้อมูล Neon — ระบบสมัครเก็บข้อมูลใน Neon (Postgres)</CardContent>
+          <CardContent className="p-5 text-sm text-muted-foreground">ยังไม่ได้เชื่อมฐานข้อมูล PostgreSQL — ระบบสมัครเก็บข้อมูลใน PostgreSQL (DATABASE_URL)</CardContent>
         </Card>
       )}
 
