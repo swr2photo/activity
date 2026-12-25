@@ -5,7 +5,7 @@
  * ถูกเรียกอัตโนมัติจาก triggerEventSheetAutoSync ทุกครั้งที่มีการเช็กอิน / ยกเลิกเช็กอิน / แก้คู่ / ล็อกเลข CS
  */
 import 'server-only';
-import type { sheets_v4 } from 'googleapis';
+import type { sheets_v4 } from '@/lib/googleApis';
 import { getSql } from '@/lib/db';
 import { mapForm } from '@/lib/signup';
 import { getEventCsNumbers } from '@/lib/eventMatch';

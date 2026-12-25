@@ -8,7 +8,7 @@
  *    → เขียนและอัปเดตทุกแท็บลงชีตที่แชร์สิทธิ์ Editor ให้บัญชีบริการ (client_email) ไว้แล้ว
  */
 import 'server-only';
-import { google, type sheets_v4 } from 'googleapis';
+import { google, type sheets_v4 } from '@/lib/googleApis';
 import { getSql } from '@/lib/db';
 import { getWorkspaceSenderIssue } from '@/lib/email';
 import { publishRealtime, RealtimeChannel } from '@/lib/realtime';

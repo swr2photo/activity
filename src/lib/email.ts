@@ -6,7 +6,7 @@
 // MAIL_FROM_ADDRESS (ไม่บังคับ) = ที่อยู่ที่ผู้รับเห็นในช่อง From เช่น no-reply@psuscc.club
 //   ต้องเป็น alias ของผู้ใช้ข้างบน หรือเพิ่มไว้ใน Gmail → ตั้งค่า → บัญชี → "ส่งอีเมลในชื่อ" แล้ว
 
-import { google } from 'googleapis';
+import { google } from '@/lib/googleApis';
 
 // ===== ENV =====
 const SA_JSON_RAW =
