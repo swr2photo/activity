@@ -1,6 +1,6 @@
 // src/app/layout.tsx
 import type { Metadata, Viewport } from "next";
-import { Anuphan, Geist_Mono, IBM_Plex_Sans_Thai, Plus_Jakarta_Sans } from "next/font/google";
+import "./fonts.css";
 import "./globals.css";
 import ToastProvider from "@/components/common/ToastProvider";
 import ZoomLockGuard from "@/components/common/ZoomLockGuard";
@@ -8,35 +8,6 @@ import ChristmasSnowfall from "@/components/common/ChristmasSnowfall";
 import AppThemeProvider from "@/components/providers/AppThemeProvider";
 import { ConfirmDialogProvider } from "@/components/providers/ConfirmDialogProvider";
 import { themeInitScript } from "@/lib/themeInitScript";
-
-/** ฟอนต์ละตินและตัวเลขแบบเรขาคณิตคมชัด — จับคู่กับ Anuphan และ IBM Plex Sans Thai */
-const plusJakarta = Plus_Jakarta_Sans({
-  variable: "--font-latin",
-  subsets: ["latin"],
-  display: "swap",
-});
-
-/** ฟอนต์หัวข้อภาษาไทยร่วมสมัย (Variable font) — บุคลิกทันสมัย อ่านคมชัดบนปกและการ์ด */
-const anuphan = Anuphan({
-  variable: "--font-display-thai",
-  subsets: ["thai", "latin"],
-  display: "swap",
-});
-
-/** ฟอนต์เนื้อหาและ UI ภาษาไทยสไตล์เทคโนโลยี — อ่านสบายตาแม้ขนาดเล็ก */
-const ibmPlexThai = IBM_Plex_Sans_Thai({
-  variable: "--font-body-thai",
-  subsets: ["thai", "latin"],
-  weight: ["400", "500", "600", "700"],
-  display: "swap",
-});
-
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
-  subsets: ["latin"],
-  display: "swap",
-  preload: false,
-});
 
 export const metadata: Metadata = {
   title: "SCC Event — ลงทะเบียนกิจกรรม ชุมนุมคอมพิวเตอร์ ม.อ.",
@@ -73,11 +44,14 @@ export default function RootLayout({
     <html lang="th" className="h-full w-full" suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
+        <link rel="preload" href="/fonts/ibm-plex-sans-thai-thai-400.woff2" as="font" type="font/woff2" crossOrigin="" />
+        <link rel="preload" href="/fonts/anuphan-thai-100-700.woff2" as="font" type="font/woff2" crossOrigin="" />
+        <link rel="preload" href="/fonts/plus-jakarta-sans-latin-200-800.woff2" as="font" type="font/woff2" crossOrigin="" />
         {/* เชื่อมต่อล่วงหน้ากับโฮสต์รูปแบนเนอร์/รูปโปรไฟล์ */}
         <link rel="preconnect" href="https://firebasestorage.googleapis.com" crossOrigin="" />
       </head>
       <body
-        className={`${plusJakarta.variable} ${anuphan.variable} ${ibmPlexThai.variable} ${geistMono.variable} antialiased h-full w-full overflow-x-hidden bg-background text-foreground`}
+        className="antialiased h-full w-full overflow-x-hidden bg-background text-foreground"
         suppressHydrationWarning
       >
         <ZoomLockGuard />
